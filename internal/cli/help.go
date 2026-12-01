@@ -74,7 +74,10 @@ thinkingLevel, status, explanation (or partialExplanation when there is
 none), error, warning and transcript (its path only), and root changes,
 writes, verification, git, leftoverProcesses and worktree (its path and
 branch, present only with --worktree). A failed run's changes still lists
-what was written; nothing is rolled back.
+what was written; nothing is rolled back. In changes, dirtyBefore marks a
+path that was already dirty before the run: its counts include that
+earlier work, and an untracked file the run only edited is still listed
+with status added.
 
 Outcome and exit code:
   0  completed            the only success; still read the deliverable
