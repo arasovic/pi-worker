@@ -160,6 +160,7 @@ test("installed skill states the worker authority boundary before delegation", (
   assert.match(normalizedSkill, /`completed` \(exit 0\) is the only success/i);
   assert.match(normalizedSkill, /whatever the outcome, read and report/i);
   assert.match(normalizedSkill, /nothing is rolled back/i);
+  assert.match(normalizedSkill, /`dirtyBefore`: pre-run edits included/);
   assert.match(normalizedSkill, /`completed` does not prove the deliverable/i);
   assert.doesNotMatch(
     normalizedSkill,
