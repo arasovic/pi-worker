@@ -77,7 +77,9 @@ branch, present only with --worktree). A failed run's changes still lists
 what was written; nothing is rolled back. In changes, dirtyBefore marks a
 path that was already dirty before the run: its counts include that
 earlier work, and an untracked file the run only edited is still listed
-with status added.
+with status added. A dirtyBefore entry with zero counts can mean the run
+put the path back to its committed content, so that earlier work is gone:
+read the path before you report it.
 
 Outcome and exit code:
   0  completed            the only success; still read the deliverable
