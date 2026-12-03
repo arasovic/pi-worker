@@ -61,10 +61,10 @@ Read root `outcome`. `completed` (exit 0) is the only success;
 `run --help` gives each outcome's next move.
 Whatever the outcome, read and report each worker's `model`,
 `thinkingLevel`, `status`, `explanation` (else `partialExplanation`),
-`error`, `warning`, `transcript`, plus `changes` (`dirtyBefore`: pre-run
-edits included), `writes`, `verification`, `git`, `leftoverProcesses`,
-and `worktree`. A failed run's `changes` lists its writes; nothing is
-rolled back.
+`error`, `warning`, `transcript`, plus `changes`
+(`dirtyBefore`: dirty pre-run), `writes`, `verification`, `git`,
+`leftoverProcesses`, and `worktree`. A failed run's `changes` lists its
+writes; nothing is rolled back.
 No answer? See the worker's `error`, else stderr or `runs` JSON `error`.
 
 `completed` does not prove the deliverable: read it yourself or use

@@ -277,6 +277,10 @@ func TestRunResultFieldsMatchSkill(t *testing.T) {
 		}
 	}
 
+	if !strings.Contains(helpPara, "zero counts") {
+		t.Errorf("commandHelp[run] Result (--json): paragraph does not explain a dirtyBefore entry with zero counts")
+	}
+
 	rowStart := strings.Index(help, "\n  7  ")
 	if rowStart < 0 {
 		t.Fatalf("commandHelp[run] has no exit 7 row")
