@@ -960,7 +960,9 @@ two runs from distinct configuration files do not share a gate.
   dirty before the run, the line appends `(N already modified before the
   run)`: those entries' counts are measured against the last commit rather
   than against pre-run content, so they include work that was already
-  there. It can also append `(N without a final newline)`. The sums and
+  there. For one of those entries, zero counts can mean the run put the
+  path back to its committed content, so that earlier work is gone.
+  It can also append `(N without a final newline)`. The sums and
   the clauses count the carried entries only, capped at 100, not all
   `<n>` files; the line is information, not a warning, so it carries no
   `warning:` prefix.
