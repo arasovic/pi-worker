@@ -682,7 +682,9 @@ Each entry in `files` carries:
 - `dirtyBefore`: present and `true` only when the path was already dirty
   before the run started; the line counts are measured against the last
   commit rather than against the pre-run content, so they include work
-  that was already there and the run's share cannot be separated out
+  that was already there and the run's share cannot be separated out.
+  A `dirtyBefore` entry with zero counts can mean the run put the path
+  back to its committed content, so that earlier work is gone.
 - `noFinalNewline`: present and `true` only when the file's last byte is
   not a newline; it is descriptive, not a verdict — it makes no claim
   that this is wrong and no claim about who did it. Together with
