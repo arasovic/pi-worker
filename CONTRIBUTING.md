@@ -72,12 +72,11 @@ on its own branch:
   inventoried module must keep the same module path and name a version; the
   notice tool refuses other replacements.
 
-  After changing modules, run `go mod download all` and commit any resulting
-  `go.sum` change. `go mod tidy` alone is not sufficient: the
-  `release-snapshot` job runs `go mod download all` on a clean checkout, which
-  re-adds `go.sum` entries that `go mod tidy` pruned, and `tools/release`
-  refuses to build a snapshot from a dirty tree. That job fails with
-  `working tree has uncommitted changes`.
+  CI downloads modules with `go mod download`, which fetches what the build
+  needs and leaves `go.sum` as `go mod tidy` wrote it. Do not change it to
+  `go mod download all`: that also restores pruned `go.sum` entries, and
+  `tools/release` refuses to build a snapshot from a dirty tree
+  (`working tree has uncommitted changes`).
 - GitHub Actions: the workflows pin each action to a full commit SHA with
   its release as a trailing comment; Dependabot's `github-actions`
   updates move both together. The companion change updates `ACTION_PINS`
