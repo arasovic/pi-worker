@@ -411,6 +411,68 @@ func TestTranscriptAssistantErrorStateFollowsAssistantBoundaries(t *testing.T) {
 	}
 }
 
+func TestTranscriptLatestAssistantWithoutTextTracksMessageEndContent(t *testing.T) {
+	tests := []struct {
+		name       string
+		message    string
+		wantAbsent bool
+	}{
+		{
+			name:       "thinking only with length stop",
+			message:    `{"role":"assistant","content":[{"type":"thinking","thinking":"..."}],"stopReason":"length"}`,
+			wantAbsent: true,
+		},
+		{
+			name:    "nonblank text",
+			message: `{"role":"assistant","content":[{"type":"text","text":"answer"}],"stopReason":"stop"}`,
+		},
+		{
+			name:       "blank text",
+			message:    `{"role":"assistant","content":[{"type":"text","text":"   "}],"stopReason":"length"}`,
+			wantAbsent: true,
+		},
+		{
+			name:    "missing content is unknown",
+			message: `{"role":"assistant","stopReason":"length"}`,
+		},
+		{
+			name:    "null content is unknown",
+			message: `{"role":"assistant","content":null,"stopReason":"length"}`,
+		},
+		{
+			name:    "non-array content is unknown",
+			message: `{"role":"assistant","content":"unknown","stopReason":"length"}`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			a := &transcriptAccumulator{}
+			ev := Event{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":` + test.message + `}`)}
+			if err := a.OnEvent(ev); err != nil {
+				t.Fatalf("message_end = %v, want nil", err)
+			}
+			if got := a.latestAssistantWithoutText(); got != test.wantAbsent {
+				t.Fatalf("latestAssistantWithoutText() = %v, want %v", got, test.wantAbsent)
+			}
+		})
+	}
+}
+
+func TestTranscriptAssistantMessageStartResetsWithoutTextState(t *testing.T) {
+	a := &transcriptAccumulator{}
+	for _, ev := range []Event{
+		{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"..."}],"stopReason":"length"}}`)},
+		{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)},
+	} {
+		if err := a.OnEvent(ev); err != nil {
+			t.Fatalf("OnEvent(%s) = %v, want nil", ev.Type, err)
+		}
+	}
+	if a.latestAssistantWithoutText() {
+		t.Fatal("assistant message_start did not reset the textless state")
+	}
+}
+
 func TestTranscriptAccumulatorTextDeltaCountCountsNonEmptyDeltas(t *testing.T) {
 	// The wrap-up classification compares this count around the wrap-up
 	// prompt, so only non-empty text_delta frames may raise it: empty text

@@ -2,6 +2,7 @@ package pi
 
 import (
 	"encoding/json"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -64,6 +65,9 @@ type transcriptAccumulator struct {
 	// or rewritten; a newer assistant message clears it exactly as it clears
 	// hasAssistantError.
 	assistantErrorText string
+	// assistantWithoutText records whether the latest assistant message_end
+	// had an array content with no non-blank text part.
+	assistantWithoutText bool
 	// assistantMessages counts every valid assistant message boundary observed
 	// (one per assistant message_start). It is the worker's evidence that a
 	// retried turn produced a newer assistant message: the count after a turn
@@ -99,6 +103,7 @@ func (a *transcriptAccumulator) OnEvent(event Event) error {
 			if assistant, _, _, _ := parseAssistantMessage(frame.Message); assistant {
 				a.hasAssistantError = false
 				a.assistantErrorText = ""
+				a.assistantWithoutText = false
 				a.assistantMessages++
 			}
 		}
@@ -149,6 +154,7 @@ func (a *transcriptAccumulator) OnEvent(event Event) error {
 		}
 		if assistant, stopReason, validStopReason, errorMessage := parseAssistantMessage(frame.Message); assistant {
 			a.hasAssistantError = validStopReason && stopReason == "error"
+			a.assistantWithoutText = assistantContentHasNoText(frame.Message)
 			if a.hasAssistantError {
 				a.assistantErrorText = errorMessage
 			} else {
@@ -263,6 +269,42 @@ func utf8Suffix(value string, max int) string {
 	return value[start:]
 }
 
+// assistantContentHasNoText reports true only when the message has array
+// content without a non-blank text part. Unknown content preserves existing behavior.
+func assistantContentHasNoText(raw json.RawMessage) bool {
+	var message struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &message) != nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(string(message.Content))
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return false
+	}
+	var parts []json.RawMessage
+	if json.Unmarshal(message.Content, &parts) != nil {
+		return false
+	}
+	for _, part := range parts {
+		var content struct {
+			Type json.RawMessage `json:"type"`
+			Text json.RawMessage `json:"text"`
+		}
+		if json.Unmarshal(part, &content) != nil {
+			continue
+		}
+		var partType, text string
+		if json.Unmarshal(content.Type, &partType) != nil || partType != "text" {
+			continue
+		}
+		if json.Unmarshal(content.Text, &text) == nil && strings.TrimSpace(text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // parseAssistantMessage accepts only an object whose role is the exact string
 // "assistant". It separately reports whether stopReason was a string, so a
 // missing or mistyped stopReason cannot preserve an older assistant error, and
@@ -294,6 +336,12 @@ func parseAssistantMessage(raw json.RawMessage) (assistant bool, stopReason stri
 // the model/provider turn fails.
 func (a *transcriptAccumulator) assistantError() bool {
 	return a.hasAssistantError
+}
+
+// latestAssistantWithoutText reports whether the latest assistant message_end
+// carried known array content without non-blank text.
+func (a *transcriptAccumulator) latestAssistantWithoutText() bool {
+	return a.assistantWithoutText
 }
 
 // assistantErrorMessage reports the errorMessage Pi attached to the latest

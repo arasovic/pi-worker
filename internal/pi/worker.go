@@ -573,7 +573,8 @@ func (w *DefaultWorker) Run(ctx context.Context, req WorkerRequest) (result Work
 		if err != nil {
 			return finalize(w.classify(req.Model, ctx, err))
 		}
-		if !transcript.assistantError() && strings.TrimSpace(text) != "" {
+		// Pi 1.6.0+ may return an older reply when the newest one is textless and unfinished (issue #565).
+		if !transcript.assistantError() && !transcript.latestAssistantWithoutText() && strings.TrimSpace(text) != "" {
 			return finalize(WorkerResult{Model: req.Model, Status: StatusCompleted, Explanation: text})
 		}
 		// A turn that settles without a final answer is a continuable stop
