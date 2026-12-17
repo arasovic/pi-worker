@@ -4,7 +4,7 @@
 
 Observed binary: a local `pi` executable resolved from `PATH`.
 
-Observed version: `1.5.2`.
+Observed version: `1.10.0`.
 
 Evidence was collected on 2026-08-10 from `pi --version`, `pi --help`, and
 `pi auth --help`. The installed package source and bundled RPC documentation
@@ -382,9 +382,65 @@ Pi process exits when the run ends. The built-in `grep` tool now resolves
 behaviour the model sees, not an RPC surface Pi Worker parses. No Pi Worker
 production adaptation was needed.
 
+The surface was re-probed on 2026-12-17 against 1.10.0; 1.6.0 (2026-11-20),
+1.6.1 (2026-11-25), 1.7.0 (2026-11-27), 1.8.0 (2026-12-03), 1.9.0
+(2026-12-09), 1.9.1 (2026-12-10), and 1.10.0 (2026-12-11) are covered
+together, and 1.6.0 through 1.9.1 were never pinned. Both releases were
+installed with `npm i --ignore-scripts` into empty scratch directories; the
+global installation stayed at 1.5.2 during the probes. All `@earendil-works/*`
+dependencies remain exact pins, `pi-schema` is now a direct dependency, and
+package `exports`, `bin`, and `engines.node` (`>=22.19.0`) are unchanged. A
+copy of the 1.10.0 installation with every dependency removed gave the same
+promptless RPC probe output and MCP isolation result as the full installation,
+and passed `npm run check:livepiprobe` 2/2; the full installation also passed
+2/2. Thus `pi --version` still identifies the Pi code Pi Worker runs. Every
+launch flag Pi Worker passes remains in `pi --help`, and built-in tool names
+are unchanged; the help adds `--agent-dir` and no longer lists `PI_TELEMETRY`.
+In `dist/modes/rpc/`, `rpc-types` and the `.d.ts` files are byte-identical to
+1.5.2. `jsonl.js` only scans lines incrementally, with the same framing.
+`rpc-mode.js` subscribes to the session before binding extensions, writes
+diagnostics to stderr, also listens for SIGHUP on Windows, and on every
+shutdown path, stdin EOF included, kills the detached child processes Pi
+tracked. `get_state` and the handlers of every command in Pi Worker's
+allowlist are unchanged. One change reaches Pi Worker: since 1.6.0
+(earendil-works/pi#12119), `get_last_assistant_text` skips an assistant
+message that has no text and did not end with `stop`, and answers with an
+older message's text instead; 1.5.2 skipped only an empty `aborted` message.
+Pi Worker now treats that answer as no final text when the newest assistant
+`message_end` carried no non-blank text (#565, #566), so a turn cut off at the
+output limit without text still takes the continuation path. Additive fields
+are optional `imageOutput` on usage and optional `rank` and `label` on models;
+the `cache_warm` usage entry shape is unchanged. After an abort, tool calls
+that never started now emit start and end events with `Operation aborted`;
+Pi Worker aborts only during wrap-up. `RETRYABLE_PROVIDER_ERROR_PATTERN` gained
+status 525, `connection closed`, Node socket error codes,
+`MALFORMED_RESPONSE`, and `api_error`. `isRetryableAssistantError` still
+returns false for `Upstream incomplete: missing_terminal_event` and `upstream
+stream ended early (missing_terminal_event)` on 1.10.0, so the issue #439
+reading still holds. `pi-worker models --json` returned the identical selector
+set on 1.5.2 and 1.10.0 the same day (148 selectors each). The
+promptless/no-inference RPC probe described for 1.0.0, now switching between
+two catalog models and steering `pi-worker-1.10.0-probe`, gave responses
+identical to the same probe on 1.5.2 except for one catalog model's provider
+compatibility metadata in the `set_model` and `get_state` responses, which Pi
+Worker does not read; the RPC process exited 0. MCP isolation, re-measured
+with the 1.0.0 recipe on the full installation and dependency-free copy,
+started the server without `--no-extensions` and did not start it with Pi
+Worker's exact launch flags. `pi-worker run --timeout 3s` on 1.10.0 exited 7
+with outcome `timeout` and no leftover Pi process. `pi-worker doctor` on
+1.10.0 before the pin moved reported an unverified version warning with
+`ready: yes`. The remaining 1.6.0 through 1.10.0 changes do not reach Pi
+Worker: the interactive TUI, codemode, MCP OAuth, provider catalogs and
+default models, `pi update`, the removal of telemetry, the extension API, and
+Windows fixes. The built-in `find` tool now resolves path patterns relative to
+the search directory, the session directory is created when the first file is
+written (Pi Worker creates it before Pi starts), and the system prompt gained
+a model section; those are behaviours the model sees, not an RPC surface Pi
+Worker parses.
+
 ## Compatibility gate
 
-**Gate result: pass for Pi 1.5.2.** The expected `--mode rpc` surface and all
+**Gate result: pass for Pi 1.10.0.** The expected `--mode rpc` surface and all
 required flags are present. Pin or re-probe this exact surface before allowing
 an unpinned Pi upgrade, because RPC command names and event shapes are not
 guaranteed stable by this document.
@@ -527,7 +583,11 @@ current available-model snapshot; otherwise it returns `success: false`.
 assistant message exists or its text is empty: the server serializes the
 undefined "no text" value as `{}`, not as `{"text":null}` as its client
 signature suggests. Empty or missing text means no usable answer, never a
-protocol failure. A successful `prompt` response only means preflight
+protocol failure. Since Pi 1.6.0 the command skips an assistant message
+that has no text and did not end with `stop`, and answers with an older
+message's text instead; Pi Worker therefore accepts the answer only when
+the newest assistant `message_end` carried non-blank text (#565). A
+successful `prompt` response only means preflight
 accepted, queued, or handled the prompt; later failures are emitted in the
 event/message stream, including assistant messages with `stopReason:
 "error"`. Pi-worker reports the stable error as `upstream/model turn ended with
