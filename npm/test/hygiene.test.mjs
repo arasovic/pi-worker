@@ -29,11 +29,11 @@ const releaseWorkflow = (() => {
 })();
 const ACTION_PINS = {
   "actions/checkout": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
-  "actions/setup-go": "actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e",
-  "actions/setup-node": "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+  "actions/setup-go": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+  "actions/setup-node": "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
   "actions/upload-artifact": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
   "actions/download-artifact": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
-  "actions/dependency-review-action": "actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294",
+  "actions/dependency-review-action": "actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec",
 };
 const joinParts = (...parts) => parts.join("");
 const machineHome = joinParts("/Us", "ers/");
