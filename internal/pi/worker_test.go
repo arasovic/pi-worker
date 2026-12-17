@@ -1369,6 +1369,57 @@ func TestWorkerContinuesAfterEmptySettledTurnThenCompletes(t *testing.T) {
 	}
 }
 
+// TestWorkerContinuesAfterTextlessCutoffDespiteOlderPiReply ensures a
+// textless newest message makes Pi's stale get_last_assistant_text response
+// ineligible as the completed answer.
+func TestWorkerContinuesAfterTextlessCutoffDespiteOlderPiReply(t *testing.T) {
+	scriptConfig := happyPathScript("unused")
+	firstTurn := []script.Step{
+		{Response: &script.Response{Success: true}},
+		{Event: json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[{"type":"text","text":"interim narration"}]}}`)},
+		{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"interim narration"}],"stopReason":"toolUse"}}`)},
+		{Event: json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[{"type":"thinking","thinking":"..."}]}}`)},
+		{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"..."}],"stopReason":"length"}}`)},
+		{Event: json.RawMessage(`{"type":"agent_end","messages":[],"willRetry":false}`)},
+		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
+	}
+	secondTurn := []script.Step{
+		{Response: &script.Response{Success: true}},
+		{Event: json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[]}}`)},
+		{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"final answer text"}],"stopReason":"stop"}}`)},
+		{Event: json.RawMessage(`{"type":"agent_end","messages":[],"willRetry":false}`)},
+		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
+	}
+	scriptConfig.TriggerSequences = map[string][][]script.Step{
+		"prompt": {firstTurn, secondTurn},
+		"get_last_assistant_text": {
+			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"text":"interim narration"}`)}}},
+			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"text":"final answer text"}`)}}},
+		},
+	}
+	logPath := setupFakePiEnv(t, scriptConfig)
+
+	result := New(fakePiBin).Run(context.Background(), WorkerRequest{
+		Model:     "acme/m-1",
+		Prompt:    "go",
+		Workspace: t.TempDir(),
+	})
+
+	if result.Status != StatusCompleted {
+		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
+	}
+	if result.Explanation != "final answer text" {
+		t.Fatalf("explanation = %q, want the continuation turn's text", result.Explanation)
+	}
+	if result.ContinuationAttempts != 1 {
+		t.Fatalf("continuationAttempts = %d, want 1", result.ContinuationAttempts)
+	}
+	types := waitRequestLog(t, logPath, 7)
+	if got := countStrings(types, "prompt"); got != 2 {
+		t.Fatalf("request log = %v, want two prompts", types)
+	}
+}
+
 // TestWorkerStopsAfterOneContinuationWhenAnEmptySettledTurnRepeats covers the
 // deterministic empty stop: the continuation turn settles with no newer
 // assistant message, so the worker stops after exactly one continuation

@@ -1248,7 +1248,7 @@ func TestWorkerDebugThrottlesUpdateFloods(t *testing.T) {
 		steps = append(steps, script.Step{Event: messageUpdate()})
 	}
 	steps = append(steps,
-		script.Step{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[]}}`)},
+		script.Step{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`)},
 		script.Step{Event: json.RawMessage(`{"type":"agent_settled"}`)},
 	)
 	setupFakePiEnv(t, &script.Script{Triggers: map[string][]script.Step{
