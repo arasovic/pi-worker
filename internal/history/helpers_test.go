@@ -50,7 +50,7 @@ func prune(t *testing.T, h *History, keep int) (Outcome, []Result) {
 	t.Helper()
 	plan := planAndPin(t, h, keep)
 	results := deleteAll(plan)
-	return plan.Outcome, results
+	return plan.Outcome(), results
 }
 
 // failures joins the messages of the runs a prune could not delete.

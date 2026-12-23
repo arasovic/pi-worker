@@ -22,8 +22,8 @@ func TestDeleteSparesAnUnknownDirectoryChangedSinceThePlan(t *testing.T) {
 
 	age(t, runDir, 0)
 	results := deleteAll(plan)
-	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome.KeptUnreadable, []string{runID}) {
-		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome.KeptUnreadable)
+	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
+		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome().KeptUnreadable)
 	}
 	requirePresent(t, runDir)
 }
@@ -40,8 +40,8 @@ func TestDeleteSparesAnUnknownRecordChangedSinceThePlan(t *testing.T) {
 
 	age(t, record, 0)
 	results := deleteAll(plan)
-	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome.KeptUnreadable, []string{runID}) {
-		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome.KeptUnreadable)
+	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
+		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome().KeptUnreadable)
 	}
 	requirePresent(t, record)
 }
@@ -85,8 +85,8 @@ func TestPruneSymlinkRecordByTheLinkNotTheTarget(t *testing.T) {
 
 	// The link is new and its target is old: the unknown record is spared.
 	plan := planAndPin(t, h, 0)
-	if len(plan.Runs) != 0 || !slices.Equal(plan.Outcome.KeptUnreadable, []string{runID}) {
-		t.Fatalf("plan deletes %v and keeps unreadable %v, want the fresh link kept", plan.Runs, plan.Outcome.KeptUnreadable)
+	if len(plan.Runs()) != 0 || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
+		t.Fatalf("plan deletes %v and keeps unreadable %v, want the fresh link kept", plan.Runs(), plan.Outcome().KeptUnreadable)
 	}
 
 	// The same link, selected under an outcome that is never spared: a gate

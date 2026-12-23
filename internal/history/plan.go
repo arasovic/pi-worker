@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -39,14 +40,10 @@ type Result struct {
 // Plan is one prune. Call Pin before asking anyone to confirm, Refresh after
 // the confirmation, then Delete, and Close in every case.
 type Plan struct {
-	// Runs lists the runs Delete removes, newest first.
-	Runs []runlog.Run
-	// Outcome holds what the plan keeps and, after Delete, what was deleted.
-	Outcome Outcome
-
 	history *History
 	keep    int
 	chosen  selection
+	outcome Outcome
 	// roots are the directories Pin opened, by path.
 	roots map[string]*os.Root
 }
@@ -60,14 +57,19 @@ func (h *History) Plan(keep int) (*Plan, error) {
 	}
 	chosen := selectRuns(found, keep)
 	return &Plan{
-		Runs:    chosen.toDelete,
-		Outcome: chosen.kept,
 		history: h,
 		keep:    keep,
 		chosen:  chosen,
+		outcome: chosen.kept,
 		roots:   make(map[string]*os.Root),
 	}, nil
 }
+
+// Runs lists the runs Delete removes, newest first.
+func (p *Plan) Runs() []runlog.Run { return p.chosen.toDelete }
+
+// Outcome is what the plan keeps and, after Delete, what was deleted.
+func (p *Plan) Outcome() Outcome { return p.outcome }
 
 // Pin opens each directory a selected run was found in, once. Every delete goes
 // through that handle by bare name, so a directory swapped after Pin, during a
@@ -75,7 +77,7 @@ func (h *History) Plan(keep int) (*Plan, error) {
 // records directory. A swap between Plan and Pin is not detected here: the
 // identity checks of Delete refuse what the new directory holds.
 func (p *Plan) Pin() error {
-	for _, run := range p.Runs {
+	for _, run := range p.chosen.toDelete {
 		for _, a := range p.chosen.artifacts[run.RunID] {
 			dir := p.history.parentOf(a)
 			if dir == "" || p.roots[dir] != nil {
@@ -113,30 +115,30 @@ func (p *Plan) Refresh(ctx context.Context) (same bool, err error) {
 	if !sameDeletions(p.chosen, again) {
 		return false, nil
 	}
-	p.Outcome = again.kept
+	p.outcome = again.kept
 	return true, nil
 }
 
 // Delete removes the planned runs, oldest first, and reports each one. A failure
 // does not stop the others. It stops before the next run when ctx ends.
 func (p *Plan) Delete(ctx context.Context, report func(Result)) {
-	for i := len(p.Runs) - 1; i >= 0; i-- {
+	for _, run := range slices.Backward(p.chosen.toDelete) {
 		if ctx.Err() != nil {
 			return
 		}
-		id := p.Runs[i].RunID
+		id := run.RunID
 		result := Result{RunID: id, Fate: Spared}
 		spared, err := p.remove(id)
 		switch {
 		case err != nil:
 			result.Fate, result.Err = Failed, err
 		case spared == sparedRunning:
-			p.Outcome.KeptRunning = append(p.Outcome.KeptRunning, id)
+			p.outcome.KeptRunning = append(p.outcome.KeptRunning, id)
 		case spared == sparedUnreadable:
-			p.Outcome.KeptUnreadable = append(p.Outcome.KeptUnreadable, id)
+			p.outcome.KeptUnreadable = append(p.outcome.KeptUnreadable, id)
 		default:
 			result.Fate = Deleted
-			p.Outcome.Deleted = append(p.Outcome.Deleted, id)
+			p.outcome.Deleted = append(p.outcome.Deleted, id)
 		}
 		report(result)
 	}

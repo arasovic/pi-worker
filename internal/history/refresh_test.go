@@ -42,7 +42,7 @@ func TestDeleteStaysInThePinnedRecordsDirectory(t *testing.T) {
 	aside := swapForLink(t, h.records, other)
 	requireRefresh(t, plan, true)
 	results := deleteAll(plan)
-	requireDeleted(t, plan.Outcome, results, runID)
+	requireDeleted(t, plan.Outcome(), results, runID)
 	requireGone(t, filepath.Join(aside, runID+".jsonl"))
 	requirePresent(t, replacement)
 }
@@ -62,7 +62,7 @@ func TestDeleteStaysInThePinnedLegacyDirectory(t *testing.T) {
 
 	requireRefresh(t, plan, true)
 	results := deleteAll(plan)
-	requireDeleted(t, plan.Outcome, results, runID)
+	requireDeleted(t, plan.Outcome(), results, runID)
 	requireGone(t, filepath.Join(aside, runID))
 	requirePresent(t, filepath.Join(h.legacy, runID, "snapshot.json"))
 }
@@ -153,8 +153,8 @@ func TestDeleteRefusesAFileThePlanNeverSaw(t *testing.T) {
 	writeFile(t, record, "{\"schemaVersion\":1}\n")
 	requireRefresh(t, plan, true)
 	results := deleteAll(plan)
-	if got := failures(results); !strings.Contains(got, "no longer the record that was listed") || len(plan.Outcome.Deleted) != 0 {
-		t.Fatalf("deleted %v with failures %q, want the identity refusal", plan.Outcome.Deleted, got)
+	if got := failures(results); !strings.Contains(got, "no longer the record that was listed") || len(plan.Outcome().Deleted) != 0 {
+		t.Fatalf("deleted %v with failures %q, want the identity refusal", plan.Outcome().Deleted, got)
 	}
 	if len(results) != 1 {
 		t.Fatalf("results = %+v, want one", results)

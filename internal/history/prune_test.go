@@ -74,8 +74,8 @@ func TestPruneSparesAFreshUnreadableRecord(t *testing.T) {
 	writeFile(t, record, "")
 
 	plan := planAndPin(t, h, 0)
-	if len(plan.Runs) != 0 || plan.Outcome.KeptNewest != 0 || len(plan.Outcome.KeptRunning) != 0 || !slices.Equal(plan.Outcome.KeptUnreadable, []string{runID}) {
-		t.Fatalf("plan deletes %v with outcome %+v, want the record kept unreadable", plan.Runs, plan.Outcome)
+	if len(plan.Runs()) != 0 || plan.Outcome().KeptNewest != 0 || len(plan.Outcome().KeptRunning) != 0 || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
+		t.Fatalf("plan deletes %v with outcome %+v, want the record kept unreadable", plan.Runs(), plan.Outcome())
 	}
 	deleteAll(plan)
 	requirePresent(t, record)

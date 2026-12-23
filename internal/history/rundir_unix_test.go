@@ -32,8 +32,8 @@ func TestDeleteSparesARunDirectoryLockedAfterThePlan(t *testing.T) {
 	}
 
 	results := deleteAll(plan)
-	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome.KeptRunning, []string{runID}) || len(plan.Outcome.Deleted) != 0 {
-		t.Fatalf("Delete reported %+v with outcome %+v, want the run kept as running", results, plan.Outcome)
+	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptRunning, []string{runID}) || len(plan.Outcome().Deleted) != 0 {
+		t.Fatalf("Delete reported %+v with outcome %+v, want the run kept as running", results, plan.Outcome())
 	}
 	requirePresent(t, filepath.Join(runDir, "snapshot.json"), lockPath)
 }

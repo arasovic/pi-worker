@@ -28,7 +28,7 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 
 	// A cancelled context is never reported as a finished prune, not even
 	// with nothing to delete.
-	if len(plan.Runs) == 0 && opts.format == humanOutput && ctx.Err() == nil {
+	if len(plan.Runs()) == 0 && opts.format == humanOutput && ctx.Err() == nil {
 		fmt.Fprintln(a.stdout, "nothing to prune")
 		return exitOK
 	}
@@ -37,27 +37,27 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 	if err := plan.Pin(); err != nil {
 		return a.fail("%v", err)
 	}
-	if len(plan.Runs) > 0 && !opts.yes {
+	if len(plan.Runs()) > 0 && !opts.yes {
 		if code, proceed := a.confirmPrune(ctx, opts, plan); !proceed {
 			return code
 		}
 	}
 	if ctx.Err() != nil {
-		return a.reportCancelledPrune(opts, plan.Outcome)
+		return a.reportCancelledPrune(opts, plan.Outcome())
 	}
 	code = a.deletePlanned(ctx, opts, plan)
 	// The last look at ctx: a cancel that arrives while the result is printed
 	// is not reported, because the work is done.
 	if ctx.Err() != nil {
-		return a.reportCancelledPrune(opts, plan.Outcome)
+		return a.reportCancelledPrune(opts, plan.Outcome())
 	}
 	if opts.format == jsonOutput {
-		if failed := a.printPruneDocument(plan.Outcome); failed != exitOK {
+		if failed := a.printPruneDocument(plan.Outcome()); failed != exitOK {
 			return failed
 		}
 		return code
 	}
-	a.printPruneSummary(plan.Outcome)
+	a.printPruneSummary(plan.Outcome())
 	return code
 }
 
@@ -65,10 +65,10 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 // because the answer may have taken long, and refuses if the selection changed.
 // proceed is false when the command is over, with code as its result.
 func (a *app) confirmPrune(ctx context.Context, opts runsOptions, plan *history.Plan) (code int, proceed bool) {
-	printRunTable(a.stderr, plan.Runs)
-	yes, err := a.confirm(ctx, fmt.Sprintf("delete %d run records? [y/N] ", len(plan.Runs)))
+	printRunTable(a.stderr, plan.Runs())
+	yes, err := a.confirm(ctx, fmt.Sprintf("delete %d run records? [y/N] ", len(plan.Runs())))
 	if err != nil {
-		return a.reportCancelledPrune(opts, plan.Outcome), false
+		return a.reportCancelledPrune(opts, plan.Outcome()), false
 	}
 	if !yes {
 		fmt.Fprintln(a.stdout, "nothing deleted")
@@ -77,7 +77,7 @@ func (a *app) confirmPrune(ctx context.Context, opts runsOptions, plan *history.
 	same, err := plan.Refresh(ctx)
 	switch {
 	case ctx.Err() != nil:
-		return a.reportCancelledPrune(opts, plan.Outcome), false
+		return a.reportCancelledPrune(opts, plan.Outcome()), false
 	case err != nil:
 		return a.fail("runs prune retry: %v", err), false
 	case !same:
