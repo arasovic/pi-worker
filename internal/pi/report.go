@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // report gathers what one run measured and has to say, and puts it on whatever
@@ -34,7 +33,7 @@ func newReport(req WorkerRequest) *report {
 	return &report{
 		model:         req.Model,
 		transcriptDir: req.TranscriptDir,
-		activity:      activityAccumulator{workerID: req.WorkerID, observe: req.OnActivity, now: time.Now},
+		activity:      activityAccumulator{workerID: req.WorkerID, observe: req.OnActivity},
 		thinking:      thinkingOutcome{requested: req.ThinkingLevel},
 	}
 }

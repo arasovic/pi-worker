@@ -2,7 +2,7 @@ package pi
 
 import (
 	"encoding/json"
-	"strconv"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -11,7 +11,7 @@ import (
 // bounded in number and id length. A call over either bound, or with no id, is
 // logged without a duration.
 const (
-	toolStartCap       = debugLineBudget / 8
+	toolStartCap       = 64
 	toolCallIDMaxBytes = 128
 )
 
@@ -21,7 +21,7 @@ const (
 type eventTrace struct {
 	debug      *WorkerScope
 	phase      string
-	toolStarts map[string]time.Duration
+	toolStarts map[string]time.Time
 }
 
 // event logs one event. Types not listed are not logged.
@@ -34,7 +34,7 @@ func (t *eventTrace) event(eventType string, frame []byte) {
 	case "tool_execution_end":
 		t.toolEnd(frame)
 	case eventAgentSettled:
-		t.debug.LogTerminal(debugSettled)
+		t.debug.logTerminal(debugSettled)
 	}
 }
 
@@ -54,7 +54,7 @@ func (t *eventTrace) messageUpdate(frame []byte) {
 		return
 	}
 	t.phase = phase
-	t.debug.Log(phase, "elapsed="+t.debug.Elapsed().Round(time.Millisecond).String())
+	t.debug.Log(phase, "elapsed="+t.debug.elapsed())
 }
 
 // toolCall is what a tool execution event is read for. A frame that does not
@@ -71,9 +71,9 @@ func (t *eventTrace) toolStart(frame []byte) {
 	if id := call.ToolCallID; id != "" && len(id) <= toolCallIDMaxBytes {
 		if _, tracked := t.toolStarts[id]; tracked || len(t.toolStarts) < toolStartCap {
 			if t.toolStarts == nil {
-				t.toolStarts = make(map[string]time.Duration)
+				t.toolStarts = make(map[string]time.Time)
 			}
-			t.toolStarts[id] = t.debug.Elapsed()
+			t.toolStarts[id] = time.Now()
 		}
 	}
 	t.debug.Log("tool="+toolName(call.ToolName), debugStarted)
@@ -88,7 +88,7 @@ func (t *eventTrace) toolEnd(frame []byte) {
 	}
 	if started, ok := t.toolStarts[call.ToolCallID]; ok {
 		delete(t.toolStarts, call.ToolCallID)
-		fields = append(fields, "duration="+(t.debug.Elapsed()-started).Round(time.Millisecond).String())
+		fields = append(fields, "duration="+milliseconds(time.Since(started)))
 	}
 	if call.IsError {
 		cause, exitCode := bashFailureCause(call.ToolName, frame)
@@ -135,29 +135,31 @@ func modelPhase(subtype string) string {
 	}
 }
 
-// bashFailureCause reads why a bash call failed from the status line Pi puts at
-// the end of its output. No output is returned, and the exit code only when it
-// is a number.
+// The status lines Pi ends the output of a failed bash call with.
+var (
+	bashExited   = regexp.MustCompile(`^Command exited with code ([1-9][0-9]{0,9})$`)
+	bashTimedOut = regexp.MustCompile(`^Command timed out after [0-9]+(\.[0-9]+)? seconds$`)
+	bashAborted  = regexp.MustCompile(`^(Command|Operation) aborted$`)
+)
+
+// bashFailureCause reads why a bash call failed from its status line. Nothing
+// else of the output is returned.
 func bashFailureCause(tool string, frame []byte) (cause, exitCode string) {
 	if tool != "bash" {
 		return "unknown", ""
 	}
-	status, ok := finalBashStatus(lastResultText(frame))
-	if !ok {
+	status := finalBashStatus(lastResultText(frame))
+	if exited := bashExited.FindStringSubmatch(status); exited != nil {
+		return "nonzero-exit", exited[1]
+	}
+	switch {
+	case bashTimedOut.MatchString(status):
+		return "timeout", ""
+	case bashAborted.MatchString(status):
+		return "cancelled", ""
+	default:
 		return "unknown", ""
 	}
-	if code, found := strings.CutPrefix(status, "Command exited with code "); found && isPositiveDecimal(code) {
-		return "nonzero-exit", code
-	}
-	if after, found := strings.CutPrefix(status, "Command timed out after "); found {
-		if seconds, found := strings.CutSuffix(after, " seconds"); found && isDecimal(seconds) {
-			return "timeout", ""
-		}
-	}
-	if status == "Command aborted" || status == "Operation aborted" {
-		return "cancelled", ""
-	}
-	return "unknown", ""
 }
 
 // lastResultText returns the last entry of a tool result if it is text.
@@ -180,42 +182,11 @@ func lastResultText(frame []byte) string {
 	return entry.Text
 }
 
-// finalBashStatus returns the status Pi appends, which is the whole output or
-// its last line after a blank one.
-func finalBashStatus(text string) (string, bool) {
-	if (strings.HasPrefix(text, "Command ") || text == "Operation aborted") && !strings.Contains(text, "\n\n") {
-		return text, true
+// finalBashStatus returns what follows the last blank line, or the whole text
+// when a command without output left only the status.
+func finalBashStatus(text string) string {
+	if i := strings.LastIndex(text, "\n\n"); i >= 0 {
+		return text[i+2:]
 	}
-	if index := strings.LastIndex(text, "\n\n"); index >= 0 && index+2 < len(text) {
-		status := text[index+2:]
-		if !strings.Contains(status, "\n") {
-			return status, true
-		}
-	}
-	return "", false
-}
-
-func isPositiveDecimal(value string) bool {
-	if !isDecimal(value) || value[0] == '0' {
-		return false
-	}
-	n, err := strconv.ParseUint(value, 10, 64)
-	return err == nil && n > 0
-}
-
-func isDecimal(value string) bool {
-	if value == "" {
-		return false
-	}
-	dot := false
-	for i := 0; i < len(value); i++ {
-		switch {
-		case value[i] >= '0' && value[i] <= '9':
-		case value[i] == '.' && !dot:
-			dot = true
-		default:
-			return false
-		}
-	}
-	return value[0] != '.' && value[len(value)-1] != '.'
+	return text
 }

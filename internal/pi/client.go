@@ -169,7 +169,7 @@ func (c *rpcClient) handleEvent(eventType string, frame []byte) error {
 // sentRequest is a request on the wire whose response has not arrived.
 type sentRequest struct {
 	id, kind string
-	started  time.Duration
+	started  time.Time
 }
 
 // send writes one request. Only the documented types can leave the process.
@@ -179,7 +179,7 @@ func (c *rpcClient) send(req request) (sentRequest, error) {
 	}
 	c.nextID++
 	req.ID = "r" + strconv.Itoa(c.nextID)
-	sent := sentRequest{id: req.ID, kind: req.Type, started: c.debug.Elapsed()}
+	sent := sentRequest{id: req.ID, kind: req.Type, started: time.Now()}
 	c.debug.Log("rpc="+sent.kind, debugStarted)
 	if err := c.out.WriteFrame(req); err != nil {
 		return sentRequest{}, c.failRPC(sent, newTransportError(err))
@@ -237,7 +237,7 @@ func (c *rpcClient) roundTrip(ctx context.Context, req request) (*wireResponse, 
 }
 
 func (c *rpcClient) logRPC(sent sentRequest, outcome string) {
-	c.debug.Log("rpc="+sent.kind, outcome, "duration="+(c.debug.Elapsed()-sent.started).Round(time.Millisecond).String())
+	c.debug.Log("rpc="+sent.kind, outcome, "duration="+milliseconds(time.Since(sent.started)))
 }
 
 func (c *rpcClient) failRPC(sent sentRequest, err error) error {

@@ -1,8 +1,8 @@
 package pi
 
 import (
+	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,13 +29,11 @@ const (
 const (
 	// debugMaxLineBytes bounds a line, cut on a UTF-8 boundary.
 	debugMaxLineBytes = 512
-	// The budgets of the three lanes and one line for the exhaustion notice
-	// add up to the bound of a run.
+	// Each lane has a budget of its own, so that a flood in one leaves room in
+	// the others. With the one exhaustion notice a sink writes at most 512 lines.
 	debugRegularLineBudget   = 315
 	debugHeartbeatLineBudget = 180
 	debugTerminalLineBudget  = 16
-	debugBudgetNoticeLines   = 1
-	debugLineBudget          = debugRegularLineBudget + debugHeartbeatLineBudget + debugTerminalLineBudget + debugBudgetNoticeLines
 )
 
 // debugBudgetExhausted is written once, when a lane first runs out.
@@ -43,226 +41,120 @@ const debugBudgetExhausted = "debug budget exhausted"
 
 // DebugSink writes the debug lines of one run. It is safe for concurrent use,
 // strips control characters so that a hostile value cannot forge a line, and
-// bounds the number and length of lines. A nil sink or writer does nothing.
-// Worker hosts of a background run each have their own, so there the bound is
-// per worker.
+// bounds the number and length of lines. A nil sink writes nothing. Worker hosts
+// of a background run each have their own, so there the bound is per worker.
 type DebugSink struct {
-	mu                sync.Mutex
-	w                 io.Writer
 	start             time.Time
-	now               func() time.Time
-	newHeartbeatTimer func(time.Duration) debugTimer
-	lines             int
-	regularLines      int
-	heartbeatLines    int
-	terminalLines     int
-	notified          bool
+	heartbeatInterval time.Duration // shortened by a test
+
+	mu        sync.Mutex
+	w         io.Writer
+	regular   debugLane
+	heartbeat debugLane
+	terminal  debugLane
+	notified  bool
 }
 
-// NewDebugSink returns a sink on the wall clock.
+// debugLane counts the lines of one kind against their budget.
+type debugLane struct{ lines, budget int }
+
+// NewDebugSink returns a sink that counts elapsed time from now.
 func NewDebugSink(w io.Writer) *DebugSink {
-	return newDebugSink(w, time.Now())
+	return NewDebugSinkAt(w, time.Now())
 }
 
 // NewDebugSinkAt counts elapsed time from start, so that the processes of one
 // run share an origin.
 func NewDebugSinkAt(w io.Writer, start time.Time) *DebugSink {
-	return newDebugSink(w, start)
-}
-
-func newDebugSink(w io.Writer, start time.Time) *DebugSink {
-	return newDebugSinkWithClock(w, start, time.Now)
-}
-
-// newDebugSinkWithClock lets a test drive the clock.
-func newDebugSinkWithClock(w io.Writer, start time.Time, now func() time.Time) *DebugSink {
 	return &DebugSink{
-		w: w, start: start, now: now,
-		newHeartbeatTimer: newStandardDebugTimer,
+		start:             start,
+		heartbeatInterval: heartbeatInterval,
+		w:                 w,
+		regular:           debugLane{budget: debugRegularLineBudget},
+		heartbeat:         debugLane{budget: debugHeartbeatLineBudget},
+		terminal:          debugLane{budget: debugTerminalLineBudget},
 	}
 }
 
-// Worker returns the view of the sink for one worker.
+// Worker returns the view of the sink for one worker, nil for a nil sink.
 func (s *DebugSink) Worker(id int) *WorkerScope {
-	return &WorkerScope{sink: s, id: id, lastPhase: "starting"}
-}
-
-// Elapsed is the time since the sink's origin. It is nil-safe.
-func (s *DebugSink) Elapsed() time.Duration {
-	if s == nil || s.now == nil {
-		return 0
+	if s == nil {
+		return nil
 	}
-	return s.now().Sub(s.start)
+	return &WorkerScope{sink: s, id: id, phase: "starting"}
 }
 
-// WorkerScope is one worker's view of a sink. It holds that worker's label and
-// heartbeat state.
+// write writes one line and reports whether lane had room for it. The first line
+// that a full regular or heartbeat lane drops is replaced by a notice.
+func (s *DebugSink) write(lane *debugLane, workerID int, fields []string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case lane.lines < lane.budget:
+		lane.lines++
+	case lane != &s.terminal && !s.notified:
+		s.notified = true
+		fields = []string{debugBudgetExhausted}
+	default:
+		return false
+	}
+	line := fmt.Sprintf("[pi-worker +%s] worker=%d %s", milliseconds(time.Since(s.start)), workerID, strings.Join(fields, " "))
+	_, _ = io.WriteString(s.w, TruncateUTF8(sanitizeLine(line), debugMaxLineBytes)+"\n")
+	return true
+}
+
+// WorkerScope is one worker's view of a sink. A nil scope does nothing.
 type WorkerScope struct {
 	sink *DebugSink
 	id   int
 
-	heartbeatMu       sync.Mutex
-	heartbeatRunning  bool
-	heartbeatStop     func()
-	heartbeatActivity chan<- struct{}
-	lastActivity      time.Duration
-	lastPhase         string
+	mu       sync.Mutex // taken before the sink's
+	phase    string     // the last phase logged
+	lastLine time.Time  // when this worker last wrote a line
 }
 
 // Log writes one line in the regular lane. The fields must already be safe to
-// show. A nil scope does nothing.
+// show.
 func (w *WorkerScope) Log(event string, fields ...string) {
-	if w == nil || w.sink == nil {
-		return
-	}
-	if phase, ok := fixedDebugPhase(event); ok {
-		w.heartbeatMu.Lock()
-		w.lastPhase = phase
-		w.heartbeatMu.Unlock()
-	}
-	fields = append([]string{"worker=" + strconv.Itoa(w.id), event}, fields...)
-	if w.sink.log(w, debugRegularLineKind, fields) {
-		w.recordDebugActivity()
+	if w != nil {
+		w.log(&w.sink.regular, event, fields)
 	}
 }
 
-// LogTerminal writes a settlement or final status line in its own lane, which
+// logTerminal writes a settlement or final status line in its own lane, which
 // regular and heartbeat lines cannot fill.
-func (w *WorkerScope) LogTerminal(event string, fields ...string) {
-	if w == nil || w.sink == nil {
-		return
-	}
-	if phase, ok := fixedDebugPhase(event); ok {
-		w.heartbeatMu.Lock()
-		w.lastPhase = phase
-		w.heartbeatMu.Unlock()
-	}
-	fields = append([]string{"worker=" + strconv.Itoa(w.id), event}, fields...)
-	if w.sink.log(w, debugTerminalLineKind, fields) {
-		w.recordDebugActivity()
+func (w *WorkerScope) logTerminal(event string, fields ...string) {
+	if w != nil {
+		w.log(&w.sink.terminal, event, fields)
 	}
 }
 
-func fixedDebugPhase(event string) (string, bool) {
-	switch event {
-	case debugStarting:
-		return "starting", true
-	case debugThinking:
-		return "thinking-confirmed", true
-	case debugModelThinking:
-		return "model-thinking", true
-	case debugModelOutput:
-		return "model-output", true
-	case debugModelToolCall:
-		return "model-tool-call", true
-	case debugModelActivity:
-		return "model-activity", true
-	case debugContinuation:
-		return "continuation", true
-	case debugSettled:
-		return "settled", true
-	default:
-		return "", false
+func (w *WorkerScope) log(lane *debugLane, event string, fields []string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if phase, ok := strings.CutPrefix(event, "phase="); ok {
+		w.phase = phase
+	}
+	w.writeLocked(lane, append([]string{event}, fields...)...)
+}
+
+// writeLocked writes a line and remembers when. The caller holds w.mu.
+func (w *WorkerScope) writeLocked(lane *debugLane, fields ...string) {
+	if w.sink.write(lane, w.id, fields) {
+		w.lastLine = time.Now()
 	}
 }
 
-func (w *WorkerScope) recordDebugActivity() {
-	if w == nil || w.sink == nil {
-		return
-	}
-	w.heartbeatMu.Lock()
-	w.lastActivity = w.Elapsed()
-	activity := w.heartbeatActivity
-	w.heartbeatMu.Unlock()
-	if activity != nil {
-		select {
-		case activity <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (s *DebugSink) logHeartbeat(scope *WorkerScope, fields ...string) bool {
-	return s.log(scope, debugHeartbeatLineKind, append([]string{"worker=" + strconv.Itoa(scope.id)}, fields...))
-}
-
-// Elapsed is the run elapsed time on the shared sink clock. It is
-// nil-safe.
-func (w *WorkerScope) Elapsed() time.Duration {
+// elapsed is the time since the sink's origin as a debug field value.
+func (w *WorkerScope) elapsed() string {
 	if w == nil {
-		return 0
+		return ""
 	}
-	return w.sink.Elapsed()
+	return milliseconds(time.Since(w.sink.start))
 }
 
-// enabled reports whether this scope has a real destination. It lets callers
-// avoid starting background diagnostics when debug output is disabled.
-func (w *WorkerScope) enabled() bool {
-	return w != nil && w.sink != nil && w.sink.w != nil
-}
-
-type debugLineKind uint8
-
-const (
-	debugRegularLineKind debugLineKind = iota
-	debugHeartbeatLineKind
-	debugTerminalLineKind
-)
-
-// log writes one sanitized line and reports whether a line was actually
-// emitted. The report drives the worker activity signal, so suppressed lines
-// never postpone a heartbeat.
-func (s *DebugSink) log(scope *WorkerScope, kind debugLineKind, fields []string) bool {
-	if s.w == nil {
-		return false
-	}
-	line := "[pi-worker +" + s.elapsedString() + "] " + strings.Join(fields, " ")
-	line = TruncateUTF8(sanitizeLine(line), debugMaxLineBytes)
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if kind == debugTerminalLineKind {
-		if s.terminalLines >= debugTerminalLineBudget || s.lines >= debugLineBudget {
-			return false
-		}
-		s.terminalLines++
-		s.lines++
-		s.writeLocked(line)
-		return true
-	}
-
-	laneLimit := debugRegularLineBudget
-	laneLines := &s.regularLines
-	if kind == debugHeartbeatLineKind {
-		laneLimit = debugHeartbeatLineBudget
-		laneLines = &s.heartbeatLines
-	}
-	if *laneLines >= laneLimit || s.lines >= debugLineBudget {
-		if !s.notified && s.lines < debugLineBudget {
-			s.notified = true
-			s.lines++
-			s.writeLocked("[pi-worker +" + s.elapsedString() + "] worker=" +
-				strconv.Itoa(scope.id) + " " + debugBudgetExhausted)
-			return true
-		}
-		return false
-	}
-	(*laneLines)++
-	s.lines++
-	s.writeLocked(line)
-	return true
-}
-
-// writeLocked writes one complete line. Callers hold the sink mutex.
-func (s *DebugSink) writeLocked(line string) {
-	_, _ = io.WriteString(s.w, line+"\n")
-}
-
-// elapsedString is the human-readable elapsed time on the sink clock.
-func (s *DebugSink) elapsedString() string {
-	return s.Elapsed().Round(time.Millisecond).String()
-}
+// milliseconds writes d the way every debug line does.
+func milliseconds(d time.Duration) string { return d.Round(time.Millisecond).String() }
 
 // sanitizeLine replaces every control character with '?' so a hostile event
 // type, tool name, or other metadata value cannot forge a new log line.

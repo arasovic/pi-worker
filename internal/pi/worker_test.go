@@ -3,10 +3,10 @@ package pi
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -177,33 +177,22 @@ func TestWorkerThatCannotStartPiIsUnavailable(t *testing.T) {
 }
 
 func TestWorkerHeartbeatCoversSetupAndStopsBeforeTheFinalStatus(t *testing.T) {
-	clock := &fakeClock{t: time.Unix(0, 0)}
 	var out bytes.Buffer
-	sink := newDebugSinkWithClock(&out, clock.t, clock.now)
-	timer := driveHeartbeat(sink)
+	beat, seen := context.WithCancel(context.Background())
+	defer seen()
+	sink := NewDebugSink(io.MultiWriter(&out, cancelOnLine{"phase=waiting-for-pi", seen}))
+	sink.heartbeatInterval = time.Millisecond
 
 	result, _ := runScripted(t, context.Background(), New(fakePiBin), answerScript("done"), WorkerRequest{
 		Debug: sink,
 		// Runs after the heartbeat started and before the first request.
-		OnProcessStart: func(int, int) {
-			clock.advance(debugHeartbeatInterval)
-			timer.ticks <- clock.now()
-			<-timer.resets
-		},
+		OnProcessStart: func(int, int) { <-beat.Done() },
 	})
 
 	if result.Status != StatusCompleted {
 		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
 	}
-	if timer.running() {
-		t.Error("heartbeat loop still running after Run")
-	}
 	bodies := debugBodies(t, out.String())
-	beat := slices.IndexFunc(bodies, func(body string) bool { return strings.Contains(body, "phase=waiting-for-pi") })
-	prompt := slices.IndexFunc(bodies, func(body string) bool { return strings.Contains(body, "rpc=prompt") })
-	if beat < 0 || beat > prompt {
-		t.Errorf("heartbeat at line %d, prompt at line %d, want a heartbeat during setup", beat, prompt)
-	}
 	if last := bodies[len(bodies)-1]; !strings.HasPrefix(last, "worker=1 status=completed total=") {
 		t.Errorf("last line = %q, want the final status", last)
 	}

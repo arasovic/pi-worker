@@ -7,19 +7,19 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
-// tracer is an eventTrace on a clock the test advances.
+// tracer is an eventTrace and the lines it wrote.
 type tracer struct {
 	eventTrace
-	clock *fakeClock
-	out   bytes.Buffer
+	out bytes.Buffer
 }
 
 func newTracer() *tracer {
-	tr := &tracer{clock: &fakeClock{t: time.Unix(0, 0)}}
-	tr.debug = newDebugSinkWithClock(&tr.out, tr.clock.t, tr.clock.now).Worker(1)
+	tr := &tracer{}
+	tr.debug = NewDebugSink(&tr.out).Worker(1)
 	return tr
 }
 
@@ -64,24 +64,26 @@ func toolEnded(id, tool string) string {
 }
 
 func TestEventTraceLogsAModelPhaseOnce(t *testing.T) {
-	tr := newTracer()
-	for _, subtype := range []string{"thinking_start", "thinking_delta", "thinking_end"} {
-		tr.send(update(subtype))
-		tr.clock.advance(30 * time.Second)
-	}
-	tr.send(update("text_start"), update("text_delta"), update("text_end"),
-		update("toolcall_start"), update("toolcall_delta"), update("toolcall_end"))
-	// None of these names a known phase, whatever else the frame says.
-	tr.send(
-		`{"type":"message_update","assistantMessageEvent":{}}`,
-		`{"type":"message_update"}`,
-		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta"}`,
-		update("unknown"), update("start"), update("done"), update("error"),
-		`{"type":"message_update","type":"text_delta","content":{"type":"text_delta"}}`,
-	)
-	tr.expect(t,
-		"phase=model-thinking elapsed=0s", "phase=model-output elapsed=1m30s",
-		"phase=model-tool-call elapsed=1m30s", "phase=model-activity elapsed=1m30s")
+	synctest.Test(t, func(t *testing.T) {
+		tr := newTracer()
+		for _, subtype := range []string{"thinking_start", "thinking_delta", "thinking_end"} {
+			tr.send(update(subtype))
+			time.Sleep(30 * time.Second)
+		}
+		tr.send(update("text_start"), update("text_delta"), update("text_end"),
+			update("toolcall_start"), update("toolcall_delta"), update("toolcall_end"))
+		// None of these names a known phase, whatever else the frame says.
+		tr.send(
+			`{"type":"message_update","assistantMessageEvent":{}}`,
+			`{"type":"message_update"}`,
+			`{"type":"message_update","assistantMessageEvent":{"type":"text_delta"}`,
+			update("unknown"), update("start"), update("done"), update("error"),
+			`{"type":"message_update","type":"text_delta","content":{"type":"text_delta"}}`,
+		)
+		tr.expect(t,
+			"phase=model-thinking elapsed=0s", "phase=model-output elapsed=1m30s",
+			"phase=model-tool-call elapsed=1m30s", "phase=model-activity elapsed=1m30s")
+	})
 }
 
 func TestEventTraceReportsWhyABashCallFailed(t *testing.T) {
@@ -111,66 +113,72 @@ func TestEventTraceReportsWhyABashCallFailed(t *testing.T) {
 }
 
 func TestEventTraceLogsOnlySafeToolFields(t *testing.T) {
-	tr := newTracer()
-	tr.send(
-		`{"type":"tool_execution_start","toolCallId":"call-a","toolName":"read","args":{"pattern":"ARG-SECRET"}}`,
-		`{"type":"tool_execution_update","toolCallId":"call-a","toolName":"read","partialResult":{"content":[{"type":"text","text":"PART-SECRET"}]}}`,
-		toolStarted("call-b", "bash"),
-	)
-	tr.clock.advance(time.Second)
-	tr.send(`{"type":"tool_execution_end","toolCallId":"call-b","toolName":"bash","result":{},"isError":true}`)
-	tr.clock.advance(2 * time.Second)
-	tr.send(`{"type":"tool_execution_end","toolCallId":"call-a","toolName":"read","result":{"content":[{"type":"text","text":"RESULT-SECRET"}]}}`)
-	tr.send(toolStarted("call-c", "NAME-SECRET"+strings.Repeat("y", 10_000)))
-	tr.expect(t,
-		"tool=read status=started", "tool=bash status=started",
-		"tool=bash status=failed duration=1s cause=unknown", "tool=read status=completed duration=3s",
-		"tool=unknown status=started")
+	synctest.Test(t, func(t *testing.T) {
+		tr := newTracer()
+		tr.send(
+			`{"type":"tool_execution_start","toolCallId":"call-a","toolName":"read","args":{"pattern":"ARG-SECRET"}}`,
+			`{"type":"tool_execution_update","toolCallId":"call-a","toolName":"read","partialResult":{"content":[{"type":"text","text":"PART-SECRET"}]}}`,
+			toolStarted("call-b", "bash"),
+		)
+		time.Sleep(time.Second)
+		tr.send(`{"type":"tool_execution_end","toolCallId":"call-b","toolName":"bash","result":{},"isError":true}`)
+		time.Sleep(2 * time.Second)
+		tr.send(`{"type":"tool_execution_end","toolCallId":"call-a","toolName":"read","result":{"content":[{"type":"text","text":"RESULT-SECRET"}]}}`)
+		tr.send(toolStarted("call-c", "NAME-SECRET"+strings.Repeat("y", 10_000)))
+		tr.expect(t,
+			"tool=read status=started", "tool=bash status=started",
+			"tool=bash status=failed duration=1s cause=unknown", "tool=read status=completed duration=3s",
+			"tool=unknown status=started")
+	})
 }
 
 func TestEventTraceTimesOnlyUsableToolCallIDs(t *testing.T) {
-	oversized, atLimit := strings.Repeat("x", toolCallIDMaxBytes+1), strings.Repeat("y", toolCallIDMaxBytes)
-	tr := newTracer()
-	tr.send(toolStarted("", "read"), toolStarted(oversized, "read"), toolStarted(atLimit, "read"))
-	if len(tr.toolStarts) != 1 {
-		t.Errorf("kept %d start times, want only the id at the limit", len(tr.toolStarts))
-	}
-	tr.clock.advance(time.Second)
-	tr.send(toolEnded("", "read"), toolEnded(oversized, "read"), toolEnded(atLimit, "read"))
-	// A finished id starts from nothing when it is used again.
-	tr.send(toolStarted(atLimit, "read"))
-	tr.clock.advance(3 * time.Second)
-	tr.send(toolEnded(atLimit, "read"))
-	tr.expect(t,
-		"tool=read status=started", "tool=read status=started", "tool=read status=started",
-		"tool=read status=completed", "tool=read status=completed", "tool=read status=completed duration=1s",
-		"tool=read status=started", "tool=read status=completed duration=3s")
+	synctest.Test(t, func(t *testing.T) {
+		oversized, atLimit := strings.Repeat("x", toolCallIDMaxBytes+1), strings.Repeat("y", toolCallIDMaxBytes)
+		tr := newTracer()
+		tr.send(toolStarted("", "read"), toolStarted(oversized, "read"), toolStarted(atLimit, "read"))
+		if len(tr.toolStarts) != 1 {
+			t.Errorf("kept %d start times, want only the id at the limit", len(tr.toolStarts))
+		}
+		time.Sleep(time.Second)
+		tr.send(toolEnded("", "read"), toolEnded(oversized, "read"), toolEnded(atLimit, "read"))
+		// A finished id starts from nothing when it is used again.
+		tr.send(toolStarted(atLimit, "read"))
+		time.Sleep(3 * time.Second)
+		tr.send(toolEnded(atLimit, "read"))
+		tr.expect(t,
+			"tool=read status=started", "tool=read status=started", "tool=read status=started",
+			"tool=read status=completed", "tool=read status=completed", "tool=read status=completed duration=1s",
+			"tool=read status=started", "tool=read status=completed duration=3s")
+	})
 }
 
 func TestEventTraceBoundsKeptToolStarts(t *testing.T) {
-	tr := newTracer()
-	var want []string
-	send := func(line string, frames ...string) {
-		tr.send(frames...)
-		want = append(want, line)
-	}
-	for i := range toolStartCap + 1 {
-		send("tool=read status=started", toolStarted(fmt.Sprintf("call-%d", i), "read"))
-	}
-	if len(tr.toolStarts) != toolStartCap {
-		t.Fatalf("kept %d start times, want the cap %d", len(tr.toolStarts), toolStartCap)
-	}
-	// With the map full, a tracked id still takes a new start time.
-	tr.clock.advance(10 * time.Second)
-	send("tool=read status=started", toolStarted("call-0", "read"))
-	tr.clock.advance(6 * time.Second)
-	send("tool=read status=completed duration=6s", toolEnded("call-0", "read"))
-	send("tool=read status=completed duration=16s", toolEnded("call-1", "read"))
-	send("tool=read status=completed", toolEnded(fmt.Sprintf("call-%d", toolStartCap), "read"))
-	tr.expect(t, want...)
-	if len(tr.toolStarts) != toolStartCap-2 {
-		t.Errorf("kept %d start times, want the two finished ones gone", len(tr.toolStarts))
-	}
+	synctest.Test(t, func(t *testing.T) {
+		tr := newTracer()
+		var want []string
+		send := func(line string, frames ...string) {
+			tr.send(frames...)
+			want = append(want, line)
+		}
+		for i := range toolStartCap + 1 {
+			send("tool=read status=started", toolStarted(fmt.Sprintf("call-%d", i), "read"))
+		}
+		if len(tr.toolStarts) != toolStartCap {
+			t.Fatalf("kept %d start times, want the cap %d", len(tr.toolStarts), toolStartCap)
+		}
+		// With the map full, a tracked id still takes a new start time.
+		time.Sleep(10 * time.Second)
+		send("tool=read status=started", toolStarted("call-0", "read"))
+		time.Sleep(6 * time.Second)
+		send("tool=read status=completed duration=6s", toolEnded("call-0", "read"))
+		send("tool=read status=completed duration=16s", toolEnded("call-1", "read"))
+		send("tool=read status=completed", toolEnded(fmt.Sprintf("call-%d", toolStartCap), "read"))
+		tr.expect(t, want...)
+		if len(tr.toolStarts) != toolStartCap-2 {
+			t.Errorf("kept %d start times, want the two finished ones gone", len(tr.toolStarts))
+		}
+	})
 }
 
 func TestEventTraceSuppressesOtherEvents(t *testing.T) {

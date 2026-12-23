@@ -34,7 +34,7 @@ func debugBodies(t *testing.T, out string) []string {
 
 func TestDebugSinkWritesSafeBoundedLines(t *testing.T) {
 	var out bytes.Buffer
-	scope := newDebugSink(&out, time.Now().Add(-2*time.Minute)).Worker(1)
+	scope := NewDebugSinkAt(&out, time.Now().Add(-2*time.Minute)).Worker(1)
 	scope.Log("phase=starting", "provider=acme", "model=m-1")
 	scope.Log("phase=model-output", "elapsed=hostile\r\n[pi-worker +99s] forged", "model=ls\tname", "note=bell\x07")
 	// Three-byte runes, so that the cut falls inside one.
@@ -56,35 +56,28 @@ func TestDebugSinkWritesSafeBoundedLines(t *testing.T) {
 
 func TestDisabledDebugDoesNothing(t *testing.T) {
 	var nilSink *DebugSink
-	silent := NewDebugSink(nil)
-	silent.newHeartbeatTimer = func(time.Duration) debugTimer {
-		t.Error("a disabled sink made a heartbeat timer")
-		return nil
-	}
-	for _, scope := range []*WorkerScope{nil, nilSink.Worker(1), silent.Worker(1)} {
-		scope.Log(debugStarting, "provider=acme")
-		scope.LogTerminal(debugSettled)
-		scope.startHeartbeat(func() bool { return true })()
-	}
+	scope := nilSink.Worker(1)
+	scope.Log(debugStarting, "provider=acme", "elapsed="+scope.elapsed())
+	scope.logTerminal(debugSettled)
+	scope.startHeartbeat(func() bool { return true })()
 }
 
 func TestDebugBudgetKeepsRoomForHeartbeatAndTerminalLines(t *testing.T) {
 	var out bytes.Buffer
-	sink := NewDebugSink(&out)
-	scope := sink.Worker(1)
+	scope := NewDebugSink(&out).Worker(1)
 	for range debugRegularLineBudget + 1 {
 		scope.Log(debugModelOutput, "elapsed=0s")
 	}
 	for range debugHeartbeatLineBudget + 1 {
-		sink.logHeartbeat(scope, debugWaiting)
+		scope.writeLocked(&scope.sink.heartbeat, debugWaiting)
 	}
 	for range debugTerminalLineBudget + 1 {
-		scope.LogTerminal(debugSettled)
+		scope.logTerminal(debugSettled)
 	}
 
 	bodies := debugBodies(t, out.String())
-	if len(bodies) != debugLineBudget {
-		t.Fatalf("lines = %d, want the hard bound %d", len(bodies), debugLineBudget)
+	if len(bodies) != 512 {
+		t.Fatalf("lines = %d, want the hard bound 512", len(bodies))
 	}
 	for _, body := range bodies[len(bodies)-debugTerminalLineBudget:] {
 		if body != "worker=1 "+debugSettled {

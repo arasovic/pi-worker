@@ -14,15 +14,13 @@ const activityInterval = 10 * time.Second
 type activityAccumulator struct {
 	workerID int
 	observe  ActivityObserver
-	// now is time.Now except in tests.
-	now      func() time.Time
 	lastCall time.Time
 	activity Activity
 }
 
 // OnEvent never returns an error, because a report must not fail a run.
 func (a *activityAccumulator) OnEvent(event rpcEvent) error {
-	now := a.now().UTC()
+	now := time.Now().UTC()
 	a.activity.LastEventAt = now
 	if event.Type == "tool_execution_start" {
 		var projection struct {

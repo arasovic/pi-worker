@@ -3,7 +3,6 @@ package pi
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // defaultWorker drives one worker through the host pi executable.
@@ -36,7 +35,7 @@ func (w *defaultWorker) Run(ctx context.Context, req WorkerRequest) (result Work
 	stopHeartbeat := func() {}
 	defer func() {
 		stopHeartbeat()
-		debug.LogTerminal("status="+string(result.Status), "total="+debug.Elapsed().Round(time.Millisecond).String())
+		debug.logTerminal("status="+string(result.Status), "total="+debug.elapsed())
 	}()
 	started, failure := w.start(ctx, req, model, rep, debug)
 	if failure != nil {
