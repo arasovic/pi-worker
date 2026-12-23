@@ -193,7 +193,7 @@ func TestListRejectsMissingCheckoutAndMismatchedBranch(t *testing.T) {
 
 	t.Run("managed checkout without branch", func(t *testing.T) {
 		root := t.TempDir()
-		withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+		repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 			switch strings.Join(args, " ") {
 			case "rev-parse --git-dir":
 				return filepath.Join(root, ".git"), nil
@@ -213,8 +213,8 @@ func TestListRejectsMissingCheckoutAndMismatchedBranch(t *testing.T) {
 				t.Fatalf("unexpected git call: %q in %q", strings.Join(args, " "), dir)
 				return "", nil
 			}
-		})
-		got, err := List(context.Background(), root)
+		}}
+		got, err := repo.list(context.Background(), root)
 		if err == nil || !strings.Contains(err.Error(), "is missing its branch") {
 			t.Fatalf("err = %v, want missing-branch refusal", err)
 		}
@@ -225,7 +225,7 @@ func TestListRejectsMissingCheckoutAndMismatchedBranch(t *testing.T) {
 
 	t.Run("managed checkout with mismatched branch", func(t *testing.T) {
 		root := t.TempDir()
-		withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+		repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 			switch strings.Join(args, " ") {
 			case "rev-parse --git-dir":
 				return filepath.Join(root, ".git"), nil
@@ -245,8 +245,8 @@ func TestListRejectsMissingCheckoutAndMismatchedBranch(t *testing.T) {
 				t.Fatalf("unexpected git call: %q in %q", strings.Join(args, " "), dir)
 				return "", nil
 			}
-		})
-		got, err := List(context.Background(), root)
+		}}
+		got, err := repo.list(context.Background(), root)
 		if err == nil || !strings.Contains(err.Error(), `points to "refs/heads/run/beta"`) {
 			t.Fatalf("err = %v, want mismatched-branch refusal", err)
 		}
@@ -311,7 +311,7 @@ func TestListMergedEvaluatedAgainstCallerHEAD(t *testing.T) {
 func TestListCheckoutStatusFailureSurfacesPath(t *testing.T) {
 	root := t.TempDir()
 	managedPath := filepath.Join(root, ".pi-worker", "worktrees", "alpha")
-	withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		if isStatusCall(cmd) {
 			return "", fmt.Errorf("mock status failure for %q", dir)
@@ -336,8 +336,8 @@ func TestListCheckoutStatusFailureSurfacesPath(t *testing.T) {
 			t.Fatalf("unexpected git call: %q in %q", cmd, dir)
 			return "", nil
 		}
-	})
-	got, err := List(context.Background(), root)
+	}}
+	got, err := repo.list(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), managedPath) {
 		t.Fatalf("err = %v, want it to contain managed path %q", err, managedPath)
 	}

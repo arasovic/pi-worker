@@ -305,7 +305,7 @@ type eventSignalHandler struct {
 	events chan<- string
 }
 
-func (h eventSignalHandler) OnEvent(event Event) error {
+func (h eventSignalHandler) OnEvent(event rpcEvent) error {
 	h.events <- event.Type
 	return nil
 }
@@ -517,12 +517,12 @@ func TestDebugSinkScopedWorkersShareSynchronizationAndBudget(t *testing.T) {
 
 // TestClientDebugRepeatedModelUpdatesDoNotCreateHeartbeat proves that 10,000
 // repeated output updates emit only the first phase transition; lifecycle
-// heartbeat timing is owned by WorkerScope, not by Client.
+// heartbeat timing is owned by WorkerScope, not by rpcClient.
 func TestClientDebugRepeatedModelUpdatesDoNotCreateHeartbeat(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	update := json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"delta"}}`)
 	streaming := func() int {
@@ -532,7 +532,7 @@ func TestClientDebugRepeatedModelUpdatesDoNotCreateHeartbeat(t *testing.T) {
 	// 10,000 updates inside 30 seconds: exactly one activity line, on the
 	// first update, with no frame-count milestones.
 	for i := 0; i < 10000; i++ {
-		client.debugEvent("message_update", update)
+		client.trace.event("message_update", update)
 	}
 	if got := streaming(); got != 1 {
 		t.Fatalf("10,000 updates inside 30s emitted %d streaming lines, want 1:\n%s", got, buf.String())
@@ -540,28 +540,28 @@ func TestClientDebugRepeatedModelUpdatesDoNotCreateHeartbeat(t *testing.T) {
 
 	// 29 seconds later: still inside the interval, no heartbeat.
 	clock.advance(29 * time.Second)
-	client.debugEvent("message_update", update)
+	client.trace.event("message_update", update)
 	if got := streaming(); got != 1 {
 		t.Fatalf("update 29s after the first emitted %d lines, want 1:\n%s", got, buf.String())
 	}
 
 	// At exactly 30 seconds a repeated phase event still emits nothing.
 	clock.advance(1 * time.Second)
-	client.debugEvent("message_update", update)
+	client.trace.event("message_update", update)
 	if got := streaming(); got != 1 {
 		t.Fatalf("repeated phase update at 30s emitted %d lines, want 1:\n%s", got, buf.String())
 	}
 
 	// 29 seconds after that heartbeat: still inside the interval.
 	clock.advance(29 * time.Second)
-	client.debugEvent("message_update", update)
+	client.trace.event("message_update", update)
 	if got := streaming(); got != 1 {
 		t.Fatalf("repeated phase update after 59s emitted %d lines, want 1:\n%s", got, buf.String())
 	}
 
 	// At 60 seconds repeated events still do not create a phase heartbeat.
 	clock.advance(1 * time.Second)
-	client.debugEvent("message_update", update)
+	client.trace.event("message_update", update)
 	if got := streaming(); got != 1 {
 		t.Fatalf("repeated phase update at 60s emitted %d lines, want 1:\n%s", got, buf.String())
 	}
@@ -577,7 +577,7 @@ func TestClientDebugMessageUpdateUsesFixedPhases(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	updates := []json.RawMessage{
 		json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"thinking_start"}}`),
@@ -599,7 +599,7 @@ func TestClientDebugMessageUpdateUsesFixedPhases(t *testing.T) {
 		json.RawMessage(`{"type":"message_update","type":"text_delta","content":{"type":"text_delta"}}`),
 	}
 	for _, update := range updates {
-		client.debugEvent("message_update", update)
+		client.trace.event("message_update", update)
 	}
 
 	bodies := debugBodies(t, buf.String())
@@ -618,23 +618,23 @@ func TestClientDebugMessageUpdateHasNoDuplicatePhaseHeartbeat(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	thinking := json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta"}}`)
 	output := json.RawMessage(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta"}}`)
-	client.debugEvent("message_update", thinking)
+	client.trace.event("message_update", thinking)
 	for i := 0; i < 10000; i++ {
-		client.debugEvent("message_update", thinking)
+		client.trace.event("message_update", thinking)
 	}
 	clock.advance(29 * time.Second)
-	client.debugEvent("message_update", thinking)
+	client.trace.event("message_update", thinking)
 	clock.advance(time.Second)
-	client.debugEvent("message_update", thinking)
-	client.debugEvent("message_update", output)
+	client.trace.event("message_update", thinking)
+	client.trace.event("message_update", output)
 	clock.advance(29 * time.Second)
-	client.debugEvent("message_update", output)
+	client.trace.event("message_update", output)
 	clock.advance(time.Second)
-	client.debugEvent("message_update", output)
+	client.trace.event("message_update", output)
 
 	bodies := debugBodies(t, buf.String())
 	want := []string{
@@ -666,9 +666,9 @@ func TestClientDebugBashFailureCauseUsesOnlyFinalStatusText(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 			var buf bytes.Buffer
-			client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1))
+			client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1))
 			frame := json.RawMessage(fmt.Sprintf(`{"type":"tool_execution_end","toolName":%q,"isError":true,"result":%s}`, tc.tool, tc.result))
-			client.debugEvent("tool_execution_end", frame)
+			client.trace.event("tool_execution_end", frame)
 			bodies := debugBodies(t, buf.String())
 			if len(bodies) != 1 || !strings.Contains(bodies[0], tc.want) {
 				t.Fatalf("failure line = %q, want %q", bodies, tc.want)
@@ -680,8 +680,8 @@ func TestClientDebugBashFailureCauseUsesOnlyFinalStatusText(t *testing.T) {
 	}
 
 	var success bytes.Buffer
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, NewDebugSink(&success).Worker(1))
-	client.debugEvent("tool_execution_end", json.RawMessage(`{"type":"tool_execution_end","toolName":"bash","isError":false,"result":{"content":[{"type":"text","text":"Command exited with code 7"}]}}`))
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, NewDebugSink(&success).Worker(1))
+	client.trace.event("tool_execution_end", json.RawMessage(`{"type":"tool_execution_end","toolName":"bash","isError":false,"result":{"content":[{"type":"text","text":"Command exited with code 7"}]}}`))
 	if strings.Contains(success.String(), "cause=") || strings.Contains(success.String(), "exit-code=") {
 		t.Fatalf("successful tool included failure fields: %s", success.String())
 	}
@@ -691,7 +691,7 @@ func TestClientDebugToolLinesReportSafeNameStatusAndDuration(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	const (
 		callID     = "call-secret-1a2b"
@@ -706,17 +706,17 @@ func TestClientDebugToolLinesReportSafeNameStatusAndDuration(t *testing.T) {
 	end := json.RawMessage(fmt.Sprintf(
 		`{"type":"tool_execution_end","toolCallId":%q,"toolName":"read","result":{"content":[{"type":"text","text":%q}]},"isError":false}`, callID, resSecret))
 
-	client.debugEvent("tool_execution_start", start)
-	client.debugEvent("tool_execution_update", update) // suppressed entirely
-	client.debugEvent("tool_execution_start", json.RawMessage(
+	client.trace.event("tool_execution_start", start)
+	client.trace.event("tool_execution_update", update) // suppressed entirely
+	client.trace.event("tool_execution_start", json.RawMessage(
 		`{"type":"tool_execution_start","toolCallId":"call-b","toolName":"bash","args":{}}`))
 	clock.advance(1 * time.Second)
-	client.debugEvent("tool_execution_end", json.RawMessage(
+	client.trace.event("tool_execution_end", json.RawMessage(
 		`{"type":"tool_execution_end","toolCallId":"call-b","toolName":"bash","result":{},"isError":true}`))
 	// Two seconds later the first tool finishes; its duration spans the
 	// interleaved second tool, proving per-call correlation.
 	clock.advance(2 * time.Second)
-	client.debugEvent("tool_execution_end", end)
+	client.trace.event("tool_execution_end", end)
 
 	out := buf.String()
 	bodies := debugBodies(t, out)
@@ -749,23 +749,23 @@ func TestClientDebugToolStartCapBoundsUnmatchedUniqueFlood(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	const flood = toolStartCap + 40
 	for i := 0; i < flood; i++ {
-		client.debugEvent("tool_execution_start", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_start", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_start","toolCallId":"flood-%d","toolName":"read"}`, i)))
 	}
 
 	// The retained map is capped, never growing with the flood.
-	if len(client.toolStarts) != toolStartCap {
+	if len(client.trace.toolStarts) != toolStartCap {
 		t.Fatalf("retained %d start timings for %d unique starts, want cap %d",
-			len(client.toolStarts), flood, toolStartCap)
+			len(client.trace.toolStarts), flood, toolStartCap)
 	}
-	if _, ok := client.toolStarts["flood-0"]; !ok {
+	if _, ok := client.trace.toolStarts["flood-0"]; !ok {
 		t.Fatalf("first flood start was not retained")
 	}
-	if _, ok := client.toolStarts[fmt.Sprintf("flood-%d", toolStartCap)]; ok {
+	if _, ok := client.trace.toolStarts[fmt.Sprintf("flood-%d", toolStartCap)]; ok {
 		t.Fatalf("a start beyond the cap was retained")
 	}
 
@@ -777,9 +777,9 @@ func TestClientDebugToolStartCapBoundsUnmatchedUniqueFlood(t *testing.T) {
 	// A completion of an untracked start omits the duration; a completion
 	// of a tracked start keeps its duration.
 	clock.advance(1 * time.Second)
-	client.debugEvent("tool_execution_end", json.RawMessage(fmt.Sprintf(
+	client.trace.event("tool_execution_end", json.RawMessage(fmt.Sprintf(
 		`{"type":"tool_execution_end","toolCallId":"flood-%d","toolName":"read","isError":false}`, toolStartCap)))
-	client.debugEvent("tool_execution_end", json.RawMessage(
+	client.trace.event("tool_execution_end", json.RawMessage(
 		`{"type":"tool_execution_end","toolCallId":"flood-0","toolName":"read","isError":false}`))
 
 	bodies := debugBodies(t, buf.String())
@@ -800,25 +800,25 @@ func TestClientDebugEmptyToolCallIDIsNotTracked(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	start := func(callID string) {
-		client.debugEvent("tool_execution_start", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_start", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_start","toolCallId":%q,"toolName":"read"}`, callID)))
 	}
 	end := func(callID string) {
-		client.debugEvent("tool_execution_end", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_end", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_end","toolCallId":%q,"toolName":"read","isError":false}`, callID)))
 	}
 
 	start("")
 	start("call-x")
-	if _, ok := client.toolStarts[""]; ok {
+	if _, ok := client.trace.toolStarts[""]; ok {
 		t.Fatalf("empty toolCallId was retained")
 	}
 	clock.advance(1 * time.Second)
 	end("") // must not pick up a duration, and must not consume call-x
-	if _, ok := client.toolStarts["call-x"]; !ok {
+	if _, ok := client.trace.toolStarts["call-x"]; !ok {
 		t.Fatalf("empty-id completion consumed another call's timing")
 	}
 	clock.advance(1 * time.Second)
@@ -840,8 +840,8 @@ func TestClientDebugEmptyToolCallIDIsNotTracked(t *testing.T) {
 	if !slices.Equal(bodies, want) {
 		t.Fatalf("tool lines = %q, want %q", bodies, want)
 	}
-	if len(client.toolStarts) != 0 {
-		t.Fatalf("retained %d timings after all completions, want none", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 0 {
+		t.Fatalf("retained %d timings after all completions, want none", len(client.trace.toolStarts))
 	}
 }
 
@@ -857,14 +857,14 @@ func TestClientDebugOversizedToolCallIDIsNotRetained(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	start := func(callID string) {
-		client.debugEvent("tool_execution_start", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_start", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_start","toolCallId":%q,"toolName":"read"}`, callID)))
 	}
 	end := func(callID string) {
-		client.debugEvent("tool_execution_end", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_end", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_end","toolCallId":%q,"toolName":"read","isError":false}`, callID)))
 	}
 
@@ -873,10 +873,10 @@ func TestClientDebugOversizedToolCallIDIsNotRetained(t *testing.T) {
 
 	start(oversized)
 	start(atLimit)
-	if _, ok := client.toolStarts[oversized]; ok {
+	if _, ok := client.trace.toolStarts[oversized]; ok {
 		t.Fatalf("oversized toolCallId was retained")
 	}
-	if _, ok := client.toolStarts[atLimit]; !ok {
+	if _, ok := client.trace.toolStarts[atLimit]; !ok {
 		t.Fatalf("toolCallId at the byte limit was not retained")
 	}
 	clock.advance(1 * time.Second)
@@ -893,8 +893,8 @@ func TestClientDebugOversizedToolCallIDIsNotRetained(t *testing.T) {
 	if !slices.Equal(bodies, want) {
 		t.Fatalf("tool lines = %q, want %q", bodies, want)
 	}
-	if len(client.toolStarts) != 0 {
-		t.Fatalf("retained %d timings after all completions, want none", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 0 {
+		t.Fatalf("retained %d timings after all completions, want none", len(client.trace.toolStarts))
 	}
 }
 
@@ -908,14 +908,14 @@ func TestClientDebugToolStartDuplicateAtCapRefreshesTimestamp(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	start := func(callID string) {
-		client.debugEvent("tool_execution_start", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_start", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_start","toolCallId":%q,"toolName":"read"}`, callID)))
 	}
 	end := func(callID string) {
-		client.debugEvent("tool_execution_end", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_end", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_end","toolCallId":%q,"toolName":"read","isError":false}`, callID)))
 	}
 
@@ -923,8 +923,8 @@ func TestClientDebugToolStartDuplicateAtCapRefreshesTimestamp(t *testing.T) {
 	for i := 0; i < toolStartCap; i++ {
 		start(fmt.Sprintf("cap-%d", i))
 	}
-	if len(client.toolStarts) != toolStartCap {
-		t.Fatalf("retained %d timings after filling, want cap %d", len(client.toolStarts), toolStartCap)
+	if len(client.trace.toolStarts) != toolStartCap {
+		t.Fatalf("retained %d timings after filling, want cap %d", len(client.trace.toolStarts), toolStartCap)
 	}
 
 	// 10s later the same id starts again while the map is full: its
@@ -935,15 +935,15 @@ func TestClientDebugToolStartDuplicateAtCapRefreshesTimestamp(t *testing.T) {
 	// A brand-new id at cap stays untracked.
 	start("cap-new")
 	clock.advance(1 * time.Second)
-	if len(client.toolStarts) != toolStartCap {
-		t.Fatalf("retained %d timings at cap, want %d", len(client.toolStarts), toolStartCap)
+	if len(client.trace.toolStarts) != toolStartCap {
+		t.Fatalf("retained %d timings at cap, want %d", len(client.trace.toolStarts), toolStartCap)
 	}
 
 	end("cap-new") // untracked: no duration
 	end("cap-0")   // refreshed at 10s, ended at 16s: 6s
 	end("cap-1")   // started at 0s, ended at 16s: 16s
-	if len(client.toolStarts) != toolStartCap-2 {
-		t.Fatalf("completed entries were not removed: retained %d, want %d", len(client.toolStarts), toolStartCap-2)
+	if len(client.trace.toolStarts) != toolStartCap-2 {
+		t.Fatalf("completed entries were not removed: retained %d, want %d", len(client.trace.toolStarts), toolStartCap-2)
 	}
 
 	bodies := debugBodies(t, buf.String())
@@ -965,8 +965,8 @@ func TestClientDebugToolStartDuplicateAtCapRefreshesTimestamp(t *testing.T) {
 	for i := 2; i < toolStartCap; i++ {
 		end(fmt.Sprintf("cap-%d", i))
 	}
-	if len(client.toolStarts) != 0 {
-		t.Fatalf("retained %d timings after all completions, want none", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 0 {
+		t.Fatalf("retained %d timings after all completions, want none", len(client.trace.toolStarts))
 	}
 }
 
@@ -978,31 +978,31 @@ func TestClientDebugToolCorrelationCleansUpAfterCompletion(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	start := func(callID string) {
-		client.debugEvent("tool_execution_start", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_start", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_start","toolCallId":%q,"toolName":"read"}`, callID)))
 	}
 	end := func(callID string) {
-		client.debugEvent("tool_execution_end", json.RawMessage(fmt.Sprintf(
+		client.trace.event("tool_execution_end", json.RawMessage(fmt.Sprintf(
 			`{"type":"tool_execution_end","toolCallId":%q,"toolName":"read","isError":false}`, callID)))
 	}
 
 	start("call-a")
 	start("call-b")
-	if len(client.toolStarts) != 2 {
-		t.Fatalf("retained %d timings for two parallel starts, want 2", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 2 {
+		t.Fatalf("retained %d timings for two parallel starts, want 2", len(client.trace.toolStarts))
 	}
 	clock.advance(1 * time.Second)
 	end("call-b")
-	if len(client.toolStarts) != 1 {
-		t.Fatalf("retained %d timings after one completion, want 1", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 1 {
+		t.Fatalf("retained %d timings after one completion, want 1", len(client.trace.toolStarts))
 	}
 	clock.advance(1 * time.Second)
 	end("call-a")
-	if len(client.toolStarts) != 0 {
-		t.Fatalf("retained %d timings after both completions, want 0", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 0 {
+		t.Fatalf("retained %d timings after both completions, want 0", len(client.trace.toolStarts))
 	}
 
 	// Reusing the same id after cleanup must correlate a fresh duration,
@@ -1023,8 +1023,8 @@ func TestClientDebugToolCorrelationCleansUpAfterCompletion(t *testing.T) {
 	if !slices.Equal(bodies, want) {
 		t.Fatalf("tool lines = %q, want %q", bodies, want)
 	}
-	if len(client.toolStarts) != 0 {
-		t.Fatalf("retained %d timings after final completion, want 0", len(client.toolStarts))
+	if len(client.trace.toolStarts) != 0 {
+		t.Fatalf("retained %d timings after final completion, want 0", len(client.trace.toolStarts))
 	}
 }
 
@@ -1036,7 +1036,7 @@ func TestClientDebugSuppressesNoisyAndUnknownEvents(t *testing.T) {
 	clock := &fakeClock{t: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 	var buf bytes.Buffer
 	scope := newDebugSinkWithClock(&buf, clock.t, clock.now).Worker(1)
-	client := NewClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
+	client := newRPCClient(io.Discard, io.NopCloser(strings.NewReader("")), nil, scope)
 
 	noisy := []string{
 		`{"type":"agent_start"}`,
@@ -1053,13 +1053,13 @@ func TestClientDebugSuppressesNoisyAndUnknownEvents(t *testing.T) {
 			Type string `json:"type"`
 		}
 		_ = json.Unmarshal([]byte(raw), &head)
-		client.debugEvent(head.Type, json.RawMessage(raw))
+		client.trace.event(head.Type, json.RawMessage(raw))
 	}
 	if buf.Len() != 0 {
 		t.Fatalf("noisy or unknown events produced debug output:\n%s", buf.String())
 	}
 
-	client.debugEvent("agent_settled", json.RawMessage(`{"type":"agent_settled"}`))
+	client.trace.event("agent_settled", json.RawMessage(`{"type":"agent_settled"}`))
 	bodies := debugBodies(t, buf.String())
 	if !slices.Equal(bodies, []string{"worker=1 phase=settled"}) {
 		t.Fatalf("settlement lines = %q, want exactly the fixed settlement line", bodies)

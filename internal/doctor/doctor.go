@@ -6,8 +6,8 @@ import (
 	"context"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
-	"github.com/arasovic/pi-worker/internal/run"
 )
 
 // CheckStatus is the verdict of one check.
@@ -35,14 +35,14 @@ type Result struct {
 }
 
 // Dependencies is what Run asks about the machine. Workspace, CatalogFactory and
-// GitInspector may be nil, and the check that needs one then says so.
+// InspectGit may be nil, and the check that needs one then says so.
 type Dependencies struct {
 	Lookup         func(string) (string, error)
 	Version        func(ctx context.Context, executable string) (string, error)
 	LoadConfig     func() (config.Config, error)
 	CatalogFactory func(executable string) pi.ModelCatalog
 	Workspace      func() (string, error)
-	GitInspector   run.GitInspector
+	InspectGit     func(ctx context.Context, dir string) (*gitchange.State, error)
 	Debug          *pi.DebugSink
 }
 

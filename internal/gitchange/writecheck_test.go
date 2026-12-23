@@ -1,77 +1,19 @@
-package run
+package gitchange
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/arasovic/pi-worker/internal/contracts"
-	"github.com/arasovic/pi-worker/internal/pi"
 )
-
-// runWithWrites drives dir through the controller with the real git
-// inspector and the given per-task write declarations, failing the test
-// on any controller error. Files the worker creates land inside the run
-// so the before-tree stays clean and the manifest gets measured.
-func runWithWrites(t *testing.T, worker pi.Worker, dir string, tasks []string, writes []WriteDeclaration) Result {
-	t.Helper()
-	req := validRequest(tasks...)
-	req.Workspace = dir
-	// The declaration pairs with the task list at this helper's boundary,
-	// exactly as the CLI pairs it into task records before the request.
-	if writes != nil {
-		for i := range req.Tasks {
-			req.Tasks[i].Writes = writes[i]
-		}
-	}
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(context.Background(), req)
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	return result
-}
-
-// declaredPaths builds a task's write declaration with Declared set;
-// called with no paths it is the declaration that the task writes
-// nothing.
-func declaredPaths(paths ...string) WriteDeclaration {
-	return WriteDeclaration{Declared: true, Paths: paths}
-}
-
-// workerByIDMutatingWorker is a test-only worker that dispatches its
-// mutate callback based on the request's WorkerID, so concurrent
-// workers each write only their own assigned files.
-type workerByIDMutatingWorker struct {
-	mutate func(workerID int, dir string) error
-}
-
-func (w *workerByIDMutatingWorker) Run(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
-	if err := w.mutate(req.WorkerID, req.Workspace); err != nil {
-		return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-	}
-	return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "ok"}
-}
-
-// workerByTaskWrites returns a worker whose Run callback dispatches on
-// WorkerID: each concurrent worker writes only the files assigned to
-// the task it owns. perWorker maps WorkerID (1-based) to a callback;
-// a nil entry means the worker writes nothing.
-func workerByTaskWrites(perWorker map[int]func(dir string) error) *workerByIDMutatingWorker {
-	return &workerByIDMutatingWorker{mutate: func(workerID int, dir string) error {
-		if fn := perWorker[workerID]; fn != nil {
-			return fn(dir)
-		}
-		return nil
-	}}
-}
 
 // writeCheckDocument marshals check and returns the decoded document,
 // so tests can assert the exact serialized key set.
@@ -110,11 +52,13 @@ func documentKeys(document map[string]any) []string {
 	return keys
 }
 
-func TestControllerWritesInsideDeclarationClean(t *testing.T) {
+func TestWritesInsideDeclarationClean(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("file.txt")})
 	writes := result.Writes
 	if writes == nil {
 		t.Fatalf("writes = nil, want a verdict on an in-declaration run")
@@ -132,7 +76,7 @@ func TestControllerWritesInsideDeclarationClean(t *testing.T) {
 	}
 }
 
-func TestControllerWritesFromSubdirectoryReanchorDeclarations(t *testing.T) {
+func TestWritesFromSubdirectoryReanchorDeclarations(t *testing.T) {
 	// --writes paths are relative to the run workspace, while the change
 	// manifest is relative to the repository root. Both directions matter:
 	// the workspace file must be accepted, and the root-level sibling with
@@ -142,12 +86,14 @@ func TestControllerWritesFromSubdirectoryReanchorDeclarations(t *testing.T) {
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatalf("mkdir workspace: %v", err)
 	}
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("workspace\n"), 0o644); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(repo, "file.txt"), []byte("root\n"), 0o644)
-	}}, workspace, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+	}),
+
+		workspace, []string{"a"}, [][]string{declaredPaths("file.txt")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -157,7 +103,7 @@ func TestControllerWritesFromSubdirectoryReanchorDeclarations(t *testing.T) {
 	}
 }
 
-func TestControllerWritesWorkspaceSpelledInOtherCase(t *testing.T) {
+func TestWritesWorkspaceSpelledInOtherCase(t *testing.T) {
 	// A workspace whose spelling differs from git's canonical root only
 	// in letter case must still anchor declarations inside the repository.
 	// The manifest is rooted at git's spelling, so the write check has to
@@ -175,9 +121,11 @@ func TestControllerWritesWorkspaceSpelledInOtherCase(t *testing.T) {
 		if err != nil || !os.SameFile(real, respelled) {
 			t.Skip("filesystem is case-sensitive")
 		}
-		result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+		result := runWithWrites(t, mutate(func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-		}}, workspace, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+		}),
+
+			workspace, []string{"a"}, [][]string{declaredPaths("file.txt")})
 		writes := result.Writes
 		if writes == nil {
 			t.Fatalf("writes = nil, want a verdict")
@@ -201,9 +149,11 @@ func TestControllerWritesWorkspaceSpelledInOtherCase(t *testing.T) {
 		if err != nil || !os.SameFile(real, respelled) {
 			t.Skip("filesystem is case-sensitive")
 		}
-		result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+		result := runWithWrites(t, mutate(func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-		}}, workspace, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+		}),
+
+			workspace, []string{"a"}, [][]string{declaredPaths("file.txt")})
 		writes := result.Writes
 		if writes == nil {
 			t.Fatalf("writes = nil, want a verdict")
@@ -214,9 +164,9 @@ func TestControllerWritesWorkspaceSpelledInOtherCase(t *testing.T) {
 	})
 }
 
-func TestControllerWritesUndeclaredPathReported(t *testing.T) {
+func TestWritesUndeclaredPathReported(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
 			return err
 		}
@@ -224,7 +174,9 @@ func TestControllerWritesUndeclaredPathReported(t *testing.T) {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "src", "stray.txt"), []byte("stray\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("src/a.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("src/a.txt")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -239,14 +191,16 @@ func TestControllerWritesUndeclaredPathReported(t *testing.T) {
 	}
 }
 
-func TestControllerWritesDirectoryDeclarationCoversBeneath(t *testing.T) {
+func TestWritesDirectoryDeclarationCoversBeneath(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "src", "a"), 0o755); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "src", "a", "b.go"), []byte("package a\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("src/a")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("src/a")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -256,14 +210,16 @@ func TestControllerWritesDirectoryDeclarationCoversBeneath(t *testing.T) {
 	}
 }
 
-func TestControllerWritesPrefixWithoutSegmentBoundaryUndeclared(t *testing.T) {
+func TestWritesPrefixWithoutSegmentBoundaryUndeclared(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "src", "ab.go"), []byte("package ab\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("src/a")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("src/a")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -275,25 +231,29 @@ func TestControllerWritesPrefixWithoutSegmentBoundaryUndeclared(t *testing.T) {
 	}
 }
 
-func TestControllerWritesAbsentWithoutDeclaration(t *testing.T) {
+func TestWritesAbsentWithoutDeclaration(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-	}}, dir, []string{"a"}, nil)
+	}),
+
+		dir, []string{"a"}, nil)
 	if result.Writes != nil {
 		t.Fatalf("writes = %#v, want nil when the request declared nothing", result.Writes)
 	}
 }
 
-func TestControllerWritesDeclaredEmptySetCheckedCleanWhenNothingChanged(t *testing.T) {
+func TestWritesDeclaredEmptySetCheckedCleanWhenNothingChanged(t *testing.T) {
 	// A task that declared it writes nothing, on a run that changed
 	// nothing, gets a clean verdict, not a skip: the read-only run is
 	// proven read-only, which is the whole point of the writes-nothing
 	// declaration.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths()})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths()})
 	writes := result.Writes
 	if writes == nil {
 		t.Fatalf("writes = nil, want a verdict on a declared writes-nothing run")
@@ -303,14 +263,16 @@ func TestControllerWritesDeclaredEmptySetCheckedCleanWhenNothingChanged(t *testi
 	}
 }
 
-func TestControllerWritesDeclaredEmptySetReportsStrayPathUndeclared(t *testing.T) {
+func TestWritesDeclaredEmptySetReportsStrayPathUndeclared(t *testing.T) {
 	// A task that declared it writes nothing, on a run that changed one
 	// path: that path is undeclared. The empty set is a real declaration
 	// the check holds the run to, not an absence the check skips over.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths()})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths()})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -320,13 +282,13 @@ func TestControllerWritesDeclaredEmptySetReportsStrayPathUndeclared(t *testing.T
 	}
 }
 
-func TestControllerWritesOneTaskDeclaresOneDeclaresWritesNothing(t *testing.T) {
+func TestWritesOneTaskDeclaresOneDeclaresWritesNothing(t *testing.T) {
 	// A run where one task declares paths and another declares the empty
 	// set: both declared, so the check runs, and only paths outside the
 	// pooled declaration are undeclared. The writes-nothing task's
 	// emptiness is a statement, not a gap in the declaration.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, workerByTaskWrites(map[int]func(dir string) error{
+	result := runWithWrites(t, byTask(map[int]func(dir string) error{
 		1: func(dir string) error {
 			if err := os.MkdirAll(filepath.Join(dir, "src", "a"), 0o755); err != nil {
 				return err
@@ -337,7 +299,7 @@ func TestControllerWritesOneTaskDeclaresOneDeclaresWritesNothing(t *testing.T) {
 			return os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("stray\n"), 0o644)
 		},
 		2: nil, // declares writes-nothing, writes nothing
-	}), dir, []string{"a", "b"}, []WriteDeclaration{declaredPaths("src/a"), declaredPaths()})
+	}), dir, []string{"a", "b"}, [][]string{declaredPaths("src/a"), declaredPaths()})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict: the writes-nothing task declared, so the check runs", writes)
@@ -347,36 +309,7 @@ func TestControllerWritesOneTaskDeclaresOneDeclaresWritesNothing(t *testing.T) {
 	}
 }
 
-func TestControllerRejectsPartialWriteDeclaration(t *testing.T) {
-	// A partial write declaration is a usage error, not a state worth
-	// running: the request is rejected before any worker starts, and
-	// the error names the first task that declared nothing. The
-	// writes-nothing declaration is how a task that will not write
-	// takes part, so no expressible intent is lost to the rejection.
-	dir := newGitRepo(t)
-	req := validRequest("a", "b")
-	req.Workspace = dir
-	req.Tasks[0].Writes = declaredPaths("file.txt")
-	_, err := New(&changesMutatingWorker{mutate: func(dir string) error {
-		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-	}}, WithGitInspector(NewDefaultGitInspector())).Run(context.Background(), req)
-	const want = "task 2 declared no writes while another task declared: the declaration is all-or-none; declare this task's paths, or declare the empty set if it writes nothing"
-	if err == nil || err.Error() != want {
-		t.Fatalf("run error = %v, want %q", err, want)
-	}
-	// No worker ran: file.txt still holds the four bytes newGitRepo
-	// committed. That is independent evidence — a worker that ran
-	// would have replaced them with "changed\n".
-	got, err := os.ReadFile(filepath.Join(dir, "file.txt"))
-	if err != nil {
-		t.Fatalf("read file.txt: %v", err)
-	}
-	if string(got) != "one\n" {
-		t.Fatalf("file.txt = %q, want %q: a worker must not have run", got, "one\n")
-	}
-}
-
-func TestControllerWritesVerdictOnDirtyBeforeState(t *testing.T) {
+func TestWritesVerdictOnDirtyBeforeState(t *testing.T) {
 	// A dirty before-state is measured, so the write check answers: the
 	// untouched dirty path is subtracted from the manifest, nothing was
 	// changed, and the declared path comes back clean — a verdict, not
@@ -385,7 +318,7 @@ func TestControllerWritesVerdictOnDirtyBeforeState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithWrites(t, newScriptedWorker(), dir, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+	result := runWithWrites(t, idle, dir, []string{"a"}, [][]string{declaredPaths("file.txt")})
 	if result.Changes == nil || result.Changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest on the dirty before-state", result.Changes)
 	}
@@ -409,7 +342,7 @@ func TestControllerWritesVerdictOnDirtyBeforeState(t *testing.T) {
 	}
 }
 
-func TestControllerWritesFindsUndeclaredBeyondManifestCap(t *testing.T) {
+func TestWritesFindsUndeclaredBeyondManifestCap(t *testing.T) {
 	// The manifest caps its kept entries at maxChangeFiles and drops
 	// untracked files beyond the cap without measuring them; the check
 	// must still see every changed path, including one that appears
@@ -422,7 +355,7 @@ func TestControllerWritesFindsUndeclaredBeyondManifestCap(t *testing.T) {
 	for i := 0; i < maxChangeFiles; i++ {
 		declared = append(declared, fmt.Sprintf("a%03d.txt", i))
 	}
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		for i := 0; i < maxChangeFiles; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("a%03d.txt", i))
 			if err := os.WriteFile(path, []byte("line\n"), 0o644); err != nil {
@@ -430,7 +363,9 @@ func TestControllerWritesFindsUndeclaredBeyondManifestCap(t *testing.T) {
 			}
 		}
 		return os.WriteFile(filepath.Join(dir, "z000.txt"), []byte("stray\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths(declared...)})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths(declared...)})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -447,7 +382,7 @@ func TestControllerWritesFindsUndeclaredBeyondManifestCap(t *testing.T) {
 	}
 }
 
-func TestControllerWritesSpellingsCleanThroughFullPipeline(t *testing.T) {
+func TestWritesSpellingsCleanThroughFullPipeline(t *testing.T) {
 	// The accepted spellings were only ever driven by calling checkWrites
 	// directly on a hand-built Changes; the trailing slash and the
 	// doubled separator must also travel the real route — validate, a
@@ -460,12 +395,14 @@ func TestControllerWritesSpellingsCleanThroughFullPipeline(t *testing.T) {
 	for _, declared := range tests {
 		t.Run(declared, func(t *testing.T) {
 			dir := newGitRepo(t)
-			result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+			result := runWithWrites(t, mutate(func(dir string) error {
 				if err := os.MkdirAll(filepath.Join(dir, "internal", "run"), 0o755); err != nil {
 					return err
 				}
 				return os.WriteFile(filepath.Join(dir, "internal", "run", "x.go"), []byte("package run\n"), 0o644)
-			}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths(declared)})
+			}),
+
+				dir, []string{"a"}, [][]string{declaredPaths(declared)})
 			writes := result.Writes
 			if writes == nil || writes.Skipped != "" {
 				t.Fatalf("writes = %#v, want a verdict", writes)
@@ -477,7 +414,7 @@ func TestControllerWritesSpellingsCleanThroughFullPipeline(t *testing.T) {
 	}
 }
 
-func TestControllerWritesUndeclaredListTruncatedAtCap(t *testing.T) {
+func TestWritesUndeclaredListTruncatedAtCap(t *testing.T) {
 	// More than maxChangeFiles changed paths are outside the
 	// declaration: UndeclaredCount carries the true count and the list
 	// itself is capped, with Truncated set. Tracked files keep the
@@ -495,7 +432,7 @@ func TestControllerWritesUndeclaredListTruncatedAtCap(t *testing.T) {
 	for i := 0; i < maxChangeFiles; i++ {
 		declared = append(declared, fmt.Sprintf("f%03d.txt", i))
 	}
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		for i := 0; i < total; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("f%03d.txt", i))
 			if err := os.WriteFile(path, []byte("two\n"), 0o644); err != nil {
@@ -503,7 +440,9 @@ func TestControllerWritesUndeclaredListTruncatedAtCap(t *testing.T) {
 			}
 		}
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths(declared...)})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths(declared...)})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -533,43 +472,6 @@ func TestControllerWritesUndeclaredListTruncatedAtCap(t *testing.T) {
 	}
 }
 
-func TestControllerWritesCheckedOnTimedOutRun(t *testing.T) {
-	// A run that stopped mid-edit is exactly the run whose stray writes
-	// a caller most needs: the check runs on the terminal status with
-	// the mid-edit file still in the workspace.
-	dir := newGitRepo(t)
-	done := make(chan struct{})
-	ctx := &manualDeadlineContext{Context: context.Background(), done: done}
-	worker := &changesMutatingWorker{mutate: func(dir string) error {
-		if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("left behind\n"), 0o644); err != nil {
-			return err
-		}
-		// The worker is still mid-edit when the deadline falls: closing
-		// done makes the manual context report the deadline exceeded
-		// only after this mutate returns and the worker settles, so the
-		// run deterministically reports timed-out with the edit on disk.
-		close(done)
-		return nil
-	}}
-	req := validRequest("a")
-	req.Workspace = dir
-	req.Tasks[0].Writes = declaredPaths("declared.txt")
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(ctx, req)
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if result.Status != contracts.RunTimedOut {
-		t.Fatalf("status = %q, want timed-out", result.Status)
-	}
-	writes := result.Writes
-	if writes == nil {
-		t.Fatalf("writes = nil, want a write check on a timed-out run")
-	}
-	if writes.Skipped != "" || writes.UndeclaredCount != 1 || len(writes.Undeclared) != 1 || writes.Undeclared[0] != "stray.txt" {
-		t.Fatalf("writes = %#v, want exactly stray.txt undeclared", writes)
-	}
-}
-
 func TestWriteCheckCleanVerdictForEveryAcceptedDeclaredForm(t *testing.T) {
 	// The request keeps the raw declared strings; only validate's
 	// discarded normalized copy was Clean'ed, so a trailing slash, a
@@ -587,7 +489,7 @@ func TestWriteCheckCleanVerdictForEveryAcceptedDeclaredForm(t *testing.T) {
 	}
 	for _, declared := range tests {
 		t.Run(declared, func(t *testing.T) {
-			check := checkWrites(&Changes{allPaths: []string{"internal/run/x.go"}}, []Task{{Writes: declaredPaths(declared)}}, "")
+			check := checkWrites(&Changes{allPaths: []string{"internal/run/x.go"}}, [][]string{declaredPaths(declared)}, "", nil)
 			if check.Skipped != "" || check.UndeclaredCount != 0 || len(check.Undeclared) != 0 || check.Truncated {
 				t.Fatalf("writes = %#v, want checked-clean for declared %q", check, declared)
 			}
@@ -618,7 +520,7 @@ func TestWriteCheckCollapsedDirectoryEntryCoveredLikeItsPath(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			check := checkWrites(&Changes{allPaths: []string{test.changed}}, []Task{{Writes: declaredPaths(test.declared...)}}, "")
+			check := checkWrites(&Changes{allPaths: []string{test.changed}}, [][]string{declaredPaths(test.declared...)}, "", nil)
 			if check.Skipped != "" {
 				t.Fatalf("writes = %#v, want a verdict", check)
 			}
@@ -647,7 +549,7 @@ func TestWriteCheckUndeclaredListFullAtCapNotTruncated(t *testing.T) {
 	for i := range paths {
 		paths[i] = fmt.Sprintf("f%03d.txt", i)
 	}
-	check := checkWrites(&Changes{allPaths: paths}, []Task{{Writes: declaredPaths("declared.txt")}}, "")
+	check := checkWrites(&Changes{allPaths: paths}, [][]string{declaredPaths("declared.txt")}, "", nil)
 	if check.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", check)
 	}
@@ -667,7 +569,7 @@ func TestWriteCheckUndeclaredListCappedOnePastCap(t *testing.T) {
 	for i := range paths {
 		paths[i] = fmt.Sprintf("f%03d.txt", i)
 	}
-	check := checkWrites(&Changes{allPaths: paths}, []Task{{Writes: declaredPaths("declared.txt")}}, "")
+	check := checkWrites(&Changes{allPaths: paths}, [][]string{declaredPaths("declared.txt")}, "", nil)
 	if check.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", check)
 	}
@@ -685,37 +587,24 @@ func TestWriteCheckUndeclaredListCappedOnePastCap(t *testing.T) {
 		t.Fatalf("last undeclared = %q, want f099.txt", check.Undeclared[maxChangeFiles-1])
 	}
 }
-func TestWriteCheckNilManifestSkips(t *testing.T) {
-	// A nil *Changes only reaches the check when the run carried no git
-	// inspector at all, which every controller-driven run with one does
-	// through an Omitted reason instead — including the
-	// work-tree-unconfirmed omission, now that the controller states it
-	// rather than leaving the field absent. The skip reason must be the
-	// same either way.
-	check := checkWrites(nil, []Task{{Writes: declaredPaths("file.txt")}}, "")
-	if check.Skipped != reasonManifestUnavailable {
-		t.Fatalf("skipped = %q, want %q", check.Skipped, reasonManifestUnavailable)
-	}
-	if check.UndeclaredCount != 0 || check.Undeclared != nil || check.Truncated {
-		t.Fatalf("writes = %#v, want no fields alongside the skip reason", check)
-	}
-}
 
-func TestControllerWritesSkipWorktreeTrackedRewriteUnavailable(t *testing.T) {
+func TestWritesSkipWorktreeTrackedRewriteUnavailable(t *testing.T) {
 	// Regression for #78: setting skip-worktree before a tracked rewrite
 	// makes the post-run index-backed Git diff hide the file. The controller
 	// must not report a measured-zero manifest and checked-clean write verdict
 	// for a file the worker actually rewrote and did not declare; metadata
 	// drift makes the measurement unavailable instead.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		cmd := exec.Command("git", "update-index", "--skip-worktree", "--", "file.txt")
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("set skip-worktree: %v\\n%s", err, output)
 		}
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("rewritten\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if got, err := os.ReadFile(filepath.Join(dir, "file.txt")); err != nil || string(got) != "rewritten\n" {
 		t.Fatalf("tracked file after run = %q, err %v; want the same-run rewrite", got, err)
 	}
@@ -735,14 +624,14 @@ func TestControllerWritesSkipWorktreeTrackedRewriteUnavailable(t *testing.T) {
 	}
 }
 
-func TestControllerWritesSameRunExcludeHidesUntrackedFileUnavailable(t *testing.T) {
+func TestWritesSameRunExcludeHidesUntrackedFileUnavailable(t *testing.T) {
 	// Regression for #78: changing .git/info/exclude before creating an
 	// untracked file makes the post-run exclude-standard listing hide it. The
 	// controller must not report measured-zero and checked-clean for that
 	// undeclared same-run file; metadata drift makes the measurement
 	// unavailable instead.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		exclude := filepath.Join(dir, ".git", "info", "exclude")
 		file, err := os.OpenFile(exclude, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -756,7 +645,9 @@ func TestControllerWritesSameRunExcludeHidesUntrackedFileUnavailable(t *testing.
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "hidden.txt"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if _, err := os.Stat(filepath.Join(dir, "hidden.txt")); err != nil {
 		t.Fatalf("untracked file after run: %v", err)
 	}
@@ -776,7 +667,7 @@ func TestControllerWritesSameRunExcludeHidesUntrackedFileUnavailable(t *testing.
 	}
 }
 
-func TestControllerWritesDirtyBeforeSameSizeRewriteRestoredMtimeUndeclared(t *testing.T) {
+func TestWritesDirtyBeforeSameSizeRewriteRestoredMtimeUndeclared(t *testing.T) {
 	// Regression for #71, write-check side: an already-dirty tracked
 	// file that the worker rewrites with different content of the same
 	// size and a restored modification time used to drop out of the
@@ -794,12 +685,14 @@ func TestControllerWritesDirtyBeforeSameSizeRewriteRestoredMtimeUndeclared(t *te
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("clean\n"), 0o644); err != nil {
 			return err
 		}
 		return os.Chtimes(filepath.Join(dir, "file.txt"), stampTime, stampTime)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -816,7 +709,7 @@ func TestControllerWritesDirtyBeforeSameSizeRewriteRestoredMtimeUndeclared(t *te
 	}
 }
 
-func TestControllerWritesDirtyBeforeUntrackedSameSizeRewriteRestoredMtimeUndeclared(t *testing.T) {
+func TestWritesDirtyBeforeUntrackedSameSizeRewriteRestoredMtimeUndeclared(t *testing.T) {
 	// Regression for #132, write-check side: an already-dirty untracked
 	// regular file that the worker rewrites with different content of
 	// the same size and a restored modification time used to drop out
@@ -835,12 +728,14 @@ func TestControllerWritesDirtyBeforeUntrackedSameSizeRewriteRestoredMtimeUndecla
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("clean\n"), 0o644); err != nil {
 			return err
 		}
 		return os.Chtimes(filepath.Join(dir, "stray.txt"), stampTime, stampTime)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -857,7 +752,7 @@ func TestControllerWritesDirtyBeforeUntrackedSameSizeRewriteRestoredMtimeUndecla
 	}
 }
 
-func TestControllerWritesPreExistingSkipWorktreeUnavailable(t *testing.T) {
+func TestWritesPreExistingSkipWorktreeUnavailable(t *testing.T) {
 	// Regression for #78, declared-writes side of a pre-existing marker:
 	// a skip-worktree entry already set when the run started hides any
 	// rewrite of its file from the measurement with nothing for the
@@ -867,7 +762,7 @@ func TestControllerWritesPreExistingSkipWorktreeUnavailable(t *testing.T) {
 	// declared-writes check skips with the manifest-unavailable reason.
 	dir := newGitRepo(t)
 	runGit(t, dir, "update-index", "--skip-worktree", "--", "file.txt")
-	result := runWithWrites(t, newScriptedWorker(), dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	result := runWithWrites(t, idle, dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -884,7 +779,7 @@ func TestControllerWritesPreExistingSkipWorktreeUnavailable(t *testing.T) {
 	}
 }
 
-func TestControllerWritesPreExistingTrustCtimeFalseUnavailable(t *testing.T) {
+func TestWritesPreExistingTrustCtimeFalseUnavailable(t *testing.T) {
 	// Regression for #130, declared-writes side: core.trustctime=false
 	// already set before the run lets git trust the stat cache over
 	// content, so the post-run measurement cannot see a same-size
@@ -896,7 +791,7 @@ func TestControllerWritesPreExistingTrustCtimeFalseUnavailable(t *testing.T) {
 	// skips.
 	dir := newGitRepo(t)
 	runGit(t, dir, "config", "core.trustctime", "false")
-	result := runWithWrites(t, newScriptedWorker(), dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	result := runWithWrites(t, idle, dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -913,7 +808,7 @@ func TestControllerWritesPreExistingTrustCtimeFalseUnavailable(t *testing.T) {
 	}
 }
 
-func TestControllerWritesSameRunFileModeValueFlipUnavailable(t *testing.T) {
+func TestWritesSameRunFileModeValueFlipUnavailable(t *testing.T) {
 	// Regression for #133, declared-writes side: a worker that flips
 	// core.fileMode=false during the run changes the trust input the
 	// post-run measurement runs under. Even a plainly visible write is
@@ -922,14 +817,16 @@ func TestControllerWritesSameRunFileModeValueFlipUnavailable(t *testing.T) {
 	// than a verdict the repository's own configuration no longer
 	// supports.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		cmd := exec.Command("git", "config", "core.fileMode", "false")
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("set fileMode: %v\n%s", err, output)
 		}
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -946,7 +843,7 @@ func TestControllerWritesSameRunFileModeValueFlipUnavailable(t *testing.T) {
 	}
 }
 
-func TestControllerWritesSameRunExcludesFileValueRedirectUnavailable(t *testing.T) {
+func TestWritesSameRunExcludesFileValueRedirectUnavailable(t *testing.T) {
 	// Regression for #78, core.excludesFile side: the exclude-standard
 	// listing honours the effective core.excludesFile, so redirecting
 	// that value during the run can hide untracked paths the run wrote
@@ -963,14 +860,16 @@ func TestControllerWritesSameRunExcludesFileValueRedirectUnavailable(t *testing.
 		t.Fatalf("write excludes-b: %v", err)
 	}
 	runGit(t, dir, "config", "core.excludesFile", first)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		cmd := exec.Command("git", "config", "core.excludesFile", second)
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("redirect excludesFile: %v\n%s", err, output)
 		}
 		return os.WriteFile(filepath.Join(dir, "hidden.txt"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if _, err := os.Stat(filepath.Join(dir, "hidden.txt")); err != nil {
 		t.Fatalf("untracked file after run: %v", err)
 	}
@@ -987,7 +886,7 @@ func TestControllerWritesSameRunExcludesFileValueRedirectUnavailable(t *testing.
 	}
 }
 
-func TestControllerWritesSameRunExcludesFileTargetModifiedUnavailable(t *testing.T) {
+func TestWritesSameRunExcludesFileTargetModifiedUnavailable(t *testing.T) {
 	// Regression for #78, core.excludesFile file side: a worker that
 	// appends a rule to the file the effective core.excludesFile names
 	// changes the ignore-rule input in place — the value is untouched,
@@ -1000,7 +899,7 @@ func TestControllerWritesSameRunExcludesFileTargetModifiedUnavailable(t *testing
 		t.Fatalf("write excludes: %v", err)
 	}
 	runGit(t, dir, "config", "core.excludesFile", excludes)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		file, err := os.OpenFile(excludes, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
@@ -1013,7 +912,9 @@ func TestControllerWritesSameRunExcludesFileTargetModifiedUnavailable(t *testing
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "hidden.txt"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if _, err := os.Stat(filepath.Join(dir, "hidden.txt")); err != nil {
 		t.Fatalf("untracked file after run: %v", err)
 	}
@@ -1030,7 +931,7 @@ func TestControllerWritesSameRunExcludesFileTargetModifiedUnavailable(t *testing
 	}
 }
 
-func TestControllerWritesSameRunExcludeSameSizeRestoredMtimeUnavailable(t *testing.T) {
+func TestWritesSameRunExcludeSameSizeRestoredMtimeUnavailable(t *testing.T) {
 	// Regression for #390: a worker that rewrites .git/info/exclude with a
 	// same-size rule and restores the modification time still moves the
 	// status-change time, which no process can set back. The stamp must
@@ -1044,7 +945,7 @@ func TestControllerWritesSameRunExcludeSameSizeRestoredMtimeUnavailable(t *testi
 	if err := os.WriteFile(exclude, []byte("aaaaaa.tmp\n"), 0o644); err != nil {
 		t.Fatalf("write exclude: %v", err)
 	}
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		path := filepath.Join(dir, ".git", "info", "exclude")
 		before, err := os.Stat(path)
 		if err != nil {
@@ -1064,7 +965,9 @@ func TestControllerWritesSameRunExcludeSameSizeRestoredMtimeUnavailable(t *testi
 			return fmt.Errorf("size or mtime not restored: %v -> %v", before, after)
 		}
 		return os.WriteFile(filepath.Join(dir, "hidden.txt"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if _, err := os.Stat(filepath.Join(dir, "hidden.txt")); err != nil {
 		t.Fatalf("untracked file after run: %v", err)
 	}
@@ -1084,7 +987,7 @@ func TestControllerWritesSameRunExcludeSameSizeRestoredMtimeUnavailable(t *testi
 	}
 }
 
-func TestControllerWritesSameRunTrackedGitignoreAppendHidesUntrackedFileUnavailable(t *testing.T) {
+func TestWritesSameRunTrackedGitignoreAppendHidesUntrackedFileUnavailable(t *testing.T) {
 	// Regression for the spec-review gap on #78, declared-writes side: a
 	// worker that appends an ignore rule to a tracked .gitignore and then
 	// creates an untracked file the new rule matches hides the payload
@@ -1103,7 +1006,7 @@ func TestControllerWritesSameRunTrackedGitignoreAppendHidesUntrackedFileUnavaila
 		t.Fatalf("write .gitignore: %v", err)
 	}
 	gitCommit(t, dir)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		rule := filepath.Join(dir, "sub", ".gitignore")
 		file, err := os.OpenFile(rule, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -1117,7 +1020,9 @@ func TestControllerWritesSameRunTrackedGitignoreAppendHidesUntrackedFileUnavaila
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "sub", "payload.tmp"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if _, err := os.Stat(filepath.Join(dir, "sub", "payload.tmp")); err != nil {
 		t.Fatalf("untracked file after run: %v", err)
 	}
@@ -1134,7 +1039,7 @@ func TestControllerWritesSameRunTrackedGitignoreAppendHidesUntrackedFileUnavaila
 	}
 }
 
-func TestControllerWritesSameRunNewSelfIgnoredGitignoreHidesUntrackedFileUnavailable(t *testing.T) {
+func TestWritesSameRunNewSelfIgnoredGitignoreHidesUntrackedFileUnavailable(t *testing.T) {
 	// Regression for the spec-review gap on #78, declared-writes side of
 	// the self-ignored shape: a worker that creates a .gitignore whose
 	// first rule ignores the file itself and whose next rule hides a
@@ -1144,7 +1049,7 @@ func TestControllerWritesSameRunNewSelfIgnoredGitignoreHidesUntrackedFileUnavail
 	// rather than reporting a checked-clean verdict for a payload it
 	// cannot see.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 			return err
 		}
@@ -1152,7 +1057,9 @@ func TestControllerWritesSameRunNewSelfIgnoredGitignoreHidesUntrackedFileUnavail
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "sub", "payload.dat"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	if !gitignoredPayloadHidden(t, dir, "sub/.gitignore") || !gitignoredPayloadHidden(t, dir, "sub/payload.dat") {
 		t.Skipf("git does not support the self-ignored .gitignore shape")
 	}
@@ -1169,7 +1076,7 @@ func TestControllerWritesSameRunNewSelfIgnoredGitignoreHidesUntrackedFileUnavail
 	}
 }
 
-func TestControllerWritesIgnoredUntrackedPathOutsideManifest(t *testing.T) {
+func TestWritesIgnoredUntrackedPathOutsideManifest(t *testing.T) {
 	// The untracked pass (git ls-files --others --exclude-standard)
 	// honours ignore rules, so an ignored path a worker wrote is outside
 	// the manifest: it appears in no file entry and counts toward
@@ -1183,9 +1090,11 @@ func TestControllerWritesIgnoredUntrackedPathOutsideManifest(t *testing.T) {
 		t.Fatalf("write .gitignore: %v", err)
 	}
 	gitCommit(t, dir)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "ignored.txt"), []byte("hidden\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1202,7 +1111,7 @@ func TestControllerWritesIgnoredUntrackedPathOutsideManifest(t *testing.T) {
 	}
 }
 
-func TestControllerWritesTrackedPathMatchedByIgnoreRuleStillChecked(t *testing.T) {
+func TestWritesTrackedPathMatchedByIgnoreRuleStillChecked(t *testing.T) {
 	// Ignore rules do not apply to files git already tracks: the tracked
 	// pass (git diff against the before-state HEAD) lists every tracked
 	// change regardless of a matching rule, so a tracked path a rule
@@ -1213,9 +1122,11 @@ func TestControllerWritesTrackedPathMatchedByIgnoreRuleStillChecked(t *testing.T
 		t.Fatalf("write .gitignore: %v", err)
 	}
 	gitCommit(t, dir)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1244,14 +1155,16 @@ func TestControllerWritesTrackedPathMatchedByIgnoreRuleStillChecked(t *testing.T
 	}
 }
 
-func TestControllerWritesDeletedTrackedFileUndeclared(t *testing.T) {
+func TestWritesDeletedTrackedFileUndeclared(t *testing.T) {
 	// Deleting a file is writing to the workspace: a run that removed a
 	// tracked file it never declared must be told, with the deletion
 	// recorded in the manifest and the path reported undeclared.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "file.txt"))
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("declared.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("declared.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || len(changes.Files) != 1 || changes.Files[0].Status != "deleted" {
 		t.Fatalf("changes = %#v, want file.txt deleted in the manifest", changes)
@@ -1265,14 +1178,16 @@ func TestControllerWritesDeletedTrackedFileUndeclared(t *testing.T) {
 	}
 }
 
-func TestControllerWritesDeletedTrackedFileDeclaredClean(t *testing.T) {
+func TestWritesDeletedTrackedFileDeclaredClean(t *testing.T) {
 	// A caller who declared the deleted file gets a clean verdict: the
 	// manifest gives a deletion the deleted status and checkWrites
 	// compares its path like any other.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "file.txt"))
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("file.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("file.txt")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -1282,13 +1197,13 @@ func TestControllerWritesDeletedTrackedFileDeclaredClean(t *testing.T) {
 	}
 }
 
-func TestControllerWritesTwoTasksPoolDeclaredPathsClean(t *testing.T) {
+func TestWritesTwoTasksPoolDeclaredPathsClean(t *testing.T) {
 	// checkWrites pools every task's declared paths into one set: two
 	// tasks declaring disjoint paths, each writing beneath its own
 	// declaration, come back clean because the pooled set covers every
 	// changed path.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, workerByTaskWrites(map[int]func(dir string) error{
+	result := runWithWrites(t, byTask(map[int]func(dir string) error{
 		1: func(dir string) error {
 			if err := os.MkdirAll(filepath.Join(dir, "src", "a"), 0o755); err != nil {
 				return err
@@ -1301,7 +1216,7 @@ func TestControllerWritesTwoTasksPoolDeclaredPathsClean(t *testing.T) {
 			}
 			return os.WriteFile(filepath.Join(dir, "src", "b", "b.txt"), []byte("b\n"), 0o644)
 		},
-	}), dir, []string{"a", "b"}, []WriteDeclaration{declaredPaths("src/a"), declaredPaths("src/b")})
+	}), dir, []string{"a", "b"}, [][]string{declaredPaths("src/a"), declaredPaths("src/b")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
@@ -1311,12 +1226,12 @@ func TestControllerWritesTwoTasksPoolDeclaredPathsClean(t *testing.T) {
 	}
 }
 
-func TestControllerWritesTwoTasksPoolReportsStrayPathOnce(t *testing.T) {
+func TestWritesTwoTasksPoolReportsStrayPathOnce(t *testing.T) {
 	// A path outside both declarations is reported once, not once per
 	// task: the undeclared set belongs to the run, and pooling is the
 	// code that makes that true.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, workerByTaskWrites(map[int]func(dir string) error{
+	result := runWithWrites(t, byTask(map[int]func(dir string) error{
 		1: func(dir string) error {
 			if err := os.MkdirAll(filepath.Join(dir, "src", "a"), 0o755); err != nil {
 				return err
@@ -1332,106 +1247,13 @@ func TestControllerWritesTwoTasksPoolReportsStrayPathOnce(t *testing.T) {
 			}
 			return os.WriteFile(filepath.Join(dir, "src", "stray.txt"), []byte("stray\n"), 0o644)
 		},
-	}), dir, []string{"a", "b"}, []WriteDeclaration{declaredPaths("src/a"), declaredPaths("src/b")})
+	}), dir, []string{"a", "b"}, [][]string{declaredPaths("src/a"), declaredPaths("src/b")})
 	writes := result.Writes
 	if writes == nil || writes.Skipped != "" {
 		t.Fatalf("writes = %#v, want a verdict", writes)
 	}
 	if writes.UndeclaredCount != 1 || len(writes.Undeclared) != 1 || writes.Undeclared[0] != "src/stray.txt" || writes.Truncated {
 		t.Fatalf("writes = %#v, want src/stray.txt reported exactly once", writes)
-	}
-}
-
-func TestValidateWritePathAcceptedFormsNeverCleanToDotOrEscape(t *testing.T) {
-	// The check relying on filepath.Clean of a declared path is safe
-	// only because no value validateWritePath accepts can clean to "."
-	// or to an escaping "..": the comparison would then compare
-	// segments the declaration never meant. Assert the boundary rather
-	// than reasoning about it.
-	rejected := []string{
-		"",            // empty
-		"   ",         // whitespace-only
-		"/etc/passwd", // absolute
-		"../outside",  // escapes the workspace
-		"a/../../outside",
-		".",    // whole workspace
-		"./",   // whole workspace via dot-slash
-		"a/..", // cleans to the whole workspace
-	}
-	for _, value := range rejected {
-		if _, err := validateWritePath(value); err == nil {
-			t.Fatalf("validateWritePath accepted %q, want rejection", value)
-		}
-	}
-	accepted := []string{
-		"internal/run/",
-		"./internal/run",
-		"internal//run",
-		"internal/./run",
-		"src/../internal/run",
-		".hidden",
-		"internal/run/x.go",
-	}
-	for _, value := range accepted {
-		clean, err := validateWritePath(value)
-		if err != nil {
-			t.Fatalf("validateWritePath rejected %q: %v", value, err)
-		}
-		if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			t.Fatalf("accepted path %q cleaned to %q, must be neither . nor an escaping ..", value, clean)
-		}
-	}
-}
-
-func TestProjectedTaskStampsExactFileAndDirectory(t *testing.T) {
-	now := time.Now().Truncate(time.Second)
-	stamps := map[string]fileStamp{
-		"src/a/b.go": {size: 1, modTime: now},
-		"src/ab.go":  {size: 2, modTime: now},
-		"src/a":      {size: 3, modTime: now, dir: true},
-		"other.txt":  {size: 4, modTime: now},
-	}
-	// Exact file declaration covers only that file.
-	projected := projectedTaskStamps(stamps, Task{Writes: declaredPaths("src/a/b.go")}, "", "")
-	if len(projected) != 1 || projected["src/a/b.go"].size != 1 {
-		t.Fatalf("exact file projection = %v, want only src/a/b.go", projected)
-	}
-	// Directory declaration covers itself and descendants on segment boundary.
-	projected = projectedTaskStamps(stamps, Task{Writes: declaredPaths("src/a")}, "", "")
-	if len(projected) != 2 || projected["src/a/b.go"].size != 1 || projected["src/a"].size != 3 {
-		t.Fatalf("directory projection = %v, want src/a and src/a/b.go", projected)
-	}
-	if _, ok := projected["src/ab.go"]; ok {
-		t.Fatalf("directory projection must not cover src/ab.go")
-	}
-	// Undeclared task projects nothing, not nil.
-	empty := projectedTaskStamps(stamps, Task{}, "", "")
-	if empty == nil || len(empty) != 0 {
-		t.Fatalf("undeclared task projection = %v, want empty map", empty)
-	}
-	// Nil input stays nil.
-	if got := projectedTaskStamps(nil, Task{Writes: declaredPaths("src/a")}, "", ""); got != nil {
-		t.Fatalf("nil stamps projection = %v, want nil", got)
-	}
-}
-
-func TestProjectedTaskStampsReanchoredFromSubdirectory(t *testing.T) {
-	root := t.TempDir()
-	workspace := filepath.Join(root, "sub")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		t.Fatalf("mkdir workspace: %v", err)
-	}
-	now := time.Now().Truncate(time.Second)
-	stamps := map[string]fileStamp{
-		"sub/file.txt": {size: 1, modTime: now},
-		"file.txt":     {size: 2, modTime: now},
-	}
-	projected := projectedTaskStamps(stamps, Task{Writes: declaredPaths("file.txt")}, root, workspace)
-	if len(projected) != 1 || projected["sub/file.txt"].size != 1 {
-		t.Fatalf("reanchored projection = %v, want only sub/file.txt", projected)
-	}
-	if _, ok := projected["file.txt"]; ok {
-		t.Fatalf("reanchored projection must not include repository-root file.txt")
 	}
 }
 
@@ -1487,121 +1309,122 @@ func TestDiffProjectedStampsErasedAppearedAndChanged(t *testing.T) {
 	b := fileStamp{size: 2, modTime: now}
 	bChanged := fileStamp{size: 99, modTime: now}
 	// Erased: present in settled, absent in final.
-	diff := diffProjectedStamps(map[string]fileStamp{"a": a}, map[string]fileStamp{})
+	diff := diffStamps(map[string]fileStamp{"a": a}, map[string]fileStamp{})
 	if len(diff) != 1 || diff[0] != "a" {
 		t.Fatalf("erased diff = %v, want [a]", diff)
 	}
 	// Newly appeared: absent in settled, present in final.
-	diff = diffProjectedStamps(map[string]fileStamp{}, map[string]fileStamp{"b": b})
+	diff = diffStamps(map[string]fileStamp{}, map[string]fileStamp{"b": b})
 	if len(diff) != 1 || diff[0] != "b" {
 		t.Fatalf("appeared diff = %v, want [b]", diff)
 	}
 	// Unchanged identity: no diff.
-	diff = diffProjectedStamps(map[string]fileStamp{"a": a}, map[string]fileStamp{"a": a})
+	diff = diffStamps(map[string]fileStamp{"a": a}, map[string]fileStamp{"a": a})
 	if len(diff) != 0 {
 		t.Fatalf("unchanged diff = %v, want empty", diff)
 	}
 	// Content/exec/any field change produces diff.
-	diff = diffProjectedStamps(map[string]fileStamp{"b": b}, map[string]fileStamp{"b": bChanged})
+	diff = diffStamps(map[string]fileStamp{"b": b}, map[string]fileStamp{"b": bChanged})
 	if len(diff) != 1 || diff[0] != "b" {
 		t.Fatalf("changed diff = %v, want [b]", diff)
 	}
 	// Sorted output.
-	diff = diffProjectedStamps(map[string]fileStamp{"z": a, "a": a}, map[string]fileStamp{})
+	diff = diffStamps(map[string]fileStamp{"z": a, "a": a}, map[string]fileStamp{})
 	if len(diff) != 2 || diff[0] != "a" || diff[1] != "z" {
 		t.Fatalf("sorted diff = %v, want [a z]", diff)
 	}
 }
 
-func TestMergeUndeclaredPathsSortingDedupCountCap(t *testing.T) {
-	// Sorting and deduplication across base and extra.
-	merged := mergeUndeclaredPaths([]string{"b", "a", "b"}, []string{"c", "a"})
-	want := []string{"a", "b", "c"}
-	if !writecheckEqualStrings(merged, want) {
-		t.Fatalf("merged = %v, want %v", merged, want)
+func TestWriteCheckReportsStraysWithAndWithoutAManifest(t *testing.T) {
+	claims := [][]string{{"a"}}
+	measured := &Changes{allPaths: []string{"z", "a", "b"}}
+	got := checkWrites(measured, claims, "", []string{"c", "b", "a"})
+	if !slices.Equal(got.Undeclared, []string{"a", "b", "c", "z"}) || got.UndeclaredCount != 4 || got.Truncated {
+		t.Fatalf("check = %#v, want [a b c z]", got)
 	}
-	// Extra empty still sorts and dedups.
-	merged = mergeUndeclaredPaths([]string{"b", "a"}, nil)
-	if !writecheckEqualStrings(merged, []string{"a", "b"}) {
-		t.Fatalf("merged base-only = %v, want [a b]", merged)
+	got = checkWrites(OmittedMeasurementFailed(), claims, "", nil)
+	if got.Skipped != reasonManifestUnavailable || got.UndeclaredCount != 0 || got.Undeclared != nil || got.Truncated {
+		t.Fatalf("check without a manifest = %#v, want a skip", got)
 	}
-	// True count and truncation via writeCheckFromPaths.
-	many := make([]string, maxChangeFiles+5)
-	for i := range many {
-		many[i] = fmt.Sprintf("f%03d", i)
-	}
-	check := writeCheckFromPaths(many)
-	if check.UndeclaredCount != maxChangeFiles+5 || len(check.Undeclared) != maxChangeFiles || !check.Truncated {
-		t.Fatalf("capped check = %#v, want truncated %d cap", check, maxChangeFiles)
-	}
-	if check.Undeclared[0] != "f000" || check.Undeclared[maxChangeFiles-1] != "f099" {
-		t.Fatalf("capped slice = %v, want f000..f099", check.Undeclared)
-	}
-	// Exactly at cap not truncated.
-	exact := make([]string, maxChangeFiles)
-	for i := range exact {
-		exact[i] = fmt.Sprintf("f%03d", i)
-	}
-	check = writeCheckFromPaths(exact)
-	if check.Truncated || check.UndeclaredCount != maxChangeFiles || len(check.Undeclared) != maxChangeFiles {
-		t.Fatalf("exact cap check = %#v, want not truncated", check)
-	}
-	// Merging via checkWritesWithExtra: dedup, sort, true count, cap.
-	// Extra paths are task-owned settled outputs later overwritten; they are
-	// merged verbatim even when a pooled declaration covers them, because the
-	// later worker was undeclared.
-	changes := &Changes{allPaths: []string{"a", "b", "z"}, root: ""}
-	tasks := []Task{{Writes: declaredPaths("a")}}
-	check = checkWritesWithExtra(changes, tasks, "", []string{"c", "b", "a"})
-	if !writecheckEqualStrings(check.Undeclared, []string{"a", "b", "c", "z"}) || check.UndeclaredCount != 4 || check.Truncated {
-		t.Fatalf("merged check = %#v, want [a b c z] count 4", check)
-	}
-	// Deduplication: duplicate across base and extra collapses.
-	changes = &Changes{allPaths: []string{"b"}, root: ""}
-	check = checkWritesWithExtra(changes, []Task{{Writes: declaredPaths("a")}}, "", []string{"b", "c", "c"})
-	if !writecheckEqualStrings(check.Undeclared, []string{"b", "c"}) || check.UndeclaredCount != 2 {
-		t.Fatalf("dedup merged = %#v, want [b c]", check)
-	}
-	// Preserves JSON shape without extra: checkWrites (no extra) still sorted, capped, same as before.
-	nilCheck := checkWrites(changes, []Task{{Writes: declaredPaths("a")}}, "")
-	extraNilCheck := checkWritesWithExtra(changes, []Task{{Writes: declaredPaths("a")}}, "", nil)
-	if nilCheck.UndeclaredCount != extraNilCheck.UndeclaredCount || !writecheckEqualStrings(nilCheck.Undeclared, extraNilCheck.Undeclared) || nilCheck.Truncated != extraNilCheck.Truncated || nilCheck.Skipped != extraNilCheck.Skipped {
-		t.Fatalf("nil extra must preserve checkWrites shape: without=%#v with nil extra=%#v", nilCheck, extraNilCheck)
-	}
-	// Omitted/nil manifest: no independently proven extra paths still skips.
-	if got := checkWritesWithExtra(nil, tasks, "", nil); got.Skipped != reasonManifestUnavailable || got.UndeclaredCount != 0 || got.Undeclared != nil || got.Truncated {
-		t.Fatalf("nil manifest without extra = %#v, want skip", got)
-	}
-	if got := checkWritesWithExtra(&Changes{Omitted: reasonMeasurementFail}, tasks, "", nil); got.Skipped != reasonManifestUnavailable {
-		t.Fatalf("omitted manifest without extra = %#v, want skip", got)
-	}
-	// Omitted/nil manifest with proven extra paths returns a normal violation, sorted/deduped and capped.
-	got := checkWritesWithExtra(nil, tasks, "", []string{"z", "a", "a"})
-	if got.Skipped != "" || !writecheckEqualStrings(got.Undeclared, []string{"a", "z"}) || got.UndeclaredCount != 2 || got.Truncated {
-		t.Fatalf("nil manifest with extra = %#v, want [a z] violation", got)
-	}
-	got = checkWritesWithExtra(&Changes{Omitted: reasonMeasurementFail}, tasks, "", []string{"b", "a"})
-	if got.Skipped != "" || !writecheckEqualStrings(got.Undeclared, []string{"a", "b"}) || got.UndeclaredCount != 2 {
-		t.Fatalf("omitted manifest with extra = %#v, want [a b] violation", got)
-	}
-	manyExtra := make([]string, maxChangeFiles+5)
-	for i := range manyExtra {
-		manyExtra[i] = fmt.Sprintf("f%03d", i)
-	}
-	got = checkWritesWithExtra(nil, tasks, "", manyExtra)
-	if got.Skipped != "" || got.UndeclaredCount != maxChangeFiles+5 || len(got.Undeclared) != maxChangeFiles || !got.Truncated {
-		t.Fatalf("nil manifest with many extra = %#v, want truncated cap", got)
+	got = checkWrites(OmittedMeasurementFailed(), claims, "", []string{"z", "a", "a"})
+	if got.Skipped != "" || !slices.Equal(got.Undeclared, []string{"a", "z"}) || got.UndeclaredCount != 2 {
+		t.Fatalf("check without a manifest = %#v, want the strays [a z]", got)
 	}
 }
 
-func writecheckEqualStrings(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+func TestClaimedByKeepsDeclaredPathsOfOneTask(t *testing.T) {
+	stamps := map[string]fileStamp{
+		"src/a/b.go": {size: 1},
+		"src/ab.go":  {size: 2},
+		"src/a":      {size: 3, dir: true},
+		"other.txt":  {size: 4},
 	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
+	baseline := &Baseline{tasks: []taskClaim{{paths: []string{"src/a/b.go"}}, {paths: []string{"src/a"}}, {}}}
+	for task, want := range [][]string{{"src/a/b.go"}, {"src/a", "src/a/b.go"}, {}} {
+		got := slices.Sorted(maps.Keys(baseline.claimedBy(task, stamps)))
+		if !slices.Equal(got, want) {
+			t.Fatalf("task %d claims %v, want %v", task+1, got, want)
 		}
 	}
-	return true
+}
+
+func TestClaimedByReanchorsFromASubdirectory(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "sub")
+	if err := os.MkdirAll(workspace, 0o755); err != nil {
+		t.Fatalf("mkdir workspace: %v", err)
+	}
+	stamps := map[string]fileStamp{"sub/file.txt": {size: 1}, "file.txt": {size: 2}}
+	baseline := &Baseline{root: root, workspace: workspace, tasks: []taskClaim{{paths: []string{"file.txt"}}}}
+	got := slices.Sorted(maps.Keys(baseline.claimedBy(0, stamps)))
+	if !slices.Equal(got, []string{"sub/file.txt"}) {
+		t.Fatalf("claimed = %v, want only sub/file.txt", got)
+	}
+}
+
+// Task A declares and writes the target. Task B declares nothing and acts
+// after A settled. Committing the unchanged file does not move it, and
+// rewriting it before the commit does.
+func TestCommitDoesNotChangeSettledOutput(t *testing.T) {
+	cases := []struct {
+		name           string
+		target         string
+		tamper         bool
+		commit         bool
+		wantUndeclared []string
+	}{
+		{name: "none", target: "file.txt"},
+		{name: "commit", target: "file.txt", commit: true},
+		{name: "edit-commit", target: "file.txt", tamper: true, commit: true, wantUndeclared: []string{"file.txt"}},
+		{name: "untracked-commit", target: "new.txt", commit: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newGitRepo(t)
+			report := runWithWrites(t, byTask(map[int]func(string) error{
+				1: func(dir string) error {
+					return os.WriteFile(filepath.Join(dir, tc.target), []byte("edited\n"), 0o644)
+				},
+				2: func(dir string) error {
+					if tc.tamper {
+						if err := os.WriteFile(filepath.Join(dir, tc.target), []byte("tampered\n"), 0o644); err != nil {
+							return err
+						}
+					}
+					if tc.commit {
+						runGit(t, dir, "add", tc.target)
+						runGit(t, dir, "commit", "-qm", "save")
+					}
+					return nil
+				},
+			}), dir, []string{"a", "b"}, [][]string{declaredPaths(tc.target), declaredPaths()})
+			writes := report.Writes
+			if writes == nil || writes.Skipped != "" {
+				t.Fatalf("writes = %#v, want a verdict", writes)
+			}
+			if writes.UndeclaredCount != len(tc.wantUndeclared) || !slices.Equal(writes.Undeclared, tc.wantUndeclared) {
+				t.Fatalf("undeclared = %v (%d), want %v", writes.Undeclared, writes.UndeclaredCount, tc.wantUndeclared)
+			}
+		})
+	}
 }

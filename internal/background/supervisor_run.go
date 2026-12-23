@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -315,12 +316,12 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	observer := newSupervisorRunObserver(store, prep.snapshot)
 	recorder := startRunRecord(req)
 	observe := observer.observer()
-	options := []run.Option{run.WithGitInspector(run.NewDefaultGitInspector())}
+	var options []run.Option
 	if len(req.verify) > 0 {
 		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
 	}
-	options = append(options, run.WithPreparedAdmission(req.runID, req.acceptedAt, req.executionTimeout, prep.tickets))
-	runResult, runErr := run.New(worker, options...).Run(ctx, run.Request{
+	accepted := run.Admission{RunID: req.runID, AcceptedAt: req.acceptedAt, ExecutionTimeout: req.executionTimeout, Tickets: prep.tickets}
+	runResult, runErr := run.New(worker, accepted, options...).Run(ctx, run.Request{
 		Tasks:     req.tasks,
 		Workspace: req.workspace,
 		Verify:    req.verify,
@@ -592,7 +593,7 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	for i := range workers {
 		workers[i] = pi.WorkerResult{
 			Model:  running.Workers[i].Task.Model,
-			Status: string(WorkerError),
+			Status: pi.StatusError,
 			Error:  message,
 		}
 		if running.Workers[i].Task.WritesDeclared {
@@ -608,11 +609,11 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	result := run.Result{
 		SchemaVersion: contracts.SchemaVersion,
 		Status:        status,
-		Changes:       run.OmittedMeasurementFailed(),
+		Changes:       gitchange.OmittedMeasurementFailed(),
 		Workers:       workers,
 	}
 	if declaredWrites {
-		result.Writes = run.SkippedManifestUnavailable()
+		result.Writes = gitchange.SkippedManifestUnavailable()
 	}
 	terminal, err := buildTerminalRunSnapshot(running, result, observer, cause)
 	if err != nil {
@@ -669,7 +670,7 @@ func terminalRunState(status contracts.RunStatus) (RunState, error) {
 
 // terminalWorkerState maps one worker result status onto the terminal
 // WorkerState, refusing anything a snapshot cannot carry.
-func terminalWorkerState(status string) (WorkerState, error) {
+func terminalWorkerState(status pi.Status) (WorkerState, error) {
 	switch state := WorkerState(status); state {
 	case WorkerCompleted, WorkerFailed, WorkerTimedOut, WorkerCancelled, WorkerUnavailable, WorkerError:
 		return state, nil

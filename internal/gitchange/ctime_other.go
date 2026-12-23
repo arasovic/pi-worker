@@ -1,6 +1,6 @@
 //go:build !darwin && !linux
 
-package run
+package gitchange
 
 import (
 	"os"

@@ -19,10 +19,10 @@ import (
 
 // recordingHandler records every delivered event.
 type recordingHandler struct {
-	events []Event
+	events []rpcEvent
 }
 
-func (h *recordingHandler) OnEvent(event Event) error {
+func (h *recordingHandler) OnEvent(event rpcEvent) error {
 	h.events = append(h.events, event)
 	return nil
 }
@@ -72,7 +72,7 @@ func (r *pumpBlockingReader) Close() error {
 
 func TestClientCloseStopsFramePump(t *testing.T) {
 	reader := newPumpBlockingReader()
-	client := NewClient(io.Discard, reader, nil, nil)
+	client := newRPCClient(io.Discard, reader, nil, nil)
 
 	select {
 	case <-reader.started:
@@ -114,7 +114,7 @@ func TestClientCorrelatesInterleavedResponsesAndEvents(t *testing.T) {
 	}}
 	proc := startScriptedPi(t, script)
 	handler := &recordingHandler{}
-	client := NewClient(proc.Stdin(), proc.Stdout(), handler, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), handler, nil)
 
 	if err := client.Prompt(context.Background(), "hello"); err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -162,7 +162,7 @@ func TestClientAcceptsLargeLegitimateEventAndFinalTextFrames(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	if err := client.Prompt(context.Background(), "hello"); err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -187,7 +187,7 @@ func TestClientWaitSettledRejectsUnsolicitedResponse(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	if err := client.Prompt(context.Background(), "hello"); err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -213,7 +213,7 @@ func TestClientAgentEndIsNotTerminal(t *testing.T) {
 	}}
 	proc := startScriptedPi(t, script)
 	handler := &recordingHandler{}
-	client := NewClient(proc.Stdin(), proc.Stdout(), handler, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), handler, nil)
 
 	if err := client.Prompt(context.Background(), "hello"); err != nil {
 		t.Fatalf("prompt: %v", err)
@@ -255,7 +255,7 @@ func TestClientWaitSettledIgnoresCatalogSettledEvent(t *testing.T) {
 	}}
 	proc := startScriptedPi(t, scriptConfig)
 	handler := &recordingHandler{}
-	client := NewClient(proc.Stdin(), proc.Stdout(), handler, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), handler, nil)
 
 	if _, err := client.GetAvailableModels(context.Background()); err != nil {
 		t.Fatalf("get available models: %v", err)
@@ -292,7 +292,7 @@ func TestClientTransportEOFAfterPromptBeforeSettledIdentifiesRPCStream(t *testin
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	const promptText = "SECRET-PROMPT-9f2c"
 	if err := client.Prompt(context.Background(), promptText); err != nil {
@@ -322,7 +322,7 @@ func TestClientUnknownResponseIDFails(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var protocolErr *ProtocolError
@@ -341,7 +341,7 @@ func TestClientResponseCommandMismatchFails(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var protocolErr *ProtocolError
@@ -358,7 +358,7 @@ func TestClientMatchingResponseWithoutSuccessFailsExactProtocolError(t *testing.
 		"get_available_models": {{Raw: `{"type":"response","id":"r1","command":"get_available_models"}`}},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	if err == nil || err.Error() != "protocol error: response missing success field" {
@@ -371,7 +371,7 @@ func TestClientMalformedFrameFails(t *testing.T) {
 		"get_available_models": {{Raw: "{not json"}},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var protocolErr *ProtocolError
@@ -390,7 +390,7 @@ func TestClientFrameWithoutTypeFails(t *testing.T) {
 				},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			_, err := client.GetAvailableModels(context.Background())
 			var protocolErr *ProtocolError
@@ -409,7 +409,7 @@ func TestClientEmptyFrameFails(t *testing.T) {
 		"get_available_models": {{Raw: ""}},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var protocolErr *ProtocolError
@@ -420,10 +420,10 @@ func TestClientEmptyFrameFails(t *testing.T) {
 
 func TestClientOversizedFrameFails(t *testing.T) {
 	script := &script.Script{Triggers: map[string][]script.Step{
-		"get_available_models": {{Raw: strings.Repeat("x", MaxFrameBytes+16)}},
+		"get_available_models": {{Raw: strings.Repeat("x", maxFrameBytes+16)}},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var protocolErr *ProtocolError
@@ -440,7 +440,7 @@ func TestClientStartupReadFailureIsReadinessError(t *testing.T) {
 	proc := startScriptedPi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {{Exit: true}},
 	}})
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var readinessErr *ReadinessError
@@ -460,7 +460,7 @@ func TestClientStartupReadFailureIsReadinessError(t *testing.T) {
 }
 
 func TestClientStartupWriteFailureIsReadinessError(t *testing.T) {
-	client := NewClient(closedPipeWriter{}, io.NopCloser(strings.NewReader("")), nil, nil)
+	client := newRPCClient(closedPipeWriter{}, io.NopCloser(strings.NewReader("")), nil, nil)
 
 	_, err := client.GetAvailableModels(context.Background())
 	var readinessErr *ReadinessError
@@ -498,7 +498,7 @@ func TestClientGetAvailableModelsRejectsInvalidSuccessContainers(t *testing.T) {
 				"get_available_models": {{Response: &script.Response{Success: true, Data: json.RawMessage(test.data)}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			_, err := client.GetAvailableModels(context.Background())
 			var protocolErr *ProtocolError
@@ -514,7 +514,7 @@ func TestClientGetAvailableModelsExplicitEmptyArrayIsValidCatalog(t *testing.T) 
 		"get_available_models": {{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[]}`)}}},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	models, err := client.GetAvailableModels(context.Background())
 	if err != nil {
@@ -549,7 +549,7 @@ func TestClientGetAvailableModelsPassesUnnameableEntriesThrough(t *testing.T) {
 				"get_available_models": {{Response: &script.Response{Success: true, Data: data}}},
 			}}
 			proc := startScriptedPi(t, script)
-			models, err := NewClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
+			models, err := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
 			if err != nil {
 				t.Fatalf("GetAvailableModels = %v, want the entry carried through", err)
 			}
@@ -565,7 +565,7 @@ func TestClientGetAvailableModelsAcceptsDashedDottedSelector(t *testing.T) {
 		"get_available_models": {{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"open-ai","id":"gpt.4o-mini"}]}`)}}},
 	}}
 	proc := startScriptedPi(t, script)
-	models, err := NewClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
+	models, err := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
 	if err != nil {
 		t.Fatalf("GetAvailableModels error: %v", err)
 	}
@@ -598,7 +598,7 @@ func TestClientGetAvailableModelsAcceptsColonAndSpaceIds(t *testing.T) {
 				"get_available_models": {{Response: &script.Response{Success: true, Data: data}}},
 			}}
 			proc := startScriptedPi(t, script)
-			models, err := NewClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
+			models, err := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil).GetAvailableModels(context.Background())
 			if err != nil {
 				t.Fatalf("GetAvailableModels = %v, want the entry accepted", err)
 			}
@@ -613,13 +613,13 @@ func TestClientSuccessFalseMapsToTypedErrors(t *testing.T) {
 	tests := []struct {
 		name  string
 		kind  string
-		call  func(*Client) error
+		call  func(*rpcClient) error
 		check func(error) bool
 	}{
 		{
 			name: "get_available_models is readiness",
 			kind: "get_available_models",
-			call: func(c *Client) error {
+			call: func(c *rpcClient) error {
 				_, err := c.GetAvailableModels(context.Background())
 				return err
 			},
@@ -631,7 +631,7 @@ func TestClientSuccessFalseMapsToTypedErrors(t *testing.T) {
 		{
 			name: "set_model is readiness",
 			kind: "set_model",
-			call: func(c *Client) error {
+			call: func(c *rpcClient) error {
 				return c.SetModel(context.Background(), "acme", "m-1")
 			},
 			check: func(err error) bool {
@@ -642,7 +642,7 @@ func TestClientSuccessFalseMapsToTypedErrors(t *testing.T) {
 		{
 			name: "prompt is task failure",
 			kind: "prompt",
-			call: func(c *Client) error {
+			call: func(c *rpcClient) error {
 				return c.Prompt(context.Background(), "hello")
 			},
 			check: func(err error) bool {
@@ -653,7 +653,7 @@ func TestClientSuccessFalseMapsToTypedErrors(t *testing.T) {
 		{
 			name: "get_last_assistant_text is task failure",
 			kind: "get_last_assistant_text",
-			call: func(c *Client) error {
+			call: func(c *rpcClient) error {
 				_, err := c.GetLastAssistantText(context.Background())
 				return err
 			},
@@ -669,7 +669,7 @@ func TestClientSuccessFalseMapsToTypedErrors(t *testing.T) {
 				test.kind: {{Response: &script.Response{Success: false, Error: "boom"}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			err := test.call(client)
 			if err == nil {
@@ -715,7 +715,7 @@ func TestClientSetModelRequiresExactConfirmation(t *testing.T) {
 				"set_model": {{Response: &script.Response{Success: true, Data: json.RawMessage(test.data)}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			err := client.SetModel(context.Background(), "acme", "m-1")
 			var protocolErr *ProtocolError
@@ -735,7 +735,7 @@ func TestClientSetModelAcceptsExactConfirmation(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	if err := client.SetModel(context.Background(), "acme", "m-1"); err != nil {
 		t.Fatalf("set model: %v", err)
@@ -749,7 +749,7 @@ func TestClientGetAvailableThinkingLevelsAcceptsExactUniqueValues(t *testing.T) 
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	levels, err := client.GetAvailableThinkingLevels(context.Background())
 	if err != nil {
@@ -782,7 +782,7 @@ func TestClientGetAvailableThinkingLevelsRejectsInvalidSuccessData(t *testing.T)
 				"get_available_thinking_levels": {{Response: &script.Response{Success: true, Data: json.RawMessage(test.data)}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			_, err := client.GetAvailableThinkingLevels(context.Background())
 			var protocolErr *ProtocolError
@@ -799,7 +799,7 @@ func TestClientSetThinkingLevelAcceptsSuccessAndTypesRejection(t *testing.T) {
 			"set_thinking_level": {{Response: &script.Response{Success: true}}},
 		}}
 		proc := startScriptedPi(t, script)
-		client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+		client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 		if err := client.SetThinkingLevel(context.Background(), ThinkingMax); err != nil {
 			t.Fatalf("set thinking level: %v", err)
@@ -811,10 +811,10 @@ func TestClientSetThinkingLevelAcceptsSuccessAndTypesRejection(t *testing.T) {
 			"set_thinking_level": {{Response: &script.Response{Success: false, Error: "SECRET-UPSTREAM-DETAIL"}}},
 		}}
 		proc := startScriptedPi(t, script)
-		client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+		client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 		err := client.SetThinkingLevel(context.Background(), ThinkingMax)
-		var rejected *ThinkingLevelRejectedError
+		var rejected *thinkingLevelRejectedError
 		if !errors.As(err, &rejected) || rejected.Level != ThinkingMax {
 			t.Fatalf("SetThinkingLevel error = %v, want max rejection", err)
 		}
@@ -831,13 +831,13 @@ func TestClientGetStateAcceptsExactModelAndThinking(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	state, err := client.GetState(context.Background())
 	if err != nil {
 		t.Fatalf("get state: %v", err)
 	}
-	want := SessionState{Model: ModelProjection{Provider: "acme", ID: "m-1"}, ThinkingLevel: ThinkingHigh, SessionFile: filepath.Join(proc.SessionDir(), "fakepi-session.jsonl")}
+	want := sessionState{Model: ModelProjection{Provider: "acme", ID: "m-1"}, ThinkingLevel: ThinkingHigh, SessionFile: filepath.Join(proc.SessionDir(), "fakepi-session.jsonl")}
 	if state != want {
 		t.Fatalf("state = %#v, want %#v", state, want)
 	}
@@ -848,7 +848,7 @@ func TestClientGetStateAcceptsExactModelAndThinking(t *testing.T) {
 func TestClientGetStateSessionFileIsOptional(t *testing.T) {
 	client, reader, writer, _ := newControlledPeer(t, nil)
 	type outcome struct {
-		state SessionState
+		state sessionState
 		err   error
 	}
 	done := make(chan outcome, 1)
@@ -901,7 +901,7 @@ func TestClientGetStateRejectsInvalidSuccessData(t *testing.T) {
 				"get_state": {{Response: &script.Response{Success: true, Data: json.RawMessage(test.data)}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			_, err := client.GetState(context.Background())
 			var protocolErr *ProtocolError
@@ -929,7 +929,7 @@ func TestClientLastAssistantTextRejectsInvalidSuccessContainers(t *testing.T) {
 				"get_last_assistant_text": {{Response: &script.Response{Success: true, Data: json.RawMessage(test.data)}}},
 			}}
 			proc := startScriptedPi(t, script)
-			client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 			_, err := client.GetLastAssistantText(context.Background())
 			var protocolErr *ProtocolError
@@ -947,7 +947,7 @@ func TestClientLastAssistantTextNull(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	text, err := client.GetLastAssistantText(context.Background())
 	if err != nil {
@@ -969,7 +969,7 @@ func TestClientLastAssistantTextMissingTextFieldIsEmpty(t *testing.T) {
 		},
 	}}
 	proc := startScriptedPi(t, script)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	text, err := client.GetLastAssistantText(context.Background())
 	if err != nil {
@@ -985,7 +985,7 @@ func TestClientSteerSendsTypedRequestAndReportsSuccess(t *testing.T) {
 		"steer": {{Response: &script.Response{Success: true}}},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	if err := client.Steer(context.Background(), "change direction"); err != nil {
 		t.Fatalf("steer: %v", err)
@@ -997,7 +997,7 @@ func TestClientSteerRejectsCorrelatedFailureAsTypedTaskError(t *testing.T) {
 		"steer": {{Response: &script.Response{Success: false, Error: "boom"}}},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	err := client.Steer(context.Background(), "change direction")
 	if err == nil {
@@ -1020,7 +1020,7 @@ func TestClientSteerRejectsEmptyMessageBeforeWrite(t *testing.T) {
 		"steer": {{Response: &script.Response{Success: true}}},
 	}}
 	logPath := setupFakePiEnv(t, scriptConfig)
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -1028,7 +1028,7 @@ func TestClientSteerRejectsEmptyMessageBeforeWrite(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = proc.Close() })
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	err = client.Steer(context.Background(), "")
 	var taskErr *TaskError
@@ -1052,7 +1052,7 @@ func TestClientSteerContextDoneBeforeWriteReturnsContextError(t *testing.T) {
 		"steer": {{Response: &script.Response{Success: true}}},
 	}}
 	logPath := setupFakePiEnv(t, scriptConfig)
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -1060,7 +1060,7 @@ func TestClientSteerContextDoneBeforeWriteReturnsContextError(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = proc.Close() })
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1082,7 +1082,7 @@ func TestClientAbortSendsTypedRequestAndReportsSuccess(t *testing.T) {
 		"abort": {{Response: &script.Response{Success: true}}},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	if err := client.Abort(context.Background()); err != nil {
 		t.Fatalf("abort: %v", err)
@@ -1094,7 +1094,7 @@ func TestClientAbortRejectsCorrelatedFailureAsTypedTaskError(t *testing.T) {
 		"abort": {{Response: &script.Response{Success: false, Error: "boom"}}},
 	}}
 	proc := startScriptedPi(t, scriptConfig)
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	err := client.Abort(context.Background())
 	if err == nil {
@@ -1117,7 +1117,7 @@ func TestClientAbortContextDoneBeforeWriteReturnsContextError(t *testing.T) {
 		"abort": {{Response: &script.Response{Success: true}}},
 	}}
 	logPath := setupFakePiEnv(t, scriptConfig)
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -1125,7 +1125,7 @@ func TestClientAbortContextDoneBeforeWriteReturnsContextError(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	t.Cleanup(func() { _ = proc.Close() })
-	client := NewClient(proc.Stdin(), proc.Stdout(), nil, nil)
+	client := newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -1142,19 +1142,19 @@ func TestClientAbortContextDoneBeforeWriteReturnsContextError(t *testing.T) {
 	}
 }
 
-// newControlledPeer wires a full-duplex net.Pipe to one Client and one
-// FrameReader/FrameWriter pair so a test can drive the documented JSONL
+// newControlledPeer wires a full-duplex net.Pipe to one rpcClient and one
+// frameReader/frameWriter pair so a test can drive the documented JSONL
 // RPC stream against WaitSettledControlled without fakepi. serverConn is
 // the side the test reads requests from and writes responses through;
-// clientConn is what the Client reads from and writes to. Cleanup closes
-// the Client, then both connection halves, so a test never repeats the
+// clientConn is what the rpcClient reads from and writes to. Cleanup closes
+// the rpcClient, then both connection halves, so a test never repeats the
 // teardown or leaks a blocked frame-pump goroutine.
-func newControlledPeer(t *testing.T, handler EventHandler) (*Client, *FrameReader, *FrameWriter, net.Conn) {
+func newControlledPeer(t *testing.T, handler eventHandler) (*rpcClient, *frameReader, *frameWriter, net.Conn) {
 	t.Helper()
 	serverConn, clientConn := net.Pipe()
-	client := NewClient(clientConn, clientConn, handler, nil)
-	reader := NewFrameReader(serverConn, MaxFrameBytes)
-	writer := NewFrameWriter(serverConn)
+	client := newRPCClient(clientConn, clientConn, handler, nil)
+	reader := newFrameReader(serverConn, maxFrameBytes)
+	writer := newFrameWriter(serverConn)
 	t.Cleanup(func() {
 		_ = client.Close()
 		_ = serverConn.Close()
@@ -1169,7 +1169,7 @@ func newControlledPeer(t *testing.T, handler EventHandler) (*Client, *FrameReade
 // compared against the request's message field when non-empty (steer) and
 // against the empty string when wantMessage is empty (abort). It returns
 // the parsed request so the test can correlate its id with the response.
-func readControlRequest(t *testing.T, reader *FrameReader, kind WorkerControlKind, wantMessage string) request {
+func readControlRequest(t *testing.T, reader *frameReader, kind WorkerControlKind, wantMessage string) request {
 	t.Helper()
 	frame, err := reader.ReadFrame()
 	if err != nil {
@@ -1196,9 +1196,9 @@ func readControlRequest(t *testing.T, reader *FrameReader, kind WorkerControlKin
 }
 
 // writeSuccessResponse emits one correlated success response to the
-// FrameWriter so the client's pending control resolves without a frame
+// frameWriter so the client's pending control resolves without a frame
 // write failing the test.
-func writeSuccessResponse(t *testing.T, writer *FrameWriter, id, command string) {
+func writeSuccessResponse(t *testing.T, writer *frameWriter, id, command string) {
 	t.Helper()
 	if err := writer.WriteFrame(map[string]any{
 		"type":    "response",
@@ -1213,7 +1213,7 @@ func writeSuccessResponse(t *testing.T, writer *FrameWriter, id, command string)
 // writeMismatchCommandResponse emits one correlated response whose command
 // does not match the request command, the documented protocol violation
 // that ends WaitSettledControlled with a *ProtocolError.
-func writeMismatchCommandResponse(t *testing.T, writer *FrameWriter, id, command string) {
+func writeMismatchCommandResponse(t *testing.T, writer *frameWriter, id, command string) {
 	t.Helper()
 	if err := writer.WriteFrame(map[string]any{
 		"type":    "response",
@@ -1227,19 +1227,19 @@ func writeMismatchCommandResponse(t *testing.T, writer *FrameWriter, id, command
 
 // writeAgentSettled writes the terminal agent_settled event so the
 // controlled wait can complete without spinning on the frame channel.
-func writeAgentSettled(t *testing.T, writer *FrameWriter) {
+func writeAgentSettled(t *testing.T, writer *frameWriter) {
 	t.Helper()
 	if err := writer.WriteFrame(json.RawMessage(`{"type":"agent_settled"}`)); err != nil {
 		t.Fatalf("write agent_settled: %v", err)
 	}
 }
 
-// runPromptRoundTrip drives Prompt on the Client so the test peer can
+// runPromptRoundTrip drives Prompt on the rpcClient so the test peer can
 // observe and respond to the prompt request before WaitSettledControlled
 // is invoked. The prompt round-trip must complete before the controlled
 // wait starts, because Prompt sets awaitingSettled = true only after the
 // success response has been consumed.
-func runPromptRoundTrip(t *testing.T, client *Client, reader *FrameReader, writer *FrameWriter, message string) {
+func runPromptRoundTrip(t *testing.T, client *rpcClient, reader *frameReader, writer *frameWriter, message string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -1464,7 +1464,7 @@ func TestClientWaitSettledControlledRejectsPreWriteControls(t *testing.T) {
 	}
 }
 
-// isReadTimeout reports whether the FrameReader read timed out without
+// isReadTimeout reports whether the frameReader read timed out without
 // any data arriving, used to assert that no control frame was written.
 func isReadTimeout(err error) bool {
 	var netErr net.Error
@@ -1573,7 +1573,7 @@ func TestClientWaitSettledControlledFailuresPropagateToControlResult(t *testing.
 // Close drives a transport-error exit on a blocking WaitSettled.
 func TestClientWaitSettledClosesReaderReturnsTransportError(t *testing.T) {
 	reader := newPumpBlockingReader()
-	client := NewClient(io.Discard, reader, nil, nil)
+	client := newRPCClient(io.Discard, reader, nil, nil)
 
 	select {
 	case <-reader.started:
@@ -1606,7 +1606,7 @@ func TestClientWaitSettledClosesReaderReturnsTransportError(t *testing.T) {
 // WaitSettledControlled when no controls are ever sent (nil channel).
 func TestClientWaitSettledControlledClosesReaderReturnsTransportError(t *testing.T) {
 	reader := newPumpBlockingReader()
-	client := NewClient(io.Discard, reader, nil, nil)
+	client := newRPCClient(io.Discard, reader, nil, nil)
 
 	select {
 	case <-reader.started:

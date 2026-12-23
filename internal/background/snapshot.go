@@ -493,7 +493,7 @@ func validateWorker(w WorkerSnapshot, snapAccepted, snapUpdated time.Time) []str
 			if w.FinishedAt == nil {
 				errs = append(errs, fmt.Sprintf("worker[%d]: terminal worker requires finishedAt", w.WorkerID))
 			}
-			if w.Result != nil && w.Result.Status != string(w.State) {
+			if w.Result != nil && string(w.Result.Status) != string(w.State) {
 				errs = append(errs, fmt.Sprintf("worker[%d]: result.status must equal worker state", w.WorkerID))
 			}
 		}

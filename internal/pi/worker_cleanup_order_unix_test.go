@@ -15,22 +15,22 @@ import (
 	"time"
 )
 
-// gatedStdout wraps the child stdout reader so Client.Close provably closes
+// gatedStdout wraps the child stdout reader so rpcClient.Close provably closes
 // stdout before anything else: Close first closes the underlying reader, then
 // opens the gate that unblocks the fixture root. With the reader closed
 // before the gate opens, the root's printf hits a real broken pipe and the
-// root exits on its own, before any Process.Close lineage snapshot can run.
+// root exits on its own, before any piProcess.Close lineage snapshot can run.
 type gatedStdout struct {
 	io.ReadCloser
-	proc *Process
+	proc *piProcess
 	gate string
 }
 
 // Close closes the child stdout reader first, then opens the gate, then waits
 // boundedly for the root to be reaped, so a client-first teardown
-// deterministically reaches Process.Close only after the root is already
+// deterministically reaches piProcess.Close only after the root is already
 // gone. A reader close failure other than already-closed is surfaced through
-// Client.Close.
+// rpcClient.Close.
 func (w *gatedStdout) Close() error {
 	if err := w.ReadCloser.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
 		return err
@@ -48,12 +48,12 @@ func (w *gatedStdout) Close() error {
 	return nil
 }
 
-// cleanupOrderFixture bundles one started fixture: a real Process running the
-// fixture script, a real Client over its stdin/stdout, and the exact pids of
+// cleanupOrderFixture bundles one started fixture: a real piProcess running the
+// fixture script, a real rpcClient over its stdin/stdout, and the exact pids of
 // the root shell and its sleep descendant.
 type cleanupOrderFixture struct {
-	proc          *Process
-	client        *Client
+	proc          *piProcess
+	client        *rpcClient
 	rootPID       int
 	descendantPID int
 }
@@ -61,11 +61,11 @@ type cleanupOrderFixture struct {
 // startCleanupOrderFixture launches the shared fixture: the root shell script
 // starts one bounded sleep descendant, records its pid, waits on a gate file,
 // then printf-writes to stdout and blocks on stdin. A single resource cleanup
-// is registered immediately after NewProcess (Close is safe before Start): it
-// calls closeProcessThenClient FIRST, so the Process lineage snapshot and
-// cleanup always precede the Client reader close even if setup fails, and
+// is registered immediately after newWorkerProcess (Close is safe before Start): it
+// calls closeProcessThenClient FIRST, so the piProcess lineage snapshot and
+// cleanup always precede the rpcClient reader close even if setup fails, and
 // then falls back to an exact-pid kill of the descendant once its pid is
-// known. The root itself is owned by Process.Close.
+// known. The root itself is owned by piProcess.Close.
 func startCleanupOrderFixture(t *testing.T) cleanupOrderFixture {
 	t.Helper()
 	dir := t.TempDir()
@@ -89,18 +89,18 @@ func startCleanupOrderFixture(t *testing.T) cleanupOrderFixture {
 	t.Setenv("FIXTURE_PIDFILE", pidFile)
 	t.Setenv("FIXTURE_GATE", gate)
 
-	proc, err := NewProcess(scriptPath, t.TempDir())
+	proc, err := newWorkerProcess(scriptPath, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
-	var client *Client
+	var client *rpcClient
 	descendantPID := 0
-	// Single resource cleanup registered immediately after NewProcess: it
-	// runs closeProcessThenClient FIRST — Process before Client, both
+	// Single resource cleanup registered immediately after newWorkerProcess: it
+	// runs closeProcessThenClient FIRST — piProcess before rpcClient, both
 	// nil-guarded — so the root is still live for the lineage snapshot even
 	// when a later setup step fails, and then falls back to an exact-pid
 	// kill of the descendant once its pid is known. The root itself is
-	// owned by Process.Close; the fixture never signals it directly.
+	// owned by piProcess.Close; the fixture never signals it directly.
 	t.Cleanup(func() {
 		closeProcessThenClient(proc, client)
 		if descendantPID > 0 {
@@ -116,7 +116,7 @@ func startCleanupOrderFixture(t *testing.T) cleanupOrderFixture {
 	rootPID := proc.Pid()
 
 	stdout := &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
-	client = NewClient(proc.Stdin(), stdout, nil, nil)
+	client = newRPCClient(proc.Stdin(), stdout, nil, nil)
 
 	descendantPID = readPIDFile(t, pidFile)
 	if !processAlive(descendantPID) {
@@ -126,23 +126,19 @@ func startCleanupOrderFixture(t *testing.T) cleanupOrderFixture {
 }
 
 // TestWorkerCleanupOrderProcessBeforeClient is the shipped regression for the
-// worker's Process+Client teardown order: closeProcessThenClient must close
-// the Process BEFORE the Client. Client.Close closes the child stdout pipe;
+// worker's piProcess+rpcClient teardown order: closeProcessThenClient must close
+// the piProcess BEFORE the rpcClient. rpcClient.Close closes the child stdout pipe;
 // if that happens first, the gated root writes, exits on the broken pipe, and
-// is reaped before Process.Close can snapshot its lineage, so the sleep
+// is reaped before piProcess.Close can snapshot its lineage, so the sleep
 // descendant escapes cleanup. With the corrected order the root is still live
-// when Process.Close snapshots and reaps the tree, and both the root and the
+// when piProcess.Close snapshots and reaps the tree, and both the root and the
 // descendant are gone once the helper returns.
 func TestWorkerCleanupOrderProcessBeforeClient(t *testing.T) {
-	// Shorten Process.Close's bounded kill so the teardown is quick; the
-	// previous value is restored for the rest of the package.
-	original := processCloseGrace
-	processCloseGrace = 250 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
-
 	fixture := startCleanupOrderFixture(t)
+	// Shorten piProcess.Close's bounded kill so the teardown is quick.
+	fixture.proc.closeGrace = 250 * time.Millisecond
 
-	// The exact production teardown for one Process+Client pair.
+	// The exact production teardown for one piProcess+rpcClient pair.
 	closeProcessThenClient(fixture.proc, fixture.client)
 
 	waitErr := fixture.proc.Wait()
@@ -159,20 +155,14 @@ func TestWorkerCleanupOrderProcessBeforeClient(t *testing.T) {
 }
 
 // TestCatalogCleanupOrderProcessBeforeClient is the catalog regression for
-// the Process+Client teardown order: catalog.List must close the Process
-// BEFORE the Client, through closeProcessThenClient. Client.Close closes the
+// the piProcess+rpcClient teardown order: catalog.List must close the piProcess
+// BEFORE the rpcClient, through closeProcessThenClient. rpcClient.Close closes the
 // child stdout pipe; if that happens first, the gated root writes, exits on
-// the broken pipe, and is reaped before Process.Close can snapshot its
+// the broken pipe, and is reaped before piProcess.Close can snapshot its
 // lineage, so the sleep descendant escapes cleanup. With the corrected order
-// the root is still live when Process.Close snapshots and reaps the tree,
+// the root is still live when piProcess.Close snapshots and reaps the tree,
 // and the descendant is gone once List returns.
 func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
-	// Shorten Process.Close's bounded kill so the teardown is quick; the
-	// previous value is restored for the rest of the package.
-	original := processCloseGrace
-	processCloseGrace = 250 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
-
 	dir := t.TempDir()
 	gate := filepath.Join(dir, "gate")
 	pidFile := filepath.Join(dir, "descendant.pid")
@@ -197,11 +187,13 @@ func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
 	t.Setenv("FIXTURE_PIDFILE", pidFile)
 	t.Setenv("FIXTURE_GATE", gate)
 
-	originalStdout := catalogStdout
-	catalogStdout = func(proc *Process) io.ReadCloser {
-		return &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
+	subject := &catalog{
+		executable: scriptPath,
+		closeGrace: 250 * time.Millisecond,
+		stdout: func(proc *piProcess) io.ReadCloser {
+			return &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
+		},
 	}
-	t.Cleanup(func() { catalogStdout = originalStdout })
 
 	descendantPID := 0
 	t.Cleanup(func() {
@@ -213,7 +205,7 @@ func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
 		}
 	})
 
-	models, err := NewCatalog(scriptPath).List(context.Background(), CatalogRequest{Workspace: t.TempDir()})
+	models, err := subject.List(context.Background(), CatalogRequest{Workspace: t.TempDir()})
 	if err != nil {
 		t.Fatalf("list catalog: %v", err)
 	}

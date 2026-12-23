@@ -2,16 +2,13 @@
 
 package pi
 
-// ProcessIdentity names a process by pid plus its creation time. The pair is
-// the identity — a pid alone is reused.
+// ProcessIdentity names a process by pid and creation time.
 type ProcessIdentity struct {
 	PID        int
 	CreateTime int64
 }
 
-// LiveDescendants is the non-Unix stub: descendant lookup is not implemented
-// on this platform, so it reports no descendants. The recorder's sweeper
-// treats a nil result as "nothing found" and keeps running harmlessly.
+// LiveDescendants finds nothing where descendant lookup is not implemented.
 func LiveDescendants(roots []ProcessIdentity) [][]ProcessIdentity {
 	return nil
 }

@@ -142,11 +142,11 @@ func (in *inspection) checkWorkspace(ctx context.Context) error {
 	case in.workspaceErr != nil:
 		in.add("workspace", CheckWarning, "Workspace could not be determined; git state was not checked")
 		return nil
-	case in.deps.GitInspector == nil:
+	case in.deps.InspectGit == nil:
 		in.add("workspace", CheckWarning, "No git inspector is configured; git state was not checked")
 		return nil
 	}
-	state, err := in.deps.GitInspector.Inspect(ctx, in.workspace)
+	state, err := in.deps.InspectGit(ctx, in.workspace)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return contextFailure(ctxErr)
 	}

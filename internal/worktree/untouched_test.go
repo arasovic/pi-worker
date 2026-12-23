@@ -138,16 +138,16 @@ func TestRemoveUntouchedCheckoutHeadAdvanced(t *testing.T) {
 // name returns an error and makes zero Git calls.
 func TestRemoveUntouchedInvalidNameRefuses(t *testing.T) {
 	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, _ ...string) (string, error) {
 		calls++
 		return "", nil
-	})
-	err := RemoveUntouched(context.Background(), ".", Prepared{Name: "BadName"})
+	}}
+	err := repo.removeUntouched(context.Background(), ".", Prepared{Name: "BadName"})
 	if err == nil || !strings.Contains(err.Error(), "invalid worktree name") {
 		t.Fatalf("err = %v, want invalid-name error", err)
 	}
 	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
+		t.Fatalf("git called %d times, want 0", calls)
 	}
 }
 

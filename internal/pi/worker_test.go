@@ -479,7 +479,7 @@ func TestWorkerThinkingRejectionFallsBackOnlyWhenDefaultUnchanged(t *testing.T) 
 	tests := []struct {
 		name       string
 		finalLevel string
-		wantStatus string
+		wantStatus Status
 		wantPrompt bool
 	}{
 		{name: "unchanged default", finalLevel: "medium", wantStatus: StatusCompleted, wantPrompt: true},
@@ -710,13 +710,13 @@ func TestWorkerRetriesAllAttemptsFail(t *testing.T) {
 }
 
 func TestWorkerReturnsOriginalConstructionErrorOnFinalRetry(t *testing.T) {
-	// NewProcess can fail before any child starts. The worker may retry that
+	// newWorkerProcess can fail before any child starts. The worker may retry that
 	// construction failure, but the final attempt must preserve the exact
 	// original error text and still classify the result as unavailable.
 	workspace := t.TempDir()
 	badTmpDir := filepath.Join(t.TempDir(), "missing-tmp")
 	t.Setenv("TMPDIR", badTmpDir)
-	_, wantErr := NewProcess(fakePiBin, workspace)
+	_, wantErr := newWorkerProcess(fakePiBin, workspace)
 	if wantErr == nil {
 		t.Fatal("NewProcess unexpectedly succeeded with a missing TMPDIR")
 	}
@@ -1637,7 +1637,7 @@ func TestWorkerDoesNotContinueWhenContextCancelledAtErrorStop(t *testing.T) {
 func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	// These are many individually legal text_delta frames, not one oversized
 	// frame. The older assistant message and the newer in-flight message share
-	// one MaxFrameBytes budget: once the aggregate crosses it, eviction drops
+	// one maxFrameBytes budget: once the aggregate crosses it, eviction drops
 	// the older retained text before the newer message's own prefix, and the
 	// result seam must still return the newest ~budget bytes as bounded valid
 	// UTF-8 rather than stopping or unbounded text.
@@ -1651,8 +1651,8 @@ func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	// this test blow past a tight deadline under -race on a loaded runner.
 	chunk := strings.Repeat("界", 16384) // exactly 48 KiB of UTF-8
 	firstDeltas := 2
-	currentDeltas := MaxFrameBytes/len(chunk) + 1
-	want := strings.Repeat("界", (MaxFrameBytes-2)/utf8.RuneLen('界'))
+	currentDeltas := maxFrameBytes/len(chunk) + 1
+	want := strings.Repeat("界", (maxFrameBytes-2)/utf8.RuneLen('界'))
 	promptSteps := []script.Step{
 		{Response: &script.Response{Success: true}},
 		{Event: json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[]}}`)},
@@ -1710,21 +1710,16 @@ func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	if result.PartialExplanation != want {
 		t.Fatal("partialExplanation did not preserve the most recent UTF-8 suffix")
 	}
-	if len(result.PartialExplanation) > MaxFrameBytes || !utf8.ValidString(result.PartialExplanation) {
-		t.Fatalf("partialExplanation violates the %d-byte UTF-8 bound", MaxFrameBytes)
+	if len(result.PartialExplanation) > maxFrameBytes || !utf8.ValidString(result.PartialExplanation) {
+		t.Fatalf("partialExplanation violates the %d-byte UTF-8 bound", maxFrameBytes)
 	}
 }
 
-// withTimeoutReserveFraction sets the worker's timeout reserve fraction for one
-// test and restores it in t.Cleanup. A fraction of 2 leaves a reserve that is
-// large compared to scheduler jitter under -race: the default 10 leaves only a
-// fraction of the parent context, so stopping the interrupted turn and sending
-// the wrap-up prompt can race the parent deadline on a slow, loaded runner.
-func withTimeoutReserveFraction(t *testing.T, fraction int) {
-	t.Helper()
-	original := timeoutReserveFraction
-	timeoutReserveFraction = fraction
-	t.Cleanup(func() { timeoutReserveFraction = original })
+// halfReserveWorker keeps half of the parent deadline for the wrap-up. The
+// default tenth is small enough for scheduler jitter under -race to eat it
+// before the wrap-up prompt is sent.
+func halfReserveWorker() *defaultWorker {
+	return &defaultWorker{executable: fakePiBin, reserveFraction: 2}
 }
 
 // TestWorkerSpendsReserveOnWrapUpReport covers the working deadline: the first
@@ -1759,15 +1754,13 @@ func TestWorkerSpendsReserveOnWrapUpReport(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		t.Fatal("test context has no deadline")
 	}
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1839,11 +1832,9 @@ func TestWorkerPromptCrossingWorkDeadlineGetsWrapUp(t *testing.T) {
 
 	warmFakePi(t)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1936,11 +1927,9 @@ func TestWorkerWrapUpSettlesWithoutReportText(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1989,11 +1978,9 @@ func TestWorkerWrapUpLowersThinkingForReport(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2054,11 +2041,9 @@ func TestWorkerWrapUpKeepsThinkingWhenAlreadyLowest(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2104,11 +2089,9 @@ func TestWorkerWrapUpKeepsThinkingWhenSwitchRejected(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2152,11 +2135,9 @@ func TestWorkerWrapUpReportCutOffAtTimeLimit(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2204,11 +2185,9 @@ func TestWorkerWrapUpReportCutOffKeepsEarlierTextFlag(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2242,14 +2221,13 @@ func TestWorkerWrapUpPromptRejected(t *testing.T) {
 		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
 		{Response: &script.Response{Success: true}},
 	}
-	withTimeoutReserveFraction(t, 2)
 
 	setupFakePiEnv(t, scriptConfig)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	start := time.Now()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),

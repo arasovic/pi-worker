@@ -58,14 +58,14 @@ func startLeftoverHelperArgs(t *testing.T, argv0 string, env []string) *exec.Cmd
 func TestFindRunProcessesReportsOnlyTheMarkedProcess(t *testing.T) {
 	id := "leftover-test-" + strconv.Itoa(os.Getpid())
 	since := time.Now()
-	first := startLeftoverHelper(t, RunMarkerEnv+"="+id)
-	startLeftoverHelper(t, RunMarkerEnv+"="+id+"x")
+	first := startLeftoverHelper(t, runMarkerEnv+"="+id)
+	startLeftoverHelper(t, runMarkerEnv+"="+id+"x")
 	startLeftoverHelper(t, "")
 
 	var found []LeftoverProcess
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		found = findRunProcesses(id, since)
+		found = findRunProcesses(id, since, defaultProcessEnviron)
 		if len(found) > 0 {
 			break
 		}
@@ -81,12 +81,12 @@ func TestFindRunProcessesReportsOnlyTheMarkedProcess(t *testing.T) {
 func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
 	id := "leftover-skip-" + strconv.Itoa(os.Getpid())
 	since := time.Now()
-	startLeftoverHelper(t, RunMarkerEnv+"="+id)
+	startLeftoverHelper(t, runMarkerEnv+"="+id)
 
 	deadline := time.Now().Add(5 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
-		if len(findRunProcesses(id, since)) > 0 {
+		if len(findRunProcesses(id, since, defaultProcessEnviron)) > 0 {
 			found = true
 			break
 		}
@@ -96,20 +96,18 @@ func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
 		t.Fatal("helper carrying the marker was never found")
 	}
 
-	original := processEnviron
 	var calls int
-	processEnviron = func(pid int32) ([]string, error) {
+	counting := func(pid int32) ([]string, error) {
 		calls++
-		return original(pid)
+		return defaultProcessEnviron(pid)
 	}
-	t.Cleanup(func() { processEnviron = original })
 
-	got := findRunProcesses(id, time.Now().Add(time.Hour))
+	got := findRunProcesses(id, time.Now().Add(time.Hour), counting)
 	if len(got) != 0 {
 		t.Fatalf("findRunProcesses = %+v, want empty", got)
 	}
 	if calls != 0 {
-		t.Fatalf("processEnviron called %d times, want 0", calls)
+		t.Fatalf("the environment reader ran %d times, want 0", calls)
 	}
 }
 
@@ -119,10 +117,10 @@ func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
 // first environment entry, so a mis-parse hides it.
 func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
 	id := "leftover-argv0-" + strconv.Itoa(os.Getpid())
-	marker := RunMarkerEnv + "=" + id
+	marker := runMarkerEnv + "=" + id
 	env := []string{marker}
 	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, RunMarkerEnv+"=") {
+		if strings.HasPrefix(entry, runMarkerEnv+"=") {
 			continue
 		}
 		env = append(env, entry)
@@ -132,7 +130,7 @@ func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		got, err := processEnviron(int32(cmd.Process.Pid))
+		got, err := defaultProcessEnviron(int32(cmd.Process.Pid))
 		if err == nil {
 			for _, entry := range got {
 				if entry == marker {
@@ -142,5 +140,5 @@ func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatalf("processEnviron never returned %q", marker)
+	t.Fatalf("defaultProcessEnviron never returned %q", marker)
 }

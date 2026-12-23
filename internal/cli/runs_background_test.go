@@ -10,6 +10,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 )
@@ -335,7 +336,7 @@ func TestRenderRunsSnapshotPrintsRunChecksBeforeOutcome(t *testing.T) {
 		Result: &run.Result{
 			Outcome:      contracts.OutcomeCompleted,
 			Verification: &run.Verification{ExitCode: 0},
-			Changes:      &run.Changes{Omitted: "not a git repository"},
+			Changes:      &gitchange.Changes{Omitted: "not a git repository"},
 		},
 		Workers: []background.WorkerSnapshot{{
 			WorkerID: 1,

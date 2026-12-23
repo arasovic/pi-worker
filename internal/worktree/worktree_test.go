@@ -72,13 +72,6 @@ func newTempRepo(t *testing.T) string {
 	return r
 }
 
-func withRunGitFunc(t *testing.T, fn func(context.Context, string, ...string) (string, error)) {
-	t.Helper()
-	orig := runGitFunc
-	runGitFunc = fn
-	t.Cleanup(func() { runGitFunc = orig })
-}
-
 // isStatusCall reports whether the joined git args are the checkout
 // porcelain status call checkoutHasChanges makes.
 func isStatusCall(cmd string) bool {
@@ -110,11 +103,11 @@ func TestValidName(t *testing.T) {
 
 func TestInvalidNameRefusedBeforeGit(t *testing.T) {
 	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, _ ...string) (string, error) {
 		calls++
 		return "", nil
-	})
-	_, err := Prepare(context.Background(), ".", "Foo")
+	}}
+	_, err := repo.prepare(context.Background(), ".", "Foo")
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -126,7 +119,7 @@ func TestInvalidNameRefusedBeforeGit(t *testing.T) {
 		t.Fatalf("err = %q, want exact message", err.Error())
 	}
 	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
+		t.Fatalf("git called %d times, want 0", calls)
 	}
 }
 
@@ -212,11 +205,11 @@ func TestExistingPathRefusedBeforeHEADResolution(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	var calls []string
-	withRunGitFunc(t, func(_ context.Context, _ string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, args ...string) (string, error) {
 		calls = append(calls, strings.Join(args, " "))
 		return root, nil
-	})
-	_, err := Prepare(context.Background(), root, "taken")
+	}}
+	_, err := repo.prepare(context.Background(), root, "taken")
 	if err == nil || !IsRefusal(err) {
 		t.Fatalf("err = %v, want refusal", err)
 	}
@@ -307,7 +300,7 @@ func TestPrepareResolvesHeadOnceAndPassesHash(t *testing.T) {
 	root := newTempRepo(t)
 	fake := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	var calls []string
-	withRunGitFunc(t, func(_ context.Context, _ string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		calls = append(calls, cmd)
 		switch {
@@ -331,8 +324,8 @@ func TestPrepareResolvesHeadOnceAndPassesHash(t *testing.T) {
 			t.Fatalf("unexpected git call: %q", cmd)
 			return "", nil
 		}
-	})
-	got, err := Prepare(context.Background(), root, "inspect")
+	}}
+	got, err := repo.prepare(context.Background(), root, "inspect")
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}

@@ -19,7 +19,7 @@ func expectedSiblingPrompt(prompt string, paths []string) string {
 func promptsForSiblingTest(t *testing.T, tasks []Task) []string {
 	t.Helper()
 	worker := newScriptedWorker()
-	_, err := New(worker).Run(context.Background(), Request{
+	_, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks:     tasks,
 		Workspace: "/workspace",
 	})

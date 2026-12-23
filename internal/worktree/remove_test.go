@@ -79,16 +79,16 @@ func TestRemoveTagDoesNotShadowManagedBranch(t *testing.T) {
 // rejects an invalid name before any git call.
 func TestRemoveInvalidNameRefuses(t *testing.T) {
 	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, _ ...string) (string, error) {
 		calls++
 		return "", nil
-	})
-	err := Remove(context.Background(), ".", Entry{Name: "BadName"})
+	}}
+	err := repo.remove(context.Background(), ".", Entry{Name: "BadName"})
 	if err == nil || !strings.Contains(err.Error(), "invalid worktree name") {
 		t.Fatalf("err = %v, want invalid-name error", err)
 	}
 	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
+		t.Fatalf("git called %d times, want 0", calls)
 	}
 }
 
@@ -96,16 +96,16 @@ func TestRemoveInvalidNameRefuses(t *testing.T) {
 // refused before any git call.
 func TestRemoveDirtyExpectedRefuses(t *testing.T) {
 	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, _ ...string) (string, error) {
 		calls++
 		return "", nil
-	})
-	err := Remove(context.Background(), ".", Entry{Name: "ok", Dirty: true, Merged: true})
+	}}
+	err := repo.remove(context.Background(), ".", Entry{Name: "ok", Dirty: true, Merged: true})
 	if err == nil || !strings.Contains(err.Error(), "checkout is dirty") {
 		t.Fatalf("err = %v, want dirty-refusal error", err)
 	}
 	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
+		t.Fatalf("git called %d times, want 0", calls)
 	}
 }
 
@@ -113,16 +113,16 @@ func TestRemoveDirtyExpectedRefuses(t *testing.T) {
 // entry is refused before any git call.
 func TestRemoveUnmergedExpectedRefuses(t *testing.T) {
 	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, _ ...string) (string, error) {
 		calls++
 		return "", nil
-	})
-	err := Remove(context.Background(), ".", Entry{Name: "ok", Dirty: false, Merged: false})
+	}}
+	err := repo.remove(context.Background(), ".", Entry{Name: "ok", Dirty: false, Merged: false})
 	if err == nil || !strings.Contains(err.Error(), "branch") || !strings.Contains(err.Error(), "not merged") {
 		t.Fatalf("err = %v, want unmerged-refusal error", err)
 	}
 	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
+		t.Fatalf("git called %d times, want 0", calls)
 	}
 }
 

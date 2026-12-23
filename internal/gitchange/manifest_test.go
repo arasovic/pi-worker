@@ -1,9 +1,8 @@
-package run
+package gitchange
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,57 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/arasovic/pi-worker/internal/contracts"
-	"github.com/arasovic/pi-worker/internal/pi"
 )
-
-// changesMutatingWorker is a fake worker that applies workspace mutations
-// between the controller's before and after inspections and reports a
-// completed result, the same shape stashMutatingWorker uses.
-type changesMutatingWorker struct {
-	mutate func(dir string) error
-}
-
-func (w *changesMutatingWorker) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
-	if err := w.mutate(req.Workspace); err != nil {
-		return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-	}
-	return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "ok"}
-}
-
-// manualDeadlineContext is a test-only context whose deadline expiry the
-// test triggers by hand: it embeds a live parent context, overrides Done
-// to return the test's done channel, and overrides Err to report
-// context.DeadlineExceeded once that channel is closed and nil before.
-// aggregateStatus then deterministically sees the deadline exceeded at
-// the exact moment the worker closes the channel.
-type manualDeadlineContext struct {
-	context.Context
-	done chan struct{}
-}
-
-func (c *manualDeadlineContext) Done() <-chan struct{} {
-	return c.done
-}
-
-func (c *manualDeadlineContext) Err() error {
-	select {
-	case <-c.done:
-		return context.DeadlineExceeded
-	default:
-		return nil
-	}
-}
-
-// gitCommit stages and commits every change in dir, the way a run that
-// commits its own work does; the change manifest must still report the
-// files because its base is the before-state HEAD, not the current one.
-func gitCommit(t *testing.T, dir string) {
-	t.Helper()
-	runGit(t, dir, "add", "-A")
-	runGit(t, dir, "commit", "-q", "-m", "work")
-}
 
 func prepareTrackedFileReplacement(t *testing.T, dir string) {
 	t.Helper()
@@ -77,22 +26,13 @@ func prepareTrackedFileReplacement(t *testing.T, dir string) {
 	}
 }
 
-func runWithChanges(t *testing.T, worker pi.Worker, dir string) Result {
-	t.Helper()
-	req := validRequest("a")
-	req.Workspace = dir
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(context.Background(), req)
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	return result
-}
-
-func TestControllerChangesModifiedTrackedFile(t *testing.T) {
+func TestChangesModifiedTrackedFile(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\nthree\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -127,17 +67,19 @@ func newNestedRepo(t *testing.T, dir, name string) {
 	runGit(t, nested, "commit", "-q", "-m", "nested init")
 }
 
-func TestControllerChangesNewNestedRepositoryFailClosedOmitted(t *testing.T) {
+func TestChangesNewNestedRepositoryFailClosedOmitted(t *testing.T) {
 	// A worker creates a nested repository (trailing-slash + .git).
 	// Git reports it as one collapsed directory entry;
 	// rejectCollapsedNestedRepositories detects the .git marker and fails
 	// the measurement before any manifest
 	// is produced. The writes check skips because the manifest is unavailable.
 	dir := newGitRepo(t)
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		newNestedRepo(t, dir, "nested")
 		return os.WriteFile(filepath.Join(dir, "ordinary.txt"), []byte("ordinary\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("ordinary.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("ordinary.txt")})
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -155,17 +97,19 @@ func TestControllerChangesNewNestedRepositoryFailClosedOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNestedRepositoryDeclaredCoveredByEitherSpellingOmitted(t *testing.T) {
+func TestChangesNestedRepositoryDeclaredCoveredByEitherSpellingOmitted(t *testing.T) {
 	// Whether the caller declares "nested" or "nested/", the manifest
 	// itself is unreachable because the nested repository is rejected
 	// on detection. Both declarations produce the same omission reason.
 	for _, declared := range []string{"nested", "nested/"} {
 		t.Run(declared, func(t *testing.T) {
 			dir := newGitRepo(t)
-			result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+			result := runWithWrites(t, mutate(func(dir string) error {
 				newNestedRepo(t, dir, "nested")
 				return nil
-			}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths(declared)})
+			}),
+
+				dir, []string{"a"}, [][]string{declaredPaths(declared)})
 			if result.Changes == nil {
 				t.Fatalf("changes = nil, want a non-nil omitted manifest")
 			}
@@ -185,10 +129,10 @@ func TestControllerChangesNestedRepositoryDeclaredCoveredByEitherSpellingOmitted
 	}
 }
 
-func TestControllerChangesPreExistingNestedRepositoryUntouchedAbsentOmitted(t *testing.T) {
+func TestChangesPreExistingNestedRepositoryUntouchedAbsentOmitted(t *testing.T) {
 	dir := newGitRepo(t)
 	newNestedRepo(t, dir, "nested")
-	result := runWithWrites(t, newScriptedWorker(), dir, []string{"a"}, []WriteDeclaration{declaredPaths("ordinary.txt")})
+	result := runWithWrites(t, idle, dir, []string{"a"}, [][]string{declaredPaths("ordinary.txt")})
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -206,16 +150,18 @@ func TestControllerChangesPreExistingNestedRepositoryUntouchedAbsentOmitted(t *t
 	}
 }
 
-func TestControllerChangesPreExistingNestedRepositoryNotAttributedToRunChangeOmitted(t *testing.T) {
+func TestChangesPreExistingNestedRepositoryNotAttributedToRunChangeOmitted(t *testing.T) {
 	// A pre-existing nested repository keeps the measurement unavailable
 	// even when the run modifies other files. The fail-closed check fires
 	// on the trailing-slash nested entry found in the raw listing, not on
 	// whatever happened during the run.
 	dir := newGitRepo(t)
 	newNestedRepo(t, dir, "nested")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "ordinary.txt"), []byte("ordinary\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("ordinary.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("ordinary.txt")})
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -233,16 +179,18 @@ func TestControllerChangesPreExistingNestedRepositoryNotAttributedToRunChangeOmi
 	}
 }
 
-func TestControllerChangesPreExistingNestedRepositoryDeletedReportedOmitted(t *testing.T) {
+func TestChangesPreExistingNestedRepositoryDeletedReportedOmitted(t *testing.T) {
 	// Even when a pre-existing nested repository is removed during the run,
 	// the raw untracked listing at snapshot time still contains the trailing-slash
 	// entry with a .git marker, so the measurement fails closed regardless
 	// of whether the directory exists at write-check time.
 	dir := newGitRepo(t)
 	newNestedRepo(t, dir, "nested")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.RemoveAll(filepath.Join(dir, "nested"))
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("ordinary.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("ordinary.txt")})
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -260,7 +208,7 @@ func TestControllerChangesPreExistingNestedRepositoryDeletedReportedOmitted(t *t
 	}
 }
 
-func TestControllerChangesFileReplacedByNestedRepositoryOmitted(t *testing.T) {
+func TestChangesFileReplacedByNestedRepositoryOmitted(t *testing.T) {
 	// A file replaced by a nested repository triggers the fail-closed
 	// check: git reports the directory with a trailing slash and the
 	// .git marker, so measurement aborts before any manifest entry is
@@ -270,13 +218,15 @@ func TestControllerChangesFileReplacedByNestedRepositoryOmitted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "nested"), []byte("dirty file\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.Remove(filepath.Join(dir, "nested")); err != nil {
 			return err
 		}
 		newNestedRepo(t, dir, "nested")
 		return nil
-	}}, dir)
+	}),
+
+		dir)
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -285,18 +235,20 @@ func TestControllerChangesFileReplacedByNestedRepositoryOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNestedRepositoryReplacedByFileOmitted(t *testing.T) {
+func TestChangesNestedRepositoryReplacedByFileOmitted(t *testing.T) {
 	// Mirror of the file-to-directory replacement: pre-existing nested
 	// repository is removed; the .git marker in the raw snapshot listing
 	// causes fail-closed before any manifest entry can be reported.
 	dir := newGitRepo(t)
 	newNestedRepo(t, dir, "nested")
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.RemoveAll(filepath.Join(dir, "nested")); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "nested"), []byte("file now\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -305,7 +257,7 @@ func TestControllerChangesNestedRepositoryReplacedByFileOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesTrackedDirectoryReplacedByNestedRepositoryReportsGitListedFiles(t *testing.T) {
+func TestChangesTrackedDirectoryReplacedByNestedRepositoryReportsGitListedFiles(t *testing.T) {
 	// The honest exception to the one-collapsed-entry shape, pinned as a
 	// contract: when a tracked directory is replaced by a nested
 	// repository, git does not treat the directory as an embedded
@@ -332,13 +284,15 @@ func TestControllerChangesTrackedDirectoryReplacedByNestedRepositoryReportsGitLi
 	}
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "tracked dir")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.RemoveAll(filepath.Join(dir, "dir")); err != nil {
 			return err
 		}
 		newNestedRepo(t, dir, "dir")
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("dir/a.txt", "dir/b.txt", "dir/inside.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("dir/a.txt", "dir/b.txt", "dir/inside.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -374,7 +328,7 @@ func TestControllerChangesTrackedDirectoryReplacedByNestedRepositoryReportsGitLi
 	}
 }
 
-func TestControllerChangesNestedRepositoryAddedInsideKeptTrackedDirectoryIsOneCollapsedEntryOmitted(t *testing.T) {
+func TestChangesNestedRepositoryAddedInsideKeptTrackedDirectoryIsOneCollapsedEntryOmitted(t *testing.T) {
 	// Git collapses the nested repository to one trailing-slash entry
 	// even inside a kept tracked directory; the fail-closed check rejects
 	// it on detection of the .git marker. (When the parent directory
@@ -389,10 +343,12 @@ func TestControllerChangesNestedRepositoryAddedInsideKeptTrackedDirectoryIsOneCo
 	}
 	runGit(t, dir, "add", "-A")
 	runGit(t, dir, "commit", "-q", "-m", "tracked dir")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		newNestedRepo(t, dir, "dir/nested")
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("dir/nested")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("dir/nested")})
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -410,7 +366,7 @@ func TestControllerChangesNestedRepositoryAddedInsideKeptTrackedDirectoryIsOneCo
 	}
 }
 
-func TestControllerChangesTrackedFileReplacedByNestedRepositoryIsTrackedChange(t *testing.T) {
+func TestChangesTrackedFileReplacedByNestedRepositoryIsTrackedChange(t *testing.T) {
 	// A nested repository that replaces a tracked file of the same name
 	// is not an untracked directory at all: the path is claimed by a
 	// tracked file, git reports the replacement as a tracked change of
@@ -427,13 +383,15 @@ func TestControllerChangesTrackedFileReplacedByNestedRepositoryIsTrackedChange(t
 	}
 	runGit(t, dir, "add", "x")
 	runGit(t, dir, "commit", "-q", "-m", "tracked file")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.Remove(filepath.Join(dir, "x")); err != nil {
 			return err
 		}
 		newNestedRepo(t, dir, "x")
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("x")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("x")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -454,15 +412,17 @@ func TestControllerChangesTrackedFileReplacedByNestedRepositoryIsTrackedChange(t
 	}
 }
 
-func TestControllerChangesNestedRepositoryNoDirectoryEntryOnFailClosedOmitted(t *testing.T) {
+func TestChangesNestedRepositoryNoDirectoryEntryOnFailClosedOmitted(t *testing.T) {
 	// Fail-closed omits the whole manifest before a nested repository can
 	// produce a Directory entry; the legacy schema field remains available
 	// for non-nested defensive directory shapes.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		newNestedRepo(t, dir, "nested")
 		return os.WriteFile(filepath.Join(dir, "ordinary.txt"), []byte("ordinary\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	if result.Changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
 	}
@@ -529,11 +489,13 @@ func TestRejectCollapsedNestedRepositories(t *testing.T) {
 	})
 }
 
-func TestControllerChangesAddedUntrackedFile(t *testing.T) {
+func TestChangesAddedUntrackedFile(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "new.txt"), []byte("alpha\nbeta\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 		t.Fatalf("changes = %#v, want one measured file", changes)
@@ -544,16 +506,18 @@ func TestControllerChangesAddedUntrackedFile(t *testing.T) {
 	}
 }
 
-func TestControllerChangesEmptyUntrackedFileRecorded(t *testing.T) {
+func TestChangesEmptyUntrackedFileRecorded(t *testing.T) {
 	// An empty new file still prints a record with zero counts: git
 	// diff --no-index against /dev/null reports a new file even when
 	// both sides are empty, exiting non-zero as its normal outcome, and
 	// the manifest must carry the path rather than drop it. The path
 	// also counts toward TotalFiles.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "empty.txt"), nil, 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -567,11 +531,13 @@ func TestControllerChangesEmptyUntrackedFileRecorded(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDeletedTrackedFile(t *testing.T) {
+func TestChangesDeletedTrackedFile(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "file.txt"))
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 		t.Fatalf("changes = %#v, want one measured file", changes)
@@ -582,12 +548,12 @@ func TestControllerChangesDeletedTrackedFile(t *testing.T) {
 	}
 }
 
-func TestControllerChangesWorkTheRunCommittedStillReported(t *testing.T) {
+func TestChangesWorkTheRunCommittedStillReported(t *testing.T) {
 	// The base of the manifest is the before-state HEAD, so a run that
 	// commits its work must still list every changed file even though
 	// HEAD now sits on top of the run's commit.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
 			return err
 		}
@@ -597,7 +563,9 @@ func TestControllerChangesWorkTheRunCommittedStillReported(t *testing.T) {
 		commit := exec.Command("git", "commit", "-q", "-am", "work")
 		commit.Dir = dir
 		return commit.Run()
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -617,7 +585,7 @@ func TestControllerChangesWorkTheRunCommittedStillReported(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateUntouchedPathAbsent(t *testing.T) {
+func TestChangesDirtyBeforeStateUntouchedPathAbsent(t *testing.T) {
 	// A dirty before-state is measured, not omitted: the before-dirty
 	// file carries the base forward, and a worker that never touched it
 	// leaves its stamp unchanged, so the path is subtracted out of the
@@ -626,7 +594,7 @@ func TestControllerChangesDirtyBeforeStateUntouchedPathAbsent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want a measured manifest on a dirty before-state")
@@ -639,7 +607,7 @@ func TestControllerChangesDirtyBeforeStateUntouchedPathAbsent(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateModifiedFurther(t *testing.T) {
+func TestChangesDirtyBeforeStateModifiedFurther(t *testing.T) {
 	// A worker that modifies an already-dirty path further lists the
 	// path with its counts against the before-state HEAD and marks it
 	// dirtyBefore: the counts include the pre-run work that was already
@@ -648,9 +616,11 @@ func TestControllerChangesDirtyBeforeStateModifiedFurther(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("alpha\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("alpha\nbeta\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -664,7 +634,7 @@ func TestControllerChangesDirtyBeforeStateModifiedFurther(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateRevertedToCommit(t *testing.T) {
+func TestChangesDirtyBeforeStateRevertedToCommit(t *testing.T) {
 	// A worker that reverts an already-dirty tracked file to its
 	// committed content drops out of the HEAD diff entirely — the file
 	// matches the base — yet the caller's uncommitted work was
@@ -675,9 +645,11 @@ func TestControllerChangesDirtyBeforeStateRevertedToCommit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\nthree\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -691,7 +663,7 @@ func TestControllerChangesDirtyBeforeStateRevertedToCommit(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateRestoredToPreRunContent(t *testing.T) {
+func TestChangesDirtyBeforeStateRestoredToPreRunContent(t *testing.T) {
 	// A worker that restores an already-dirty tracked file to its exact
 	// pre-run content leaves the stamp unchanged — same size, same
 	// modification time, same content hash — so the path is subtracted
@@ -711,14 +683,15 @@ func TestControllerChangesDirtyBeforeStateRestoredToPreRunContent(t *testing.T) 
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("dirty content\n"), 0o644); err != nil {
 			return err
 		}
-		// Restore the modification time too, so the stamp matches: the
-		// run wrote the same bytes back, and net change is zero.
+
 		return os.Chtimes(filepath.Join(dir, "file.txt"), stampTime, stampTime)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -728,7 +701,7 @@ func TestControllerChangesDirtyBeforeStateRestoredToPreRunContent(t *testing.T) 
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateSameSizeRewriteRestoredMtimeReported(t *testing.T) {
+func TestChangesDirtyBeforeStateSameSizeRewriteRestoredMtimeReported(t *testing.T) {
 	// Regression for #71: a worker that rewrites an already-dirty
 	// tracked file with different content of the same size and restores
 	// the pre-run modification time leaves the stat stamp — size,
@@ -749,14 +722,15 @@ func TestControllerChangesDirtyBeforeStateSameSizeRewriteRestoredMtimeReported(t
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("clean\n"), 0o644); err != nil {
 			return err
 		}
-		// Restore the modification time, the move that used to make the
-		// rewrite indistinguishable from an untouched file.
+
 		return os.Chtimes(filepath.Join(dir, "file.txt"), stampTime, stampTime)
-	}}, dir)
+	}),
+
+		dir)
 	if got, err := os.ReadFile(filepath.Join(dir, "file.txt")); err != nil || string(got) != "clean\n" {
 		t.Fatalf("tracked file after run = %q, err %v; want the worker's rewrite on disk", got, err)
 	}
@@ -773,7 +747,7 @@ func TestControllerChangesDirtyBeforeStateSameSizeRewriteRestoredMtimeReported(t
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateUntrackedSameSizeRewriteRestoredMtimeReported(t *testing.T) {
+func TestChangesDirtyBeforeStateUntrackedSameSizeRewriteRestoredMtimeReported(t *testing.T) {
 	// Regression for #132: a worker that rewrites an already-dirty
 	// untracked regular file with different content of the same size
 	// and restores the pre-run modification time leaves the stat stamp
@@ -793,14 +767,15 @@ func TestControllerChangesDirtyBeforeStateUntrackedSameSizeRewriteRestoredMtimeR
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("clean\n"), 0o644); err != nil {
 			return err
 		}
-		// Restore the modification time, the move that used to make the
-		// rewrite indistinguishable from an untouched file.
+
 		return os.Chtimes(filepath.Join(dir, "stray.txt"), stampTime, stampTime)
-	}}, dir)
+	}),
+
+		dir)
 	if got, err := os.ReadFile(filepath.Join(dir, "stray.txt")); err != nil || string(got) != "clean\n" {
 		t.Fatalf("untracked file after run = %q, err %v; want the worker's rewrite on disk", got, err)
 	}
@@ -822,7 +797,7 @@ func TestControllerChangesDirtyBeforeStateUntrackedSameSizeRewriteRestoredMtimeR
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateUntrackedRestoredToPreRunContentAbsent(t *testing.T) {
+func TestChangesDirtyBeforeStateUntrackedRestoredToPreRunContentAbsent(t *testing.T) {
 	// A worker that restores an already-dirty untracked regular file to
 	// its exact pre-run content leaves the stamp unchanged — same size,
 	// same modification time, same content hash — so the path is
@@ -840,61 +815,21 @@ func TestControllerChangesDirtyBeforeStateUntrackedRestoredToPreRunContentAbsent
 		t.Fatalf("stat: %v", err)
 	}
 	stampTime := info.ModTime()
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("dirty content\n"), 0o644); err != nil {
 			return err
 		}
-		// Restore the modification time too, so the stamp matches: the
-		// run wrote the same bytes back, and net change is zero.
+
 		return os.Chtimes(filepath.Join(dir, "stray.txt"), stampTime, stampTime)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
 	}
 	if changes.TotalFiles != 0 || len(changes.Files) != 0 || changes.Truncated {
 		t.Fatalf("changes = %#v, want the restored path absent", changes)
-	}
-}
-
-func TestControllerChangesDirtyBeforeStateUntrackedSymlinkRewriteReported(t *testing.T) {
-	// A symlink's content is its target string, and that content can be
-	// rewritten in place without moving the stat stamp: re-pointing a
-	// pre-existing untracked symlink at a different target of the same
-	// byte length leaves size, modification time, and the mode's
-	// symlink bit unchanged, so a stat-only stamp would subtract the
-	// move. The pre-run snapshot captures the target string, and the
-	// subtraction sees the re-pointing; the manifest lists the symlink.
-	dir := newGitRepo(t)
-	if err := os.Symlink("target-one.txt", filepath.Join(dir, "stray-link")); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-	info, err := os.Lstat(filepath.Join(dir, "stray-link"))
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	stampTime := info.ModTime()
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
-		if err := os.Remove(filepath.Join(dir, "stray-link")); err != nil {
-			return err
-		}
-		if err := os.Symlink("target-two.txt", filepath.Join(dir, "stray-link")); err != nil {
-			return err
-		}
-		// Restore the modification time, the move that used to make the
-		// re-pointing indistinguishable from an untouched link.
-		return os.Chtimes(filepath.Join(dir, "stray-link"), stampTime, stampTime)
-	}}, dir)
-	changes := result.Changes
-	if changes == nil || changes.Omitted != "" {
-		t.Fatalf("changes = %#v, want a measured manifest", changes)
-	}
-	if changes.TotalFiles != 1 || len(changes.Files) != 1 || changes.Truncated {
-		t.Fatalf("changes = %#v, want the re-pointed symlink in the manifest", changes)
-	}
-	file := changes.Files[0]
-	if file.Path != "stray-link" || file.Status != "added" || !file.DirtyBefore {
-		t.Fatalf("file = %#v, want stray-link added with dirtyBefore", file)
 	}
 }
 
@@ -916,7 +851,7 @@ func TestSnapshotStampEntryKindDistinguishesSymlinkFromRegularFile(t *testing.T)
 		t.Fatalf("stat symlink: %v", err)
 	}
 	stampTime := info.ModTime()
-	stamp, err := snapshotStamp(dir, "link", true)
+	stamp, err := snapshotStamp(dir, "link")
 	if err != nil {
 		t.Fatalf("snapshotStamp: %v", err)
 	}
@@ -952,14 +887,14 @@ func TestSnapshotStampEntryKindDistinguishesSymlinkFromRegularFile(t *testing.T)
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateUntrackedUntouchedAbsent(t *testing.T) {
+func TestChangesDirtyBeforeStateUntrackedUntouchedAbsent(t *testing.T) {
 	// An already-dirty untracked file the worker never touched is
 	// subtracted like a tracked one: the run contributed nothing to it.
 	dir := newGitRepo(t)
 	if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("untracked\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -969,7 +904,7 @@ func TestControllerChangesDirtyBeforeStateUntrackedUntouchedAbsent(t *testing.T)
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryUntouchedAbsent(t *testing.T) {
+func TestChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryUntouchedAbsent(t *testing.T) {
 	// Regression for #135: a tracked regular file replaced, before the
 	// run, by an ordinary untracked directory carrying an untracked
 	// file is pre-existing dirtiness of the same kind as the dirty
@@ -985,7 +920,7 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryUnt
 	if err := os.WriteFile(filepath.Join(dir, "replaced", "child.txt"), []byte("untracked child\n"), 0o644); err != nil {
 		t.Fatalf("write child: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1000,7 +935,7 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryUnt
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByNestedRepositoryUntouchedRetained(t *testing.T) {
+func TestChangesDirtyBeforeStateTrackedFileReplacedByNestedRepositoryUntouchedRetained(t *testing.T) {
 	// Regression for #135: the same tracked-file replacement, but the
 	// ordinary directory becomes a nested repository during the run.
 	// Even when git exposes no visible descendants at the path, the
@@ -1008,10 +943,12 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByNestedRepositoryU
 	// manifest and carry DirtyBefore.
 	dir := newGitRepo(t)
 	prepareTrackedFileReplacement(t, dir)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		newNestedRepo(t, dir, "replaced")
 		return nil
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1025,7 +962,7 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByNestedRepositoryU
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryChangedChildren(t *testing.T) {
+func TestChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryChangedChildren(t *testing.T) {
 	type testCase struct {
 		name        string
 		setup       func(string) error
@@ -1080,7 +1017,7 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryCha
 			if err := tc.setup(dir); err != nil {
 				t.Fatalf("setup: %v", err)
 			}
-			result := runWithChanges(t, &changesMutatingWorker{mutate: tc.mutate}, dir)
+			result := runWithChanges(t, mutate(tc.mutate), dir)
 			changes := result.Changes
 			if changes == nil || changes.Omitted != "" {
 				t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1109,7 +1046,7 @@ func TestControllerChangesDirtyBeforeStateTrackedFileReplacedByPlainDirectoryCha
 	}
 }
 
-func TestControllerChangesDirtySubmoduleUntouchedAbsent(t *testing.T) {
+func TestChangesDirtySubmoduleUntouchedAbsent(t *testing.T) {
 	// A submodule's contents are another repository's business: a
 	// submodule already dirty before the run that the run never touched
 	// must be absent from the manifest, on a run that changed nothing.
@@ -1145,7 +1082,7 @@ func TestControllerChangesDirtySubmoduleUntouchedAbsent(t *testing.T) {
 	if out := runGit(t, dir, "status", "--porcelain"); !strings.Contains(out, " M sub") {
 		t.Fatalf("test setup: superproject status = %q, want the dirty submodule reported", out)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1160,7 +1097,7 @@ func TestControllerChangesDirtySubmoduleUntouchedAbsent(t *testing.T) {
 	}
 }
 
-func TestControllerChangesUntrackedVisibleDespiteShowUntrackedFilesNo(t *testing.T) {
+func TestChangesUntrackedVisibleDespiteShowUntrackedFilesNo(t *testing.T) {
 	// Dirtiness must not depend on the repository's display preference:
 	// git status --porcelain with status.showUntrackedFiles=no hides
 	// untracked files, so the before-state would be recorded as clean
@@ -1178,7 +1115,7 @@ func TestControllerChangesUntrackedVisibleDespiteShowUntrackedFilesNo(t *testing
 	if out := runGit(t, dir, "status", "--porcelain"); out != "" {
 		t.Fatalf("test setup: status --porcelain = %q, want empty with the hiding setting", out)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1188,7 +1125,7 @@ func TestControllerChangesUntrackedVisibleDespiteShowUntrackedFilesNo(t *testing
 	}
 }
 
-func TestControllerChangesChmodPlusXOnDirtyFileReported(t *testing.T) {
+func TestChangesChmodPlusXOnDirtyFileReported(t *testing.T) {
 	// chmod +x changes neither size nor modification time, so a stamp of
 	// size plus mtime alone would match and the run's change would
 	// disappear from the manifest. The stamp records the executable bit
@@ -1199,9 +1136,11 @@ func TestControllerChangesChmodPlusXOnDirtyFileReported(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.Chmod(filepath.Join(dir, "file.txt"), 0o755)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1215,7 +1154,7 @@ func TestControllerChangesChmodPlusXOnDirtyFileReported(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateDeletedStillDeletedAbsent(t *testing.T) {
+func TestChangesDirtyBeforeStateDeletedStillDeletedAbsent(t *testing.T) {
 	// A path deleted before the run and still deleted carries an absent
 	// stamp before and after, so it is subtracted: the deletion belongs
 	// to the caller's pre-run state, not to the run.
@@ -1223,7 +1162,7 @@ func TestControllerChangesDirtyBeforeStateDeletedStillDeletedAbsent(t *testing.T
 	if err := os.Remove(filepath.Join(dir, "file.txt")); err != nil {
 		t.Fatalf("remove file: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1233,7 +1172,7 @@ func TestControllerChangesDirtyBeforeStateDeletedStillDeletedAbsent(t *testing.T
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateDeletedThenRestoredReported(t *testing.T) {
+func TestChangesDirtyBeforeStateDeletedThenRestoredReported(t *testing.T) {
 	// A path deleted before the run that the worker restores to its
 	// committed content moved its stamp from absent to present, so it
 	// is a candidate: it appears in neither the tracked diff nor the
@@ -1243,9 +1182,11 @@ func TestControllerChangesDirtyBeforeStateDeletedThenRestoredReported(t *testing
 	if err := os.Remove(filepath.Join(dir, "file.txt")); err != nil {
 		t.Fatalf("remove file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1259,7 +1200,7 @@ func TestControllerChangesDirtyBeforeStateDeletedThenRestoredReported(t *testing
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateRenamedAwayThenRestoredReported(t *testing.T) {
+func TestChangesDirtyBeforeStateRenamedAwayThenRestoredReported(t *testing.T) {
 	// Regression for #450: a staged rename a.txt -> b.txt before the run
 	// makes git's default rename detection collapse the pair, so a pre-run
 	// diff without --no-renames lists only b.txt and never stamps the
@@ -1275,13 +1216,15 @@ func TestControllerChangesDirtyBeforeStateRenamedAwayThenRestoredReported(t *tes
 	}
 	gitCommit(t, dir)
 	runGit(t, dir, "mv", "a.txt", "b.txt")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644); err != nil {
 			return err
 		}
 		runGit(t, dir, "add", "a.txt")
 		return nil
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("b.txt")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("b.txt")})
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1302,7 +1245,7 @@ func TestControllerChangesDirtyBeforeStateRenamedAwayThenRestoredReported(t *tes
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateUntrackedDeletedReported(t *testing.T) {
+func TestChangesDirtyBeforeStateUntrackedDeletedReported(t *testing.T) {
 	// An untracked file the run deletes was never in the base tree, so
 	// base presence cannot decide its status: the stamp moved, the path
 	// appears in neither the tracked diff nor the untracked listing, and
@@ -1312,9 +1255,11 @@ func TestControllerChangesDirtyBeforeStateUntrackedDeletedReported(t *testing.T)
 	if err := os.WriteFile(filepath.Join(dir, "stray.txt"), []byte("untracked\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "stray.txt"))
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1328,14 +1273,16 @@ func TestControllerChangesDirtyBeforeStateUntrackedDeletedReported(t *testing.T)
 	}
 }
 
-func TestControllerChangesCleanBeforeStateUnchanged(t *testing.T) {
+func TestChangesCleanBeforeStateUnchanged(t *testing.T) {
 	// A clean before-state behaves exactly as before: no subtraction,
 	// no dirtyBefore markings, and the measured result is identical to
 	// the pre-fix manifest.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\nthree\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1349,11 +1296,11 @@ func TestControllerChangesCleanBeforeStateUnchanged(t *testing.T) {
 	}
 }
 
-func TestControllerChangesUnbornHeadOmitted(t *testing.T) {
+func TestChangesUnbornHeadOmitted(t *testing.T) {
 	dir := t.TempDir()
 	isolateGitConfig(t)
 	runGit(t, dir, "init", "-q")
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want an omitted manifest on an unborn HEAD")
@@ -1366,9 +1313,9 @@ func TestControllerChangesUnbornHeadOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNothingMeasuredZero(t *testing.T) {
+func TestChangesNothingMeasuredZero(t *testing.T) {
 	dir := newGitRepo(t)
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want a measured manifest")
@@ -1400,7 +1347,7 @@ func TestControllerChangesNothingMeasuredZero(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeStateMeasuredZeroSerializesAsMeasured(t *testing.T) {
+func TestChangesDirtyBeforeStateMeasuredZeroSerializesAsMeasured(t *testing.T) {
 	// The #14 failure class, on the fixed side: a dirty before-state
 	// with nothing touched now measures zero, and measured zero must
 	// serialize as totalFiles present with zero — never as an absent
@@ -1409,7 +1356,7 @@ func TestControllerChangesDirtyBeforeStateMeasuredZeroSerializesAsMeasured(t *te
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	data, err := json.Marshal(result.Changes)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -1429,12 +1376,14 @@ func TestControllerChangesDirtyBeforeStateMeasuredZeroSerializesAsMeasured(t *te
 	}
 }
 
-func TestControllerChangesBinaryFiles(t *testing.T) {
+func TestChangesBinaryFiles(t *testing.T) {
 	t.Run("untracked binary added", func(t *testing.T) {
 		dir := newGitRepo(t)
-		result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+		result := runWithChanges(t, mutate(func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0x00, 0x01, 0xff, 0x00}, 0o644)
-		}}, dir)
+		}),
+
+			dir)
 		changes := result.Changes
 		if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 			t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1450,9 +1399,11 @@ func TestControllerChangesBinaryFiles(t *testing.T) {
 			t.Fatalf("write file: %v", err)
 		}
 		gitCommit(t, dir)
-		result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+		result := runWithChanges(t, mutate(func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, "logo.bin"), []byte{0xff, 0x00, 0x89, 0x50}, 0o644)
-		}}, dir)
+		}),
+
+			dir)
 		changes := result.Changes
 		if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 			t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1468,9 +1419,11 @@ func TestControllerChangesBinaryFiles(t *testing.T) {
 			t.Fatalf("write file: %v", err)
 		}
 		gitCommit(t, dir)
-		result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+		result := runWithChanges(t, mutate(func(dir string) error {
 			return os.Remove(filepath.Join(dir, "logo.bin"))
-		}}, dir)
+		}),
+
+			dir)
 		changes := result.Changes
 		if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 			t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1482,7 +1435,7 @@ func TestControllerChangesBinaryFiles(t *testing.T) {
 	})
 }
 
-func TestControllerChangesNoFinalNewlineAdded(t *testing.T) {
+func TestChangesNoFinalNewlineAdded(t *testing.T) {
 	// For files the run itself produces, the field asserts exactly what
 	// it measures: the last byte is not a newline. A file ending in a
 	// carriage return is flagged, an empty file is not (there is no last
@@ -1500,9 +1453,11 @@ func TestControllerChangesNoFinalNewlineAdded(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			dir := newGitRepo(t)
-			result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+			result := runWithChanges(t, mutate(func(dir string) error {
 				return os.WriteFile(filepath.Join(dir, "new.txt"), test.content, 0o644)
-			}}, dir)
+			}),
+
+				dir)
 			changes := result.Changes
 			if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 				t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1518,7 +1473,7 @@ func TestControllerChangesNoFinalNewlineAdded(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNoFinalNewlineModified(t *testing.T) {
+func TestChangesNoFinalNewlineModified(t *testing.T) {
 	// A modified tracked file carries the field when the run left its
 	// last byte a non-newline, and no field when it ends in a newline.
 	// The manifest cannot say who made it that way — that is what the
@@ -1534,9 +1489,11 @@ func TestControllerChangesNoFinalNewlineModified(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			dir := newGitRepo(t)
-			result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+			result := runWithChanges(t, mutate(func(dir string) error {
 				return os.WriteFile(filepath.Join(dir, "file.txt"), test.content, 0o644)
-			}}, dir)
+			}),
+
+				dir)
 			changes := result.Changes
 			if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 				t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1552,19 +1509,21 @@ func TestControllerChangesNoFinalNewlineModified(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNoFinalNewlineSymlinkExcluded(t *testing.T) {
+func TestChangesNoFinalNewlineSymlinkExcluded(t *testing.T) {
 	// The regular-file guard exists for the symlink case: opening a
 	// symlink follows it and measures the last byte of a different
 	// file, so without the guard the entry for the link would report a
 	// property of its target. The binary field staying false proves git
 	// measured it as text and the guard is what kept the field off.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "target.txt"), []byte("content"), 0o644); err != nil {
 			return err
 		}
 		return os.Symlink("target.txt", filepath.Join(dir, "link.txt"))
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 2 || len(changes.Files) != 2 {
 		t.Fatalf("changes = %#v, want the two measured files", changes)
@@ -1586,13 +1545,15 @@ func TestControllerChangesNoFinalNewlineSymlinkExcluded(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNoFinalNewlineDeletedAbsent(t *testing.T) {
+func TestChangesNoFinalNewlineDeletedAbsent(t *testing.T) {
 	// A deleted file has no content to examine: the Lstat fails and the
 	// field is simply not written, like every other best-effort miss.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.Remove(filepath.Join(dir, "file.txt"))
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 		t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1606,14 +1567,16 @@ func TestControllerChangesNoFinalNewlineDeletedAbsent(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNoFinalNewlineBinaryExcluded(t *testing.T) {
+func TestChangesNoFinalNewlineBinaryExcluded(t *testing.T) {
 	// An untracked binary file that was measured carries no field: git
 	// reports it binary and the guard skips the read entirely, so the
 	// field cannot ride on an entry whose counts are already unreadable.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "blob.bin"), []byte{0x00, 0x01, 0xff, 0x00}, 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 		t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1627,15 +1590,17 @@ func TestControllerChangesNoFinalNewlineBinaryExcluded(t *testing.T) {
 	}
 }
 
-func TestControllerChangesNoFinalNewlineNormalFileAbsentFromJSON(t *testing.T) {
+func TestChangesNoFinalNewlineNormalFileAbsentFromJSON(t *testing.T) {
 	// A normal file ending in a newline must serialize without the
 	// noFinalNewline key at all: omitempty is pinned by a test rather
 	// than by assumption, so a future struct change that drops the tag
 	// fails here instead of silently growing every entry.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 || len(changes.Files) != 1 {
 		t.Fatalf("changes = %#v, want one measured file", changes)
@@ -1703,16 +1668,18 @@ func TestMeasureNoFinalNewlineUnreadableFileLeavesManifestIntact(t *testing.T) {
 	}
 }
 
-func TestControllerChangesPathsWithSpaceAndNonASCII(t *testing.T) {
+func TestChangesPathsWithSpaceAndNonASCII(t *testing.T) {
 	// -z output carries paths literally: a space and a multi-byte UTF-8
 	// character must round-trip through the actual git commands.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.WriteFile(filepath.Join(dir, "spaced file.txt"), []byte("a\nb\n"), 0o644); err != nil {
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "café_naïve.txt"), []byte("ünïcode\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 2 || len(changes.Files) != 2 {
 		t.Fatalf("changes = %#v, want the two special paths measured", changes)
@@ -1729,7 +1696,7 @@ func TestControllerChangesPathsWithSpaceAndNonASCII(t *testing.T) {
 	}
 }
 
-func TestControllerChangesCapsAtHundredEntries(t *testing.T) {
+func TestChangesCapsAtHundredEntries(t *testing.T) {
 	dir := newGitRepo(t)
 	const total = 120
 	for i := 0; i < total; i++ {
@@ -1739,7 +1706,7 @@ func TestControllerChangesCapsAtHundredEntries(t *testing.T) {
 		}
 	}
 	gitCommit(t, dir)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		for i := 0; i < total; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("f%03d.txt", i))
 			if err := os.WriteFile(path, []byte("changed\n"), 0o644); err != nil {
@@ -1747,7 +1714,9 @@ func TestControllerChangesCapsAtHundredEntries(t *testing.T) {
 			}
 		}
 		return nil
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1776,7 +1745,7 @@ func TestControllerChangesCapsAtHundredEntries(t *testing.T) {
 	}
 }
 
-func TestControllerChangesUntrackedBeyondCapDroppedUnmeasured(t *testing.T) {
+func TestChangesUntrackedBeyondCapDroppedUnmeasured(t *testing.T) {
 	// The cap trims the untracked listing before any churn is known, in
 	// git ls-files order, because measuring churn costs one command per
 	// file: an untracked file beyond position maxChangeFiles never
@@ -1786,16 +1755,14 @@ func TestControllerChangesUntrackedBeyondCapDroppedUnmeasured(t *testing.T) {
 	// churn measured file, not a dropped one.
 	dir := newGitRepo(t)
 	const dropped = 3
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		for i := 0; i < maxChangeFiles; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("a%03d.txt", i))
 			if err := os.WriteFile(path, []byte("line\n"), 0o644); err != nil {
 				return err
 			}
 		}
-		// The z-files sort after the a-files in git ls-files order, so the
-		// cap drops them, and their hundred-line churn would put them
-		// first among the kept entries had they been measured at all.
+
 		for i := 0; i < dropped; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("z%03d.txt", i))
 			if err := os.WriteFile(path, []byte(strings.Repeat("x\n", 100)), 0o644); err != nil {
@@ -1803,7 +1770,9 @@ func TestControllerChangesUntrackedBeyondCapDroppedUnmeasured(t *testing.T) {
 			}
 		}
 		return nil
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -1830,7 +1799,7 @@ func TestControllerChangesUntrackedBeyondCapDroppedUnmeasured(t *testing.T) {
 	}
 }
 
-func TestControllerChangesWorkTreeNotConfirmedOmitted(t *testing.T) {
+func TestChangesWorkTreeNotConfirmedOmitted(t *testing.T) {
 	// A workspace whose work tree cannot be confirmed — the directory is
 	// not a git work tree, git is missing entirely, or the guard failed
 	// for a transient reason — must omit with a stated reason, never
@@ -1840,7 +1809,7 @@ func TestControllerChangesWorkTreeNotConfirmedOmitted(t *testing.T) {
 	// does not know. This is distinct from reasonMeasurementFail, which
 	// covers a guard that passed and a later command that failed.
 	dir := t.TempDir()
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want an omitted manifest when the work tree cannot be confirmed")
@@ -1853,7 +1822,7 @@ func TestControllerChangesWorkTreeNotConfirmedOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerDeadContextOmissionDistinctFromNonGitWorkspace(t *testing.T) {
+func TestDeadContextOmissionDistinctFromNonGitWorkspace(t *testing.T) {
 	// A context already done when the before-state inspection ran must
 	// omit with the context-already-done reason, while a live context in
 	// the same non-work-tree workspace must omit with the
@@ -1863,7 +1832,7 @@ func TestControllerDeadContextOmissionDistinctFromNonGitWorkspace(t *testing.T) 
 	// context one.
 	dir := t.TempDir()
 	t.Run("live context", func(t *testing.T) {
-		result := runWithChanges(t, newScriptedWorker(), dir)
+		result := runWithChanges(t, idle, dir)
 		changes := result.Changes
 		if changes == nil {
 			t.Fatalf("changes = nil, want the work-tree-unconfirmed omission outside a git work tree")
@@ -1878,12 +1847,7 @@ func TestControllerDeadContextOmissionDistinctFromNonGitWorkspace(t *testing.T) 
 	t.Run("dead context", func(t *testing.T) {
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancel()
-		req := validRequest("a")
-		req.Workspace = dir
-		result, err := New(newScriptedWorker(), WithGitInspector(NewDefaultGitInspector())).Run(ctx, req)
-		if err != nil {
-			t.Fatalf("run: %v", err)
-		}
+		result := measure(t, ctx, dir, nil, 1, idle)
 		changes := result.Changes
 		if changes == nil {
 			t.Fatalf("changes = nil, want an omitted manifest on a context already done")
@@ -1897,32 +1861,7 @@ func TestControllerDeadContextOmissionDistinctFromNonGitWorkspace(t *testing.T) 
 	})
 }
 
-func TestControllerChangesBeforeInspectionErrorOmitted(t *testing.T) {
-	// An inspection error before any worker starts must omit the
-	// manifest with the measurement-failed reason — only a workspace
-	// that was never a git work tree is silent — and the reason string
-	// is what the caller reads, not the presence of the field.
-	worker := newScriptedWorker()
-	inspector := &scriptedGitInspector{
-		errs: []error{errors.New("git failure")},
-	}
-	result, err := New(worker, WithGitInspector(inspector)).Run(context.Background(), validRequest("a"))
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	changes := result.Changes
-	if changes == nil {
-		t.Fatalf("changes = nil, want an omitted manifest on a before-inspection error")
-	}
-	if changes.Omitted != reasonMeasurementFail {
-		t.Fatalf("omitted = %q, want %q", changes.Omitted, reasonMeasurementFail)
-	}
-	if changes.Files != nil || changes.TotalFiles != 0 || changes.Truncated {
-		t.Fatalf("changes = %#v, want no measured fields alongside the reason", changes)
-	}
-}
-
-func TestControllerChangesMeasurementFailureOmitted(t *testing.T) {
+func TestChangesMeasurementFailureOmitted(t *testing.T) {
 	// measureChanges' own failure return: a real git command failure
 	// after the workspace was confirmed to be a git work tree must
 	// omit with the reason rather than leaving the field nil or
@@ -1931,9 +1870,11 @@ func TestControllerChangesMeasurementFailureOmitted(t *testing.T) {
 	// the one silent no-op, like a workspace that was never a git work
 	// tree.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.RemoveAll(dir)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want an omitted manifest on a measurement failure")
@@ -1946,7 +1887,7 @@ func TestControllerChangesMeasurementFailureOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesPreExistingIndexVisibilityMarkerOmitted(t *testing.T) {
+func TestChangesPreExistingIndexVisibilityMarkerOmitted(t *testing.T) {
 	// Regression for #78, pre-existing side: an index visibility marker
 	// — skip-worktree or assume-unchanged — that was already set when
 	// the run started suppresses git's worktree comparison for that
@@ -1967,7 +1908,7 @@ func TestControllerChangesPreExistingIndexVisibilityMarkerOmitted(t *testing.T) 
 		t.Run(test.name, func(t *testing.T) {
 			dir := newGitRepo(t)
 			runGit(t, dir, test.args...)
-			result := runWithChanges(t, newScriptedWorker(), dir)
+			result := runWithChanges(t, idle, dir)
 			changes := result.Changes
 			if changes == nil || changes.Omitted != reasonMeasurementFail {
 				t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -1979,7 +1920,7 @@ func TestControllerChangesPreExistingIndexVisibilityMarkerOmitted(t *testing.T) 
 	}
 }
 
-func TestControllerChangesPreExistingTrustCtimeFalseOmitted(t *testing.T) {
+func TestChangesPreExistingTrustCtimeFalseOmitted(t *testing.T) {
 	// Regression for #130, pre-existing side: with core.trustctime=false
 	// in effect before the run, git ignores ctime and trusts the stat
 	// cache over content, so a same-size rewrite with a restored
@@ -1990,7 +1931,7 @@ func TestControllerChangesPreExistingTrustCtimeFalseOmitted(t *testing.T) {
 	// measurement-failed reason instead.
 	dir := newGitRepo(t)
 	runGit(t, dir, "config", "core.trustctime", "false")
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -2000,7 +1941,7 @@ func TestControllerChangesPreExistingTrustCtimeFalseOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesSameRunTrustCtimeFalseOmitted(t *testing.T) {
+func TestChangesSameRunTrustCtimeFalseOmitted(t *testing.T) {
 	// Regression for #130, drift side: a worker that sets
 	// core.trustctime=false during the run changes the trust input the
 	// post-run measurement runs under. Even a plainly visible write is
@@ -2009,14 +1950,16 @@ func TestControllerChangesSameRunTrustCtimeFalseOmitted(t *testing.T) {
 	// producing a manifest the repository's own configuration no longer
 	// supports.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		cmd := exec.Command("git", "config", "core.trustctime", "false")
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("set trustctime: %v\n%s", err, output)
 		}
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -2026,16 +1969,18 @@ func TestControllerChangesSameRunTrustCtimeFalseOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesExplicitTrustCtimeTrueStillMeasured(t *testing.T) {
+func TestChangesExplicitTrustCtimeTrueStillMeasured(t *testing.T) {
 	// The trust gate reads the effective value: a repository that sets
 	// core.trustctime=true explicitly means the same thing as the
 	// default and must measure normally — the gate is about the unsafe
 	// value, never about the key being present.
 	dir := newGitRepo(t)
 	runGit(t, dir, "config", "core.trustctime", "true")
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2049,7 +1994,7 @@ func TestControllerChangesExplicitTrustCtimeTrueStillMeasured(t *testing.T) {
 	}
 }
 
-func TestControllerChangesPreExistingFileModeFalseOmitted(t *testing.T) {
+func TestChangesPreExistingFileModeFalseOmitted(t *testing.T) {
 	// Regression for #133, pre-existing side: with core.fileMode=false
 	// in effect before the run, git suppresses every tracked mode-only
 	// difference, so a chmod a worker makes on an untouched file is
@@ -2059,7 +2004,7 @@ func TestControllerChangesPreExistingFileModeFalseOmitted(t *testing.T) {
 	// measurement-failed reason instead.
 	dir := newGitRepo(t)
 	runGit(t, dir, "config", "core.fileMode", "false")
-	result := runWithChanges(t, newScriptedWorker(), dir)
+	result := runWithChanges(t, idle, dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -2069,7 +2014,7 @@ func TestControllerChangesPreExistingFileModeFalseOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesSameRunFileModeValueFlipOmitted(t *testing.T) {
+func TestChangesSameRunFileModeValueFlipOmitted(t *testing.T) {
 	// Regression for #133, drift side: a worker that flips
 	// core.fileMode=false during the run changes the trust input the
 	// post-run measurement runs under. Even a plainly visible write is
@@ -2078,14 +2023,16 @@ func TestControllerChangesSameRunFileModeValueFlipOmitted(t *testing.T) {
 	// producing a manifest the repository's own configuration no longer
 	// supports.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		cmd := exec.Command("git", "config", "core.fileMode", "false")
 		cmd.Dir = dir
 		if output, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("set fileMode: %v\n%s", err, output)
 		}
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != reasonMeasurementFail {
 		t.Fatalf("changes = %#v, want the exact measurement-failed omission", changes)
@@ -2095,16 +2042,18 @@ func TestControllerChangesSameRunFileModeValueFlipOmitted(t *testing.T) {
 	}
 }
 
-func TestControllerChangesExplicitFileModeTrueStillMeasured(t *testing.T) {
+func TestChangesExplicitFileModeTrueStillMeasured(t *testing.T) {
 	// The trust gate reads the effective value: a repository that sets
 	// core.fileMode=true explicitly means the same thing as the default
 	// and must measure normally — the gate is about the unsafe value,
 	// never about the key being present.
 	dir := newGitRepo(t)
 	runGit(t, dir, "config", "core.fileMode", "true")
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2118,7 +2067,7 @@ func TestControllerChangesExplicitFileModeTrueStillMeasured(t *testing.T) {
 	}
 }
 
-func TestControllerChangesStaticExcludesFileConfigStillMeasured(t *testing.T) {
+func TestChangesStaticExcludesFileConfigStillMeasured(t *testing.T) {
 	// A core.excludesFile value that names a real file before the run
 	// and never changes during it is a stable ignore-rule input, not
 	// drift: the ignore rules it carries applied equally to the pre-run
@@ -2131,9 +2080,11 @@ func TestControllerChangesStaticExcludesFileConfigStillMeasured(t *testing.T) {
 		t.Fatalf("write excludes: %v", err)
 	}
 	runGit(t, dir, "config", "core.excludesFile", excludes)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2157,7 +2108,7 @@ func gitignoredPayloadHidden(t *testing.T, dir, path string) bool {
 	return cmd.Run() == nil
 }
 
-func TestControllerChangesSameRunTrackedGitignoreAppendHidesUntrackedPayloadOmitted(t *testing.T) {
+func TestChangesSameRunTrackedGitignoreAppendHidesUntrackedPayloadOmitted(t *testing.T) {
 	// Regression for the spec-review gap on #78: a worker that appends an
 	// ignore rule to a tracked .gitignore and then creates an untracked
 	// file the new rule matches makes the post-run exclude-standard
@@ -2178,7 +2129,7 @@ func TestControllerChangesSameRunTrackedGitignoreAppendHidesUntrackedPayloadOmit
 		t.Fatalf("write .gitignore: %v", err)
 	}
 	gitCommit(t, dir)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		rule := filepath.Join(dir, "sub", ".gitignore")
 		file, err := os.OpenFile(rule, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
@@ -2192,7 +2143,9 @@ func TestControllerChangesSameRunTrackedGitignoreAppendHidesUntrackedPayloadOmit
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "sub", "payload.tmp"), []byte("hidden\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	// The gap is real only when the new rule hides the payload from the
 	// untracked listing; assert that precondition so the regression test
 	// cannot pass vacuously on a git that never applied the rule.
@@ -2211,7 +2164,7 @@ func TestControllerChangesSameRunTrackedGitignoreAppendHidesUntrackedPayloadOmit
 	}
 }
 
-func TestControllerChangesSameRunNewSelfIgnoredGitignoreHidesUntrackedPayloadOmitted(t *testing.T) {
+func TestChangesSameRunNewSelfIgnoredGitignoreHidesUntrackedPayloadOmitted(t *testing.T) {
 	// Regression for the spec-review gap on #78, self-ignored shape: a
 	// worker that creates a .gitignore whose first rule ignores the file
 	// itself and whose next rule hides a payload next to it leaves both
@@ -2221,7 +2174,7 @@ func TestControllerChangesSameRunNewSelfIgnoredGitignoreHidesUntrackedPayloadOmi
 	// trust-input drift (the set grew during the run), so the
 	// measurement is unavailable rather than a confident zero.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 			return err
 		}
@@ -2229,7 +2182,9 @@ func TestControllerChangesSameRunNewSelfIgnoredGitignoreHidesUntrackedPayloadOmi
 			return err
 		}
 		return os.WriteFile(filepath.Join(dir, "sub", "payload.dat"), []byte("hidden\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	// Git must actually support the shape: the .gitignore ignores itself
 	// and the payload stays hidden. On a git that refuses to read rules
 	// from a self-ignored rule file, the payload would be a visible
@@ -2250,7 +2205,7 @@ func TestControllerChangesSameRunNewSelfIgnoredGitignoreHidesUntrackedPayloadOmi
 	}
 }
 
-func TestControllerChangesUnchangedTrackedGitignoreRuleFileMeasured(t *testing.T) {
+func TestChangesUnchangedTrackedGitignoreRuleFileMeasured(t *testing.T) {
 	// The rule-file watch must never make an ordinary run unavailable:
 	// a tracked .gitignore that existed before the run, was not touched
 	// by it, and whose rules applied equally to the pre-run and post-run
@@ -2262,9 +2217,11 @@ func TestControllerChangesUnchangedTrackedGitignoreRuleFileMeasured(t *testing.T
 		t.Fatalf("write .gitignore: %v", err)
 	}
 	gitCommit(t, dir)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2277,14 +2234,16 @@ func TestControllerChangesUnchangedTrackedGitignoreRuleFileMeasured(t *testing.T
 	}
 }
 
-func TestControllerChangesNotGatedByGitTripwire(t *testing.T) {
+func TestChangesNotGatedByGitTripwire(t *testing.T) {
 	// The manifest exists precisely for the files the git tripwire
 	// deliberately ignores: a run that only leaves modified files behind
 	// carries changes and no git object.
 	dir := newGitRepo(t)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("two\n"), 0o644)
-	}}, dir)
+	}),
+
+		dir)
 	if result.Git != nil {
 		t.Fatalf("git = %#v, want nil for a dirty-only difference", result.Git)
 	}
@@ -2294,43 +2253,7 @@ func TestControllerChangesNotGatedByGitTripwire(t *testing.T) {
 	}
 }
 
-func TestControllerChangesMeasuredOnExpiredContext(t *testing.T) {
-	// A run that finished its edit before the deadline is still the run
-	// whose changes a caller most needs: the manifest must be measured
-	// under a context independent of the expired parent, against the
-	// before state recorded while the parent was still live. The test
-	// synchronizes so the worker writes the file, closes the manual
-	// deadline channel, and only then lets the run observe the expired
-	// context.
-	dir := newGitRepo(t)
-	done := make(chan struct{})
-	ctx := &manualDeadlineContext{Context: context.Background(), done: done}
-	worker := &changesMutatingWorker{mutate: func(dir string) error {
-		if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("left behind\n"), 0o644); err != nil {
-			return err
-		}
-		close(done)
-		return nil
-	}}
-	req := validRequest("a")
-	req.Workspace = dir
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(ctx, req)
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if result.Status != contracts.RunTimedOut {
-		t.Fatalf("status = %q, want timed-out", result.Status)
-	}
-	changes := result.Changes
-	if changes == nil || changes.Omitted != "" || changes.TotalFiles != 1 {
-		t.Fatalf("changes = %#v, want the mid-edit file measured on an expired run", changes)
-	}
-	if changes.Files[0].Path != "new.txt" || changes.Files[0].Status != "added" {
-		t.Fatalf("file = %#v, want new.txt added", changes.Files[0])
-	}
-}
-
-func TestControllerChangesFromSubdirectoryRootRelative(t *testing.T) {
+func TestChangesFromSubdirectoryRootRelative(t *testing.T) {
 	// The manifest must answer the same way no matter which directory
 	// inside the repository the run was started from. The run here
 	// starts inside sub while it modifies a tracked file outside sub,
@@ -2351,10 +2274,8 @@ func TestControllerChangesFromSubdirectoryRootRelative(t *testing.T) {
 		t.Fatalf("write inside: %v", err)
 	}
 	gitCommit(t, repo)
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
-		// dir is the starting subdirectory; the outside paths are
-		// reached from the repository root, the way a worker that
-		// changes the whole repository would.
+	result := runWithChanges(t, mutate(func(dir string) error {
+
 		if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
 			return err
 		}
@@ -2362,7 +2283,9 @@ func TestControllerChangesFromSubdirectoryRootRelative(t *testing.T) {
 			return err
 		}
 		return os.WriteFile(filepath.Join(repo, "outside_new.txt"), []byte("new"), 0o644)
-	}}, sub)
+	}),
+
+		sub)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2388,7 +2311,7 @@ func TestControllerChangesFromSubdirectoryRootRelative(t *testing.T) {
 	}
 }
 
-func TestControllerChangesDirtyBeforeFromSubdirectoryOutsideModifiedFurtherReported(t *testing.T) {
+func TestChangesDirtyBeforeFromSubdirectoryOutsideModifiedFurtherReported(t *testing.T) {
 	// A tracked file outside the starting subdirectory that was dirty
 	// before the run and that the run then modified further must be
 	// reported: its counts run against the before-state HEAD and it is
@@ -2407,9 +2330,11 @@ func TestControllerChangesDirtyBeforeFromSubdirectoryOutsideModifiedFurtherRepor
 	if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	result := runWithChanges(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithChanges(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(repo, "file.txt"), []byte("one\ntwo\n"), 0o644)
-	}}, sub)
+	}),
+
+		sub)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2423,7 +2348,7 @@ func TestControllerChangesDirtyBeforeFromSubdirectoryOutsideModifiedFurtherRepor
 	}
 }
 
-func TestControllerChangesDirtyBeforeFromSubdirectoryUntrackedUntouchedAbsent(t *testing.T) {
+func TestChangesDirtyBeforeFromSubdirectoryUntrackedUntouchedAbsent(t *testing.T) {
 	// The dirty snapshot is anchored at the repository root: an
 	// untracked file inside the starting subdirectory that was dirty
 	// before the run and that the run never touched must drop out of
@@ -2439,7 +2364,7 @@ func TestControllerChangesDirtyBeforeFromSubdirectoryUntrackedUntouchedAbsent(t 
 	if err := os.WriteFile(filepath.Join(sub, "stray.txt"), []byte("untracked\n"), 0o644); err != nil {
 		t.Fatalf("write stray: %v", err)
 	}
-	result := runWithChanges(t, newScriptedWorker(), sub)
+	result := runWithChanges(t, idle, sub)
 	changes := result.Changes
 	if changes == nil || changes.Omitted != "" {
 		t.Fatalf("changes = %#v, want a measured manifest", changes)
@@ -2449,7 +2374,7 @@ func TestControllerChangesDirtyBeforeFromSubdirectoryUntrackedUntouchedAbsent(t 
 	}
 }
 
-func TestControllerChangesNestedRepositoryOverwriteInsideOmitted(t *testing.T) {
+func TestChangesNestedRepositoryOverwriteInsideOmitted(t *testing.T) {
 	// Regression for #187: a nested repository that pre-existed before
 	// the run and whose inner file the run overwrites triggers fail-closed:
 	// the raw untracked listing still carries the trailing-slash nested-
@@ -2458,9 +2383,11 @@ func TestControllerChangesNestedRepositoryOverwriteInsideOmitted(t *testing.T) {
 	// rather than risking a confident-zero or partial-mmeasurement.
 	dir := newGitRepo(t)
 	newNestedRepo(t, dir, "nested")
-	result := runWithWrites(t, &changesMutatingWorker{mutate: func(dir string) error {
+	result := runWithWrites(t, mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "nested", "inside.txt"), []byte("different\n"), 0o644)
-	}}, dir, []string{"a"}, []WriteDeclaration{declaredPaths("nested")})
+	}),
+
+		dir, []string{"a"}, [][]string{declaredPaths("nested")})
 	changes := result.Changes
 	if changes == nil {
 		t.Fatalf("changes = nil, want a non-nil omitted manifest")
@@ -2480,48 +2407,20 @@ func TestControllerChangesNestedRepositoryOverwriteInsideOmitted(t *testing.T) {
 	}
 }
 
-// blockingGitInspector is a fake GitInspector whose Inspect blocks until
-// its context is done, then reports the context error. It models a git
-// command that hangs after it has started, so a test can observe whether
-// the pre-run measurement is bounded by its own budget.
-type blockingGitInspector struct{}
-
-func (blockingGitInspector) Inspect(ctx context.Context, dir string) (*GitState, error) {
-	<-ctx.Done()
-	return nil, ctx.Err()
-}
-
-func TestControllerPreRunGitMeasurementIsBounded(t *testing.T) {
-	// The pre-run inspection blocks until its context is cancelled. With
-	// an unbounded pre-run context the run would hang before any worker
-	// starts; the preRunBudget must cut it off, record the measurement
-	// failure, and let the run continue to the worker.
-	worker := newScriptedWorker()
-	c := New(worker, WithGitInspector(blockingGitInspector{}))
-	c.preRunBudget = 100 * time.Millisecond
-
-	type outcome struct {
-		result Result
-		err    error
+func TestCaptureIsBoundedByItsOwnLimit(t *testing.T) {
+	// A git command that never returns must not stall the run before any
+	// worker starts.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0o755); err != nil {
+		t.Fatalf("write fake git: %v", err)
 	}
-	done := make(chan outcome, 1)
-	go func() {
-		result, err := c.Run(context.Background(), validRequest("a"))
-		done <- outcome{result: result, err: err}
-	}()
-
-	select {
-	case out := <-done:
-		if out.err != nil {
-			t.Fatalf("run: %v", out.err)
-		}
-		if out.result.Changes == nil || out.result.Changes.Omitted != reasonMeasurementFail {
-			t.Fatalf("changes = %#v, want omitted with %q", out.result.Changes, reasonMeasurementFail)
-		}
-		if worker.callCount() != 1 {
-			t.Fatalf("worker invoked %d times, want 1", worker.callCount())
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("run did not return within 10s; pre-run git measurement is not bounded")
+	t.Setenv("PATH", bin)
+	started := time.Now()
+	baseline := capture(context.Background(), t.TempDir(), nil, 100*time.Millisecond)
+	if elapsed := time.Since(started); elapsed > 10*time.Second {
+		t.Fatalf("capture took %v, want it cut off by its limit", elapsed)
+	}
+	if baseline.before != nil {
+		t.Fatalf("state = %#v, want none from a hung git", baseline.before)
 	}
 }
