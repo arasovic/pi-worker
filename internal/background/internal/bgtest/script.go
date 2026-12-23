@@ -6,16 +6,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
 const modelState = `{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium","isStreaming":false}`
 
-// HoldMS is how long InFlight holds a worker before it settles: far above what
+// holdMS is how long InFlight holds a worker before it settles: far above what
 // reading the run's state takes, so a test reads it while it is running.
-const HoldMS = 2000
+const holdMS = 2000
 
 // UseFakePi points the fake Pi at sc for this test and returns the path of the
 // log it writes its requests to. A nil script writes no script file.
@@ -62,12 +61,12 @@ func HappyPath(finalText string) *script.Script {
 // flight until it is cancelled or times out.
 func StuckPath() *script.Script { return handshake() }
 
-// InFlight is HappyPath with the answer held back for HoldMS.
+// InFlight is HappyPath with the answer held back for two seconds.
 func InFlight(finalText string) *script.Script {
 	s := HappyPath(finalText)
 	prompt := s.Triggers["prompt"]
 	held := append([]script.Step{}, prompt[0], prompt[1])
-	held = append(held, script.Step{SleepMS: HoldMS, Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"held"}]}}`)})
+	held = append(held, script.Step{SleepMS: holdMS, Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"held"}]}}`)})
 	s.Triggers["prompt"] = append(held, prompt[3:]...)
 	return s
 }
@@ -89,22 +88,6 @@ func RequestLog(path string) []string {
 		}
 	}
 	return types
-}
-
-// WaitRequestLog waits until the fake Pi log holds at least min requests.
-func WaitRequestLog(t *testing.T, path string, min int) []string {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		types := RequestLog(path)
-		if len(types) >= min {
-			return types
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("request log %s has %d entries, want %d: %v", path, len(types), min, types)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // handshake answers the startup requests and accepts the prompt.

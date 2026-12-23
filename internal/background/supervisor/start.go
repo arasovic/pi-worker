@@ -46,10 +46,8 @@ func startProcess(executable string, r roleproc.Role) (child, error) {
 // starter is the parent's side of the start handshake.
 type starter struct {
 	start startFunc
-	// Test hooks. replyReceived runs when a whole reply is in hand, and
-	// replyBound just before an accepted supervisor is detached.
+	// replyReceived is a test hook that runs when a whole reply is in hand.
 	replyReceived func()
-	replyBound    func()
 }
 
 func newStarter() starter { return starter{start: startProcess} }
@@ -96,9 +94,6 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 	}
 	if err := h.bind(payload, answer.snapshot); err != nil {
 		return nil, h.abandon(err)
-	}
-	if s.replyBound != nil {
-		s.replyBound()
 	}
 	return &answer.snapshot, h.detach()
 }

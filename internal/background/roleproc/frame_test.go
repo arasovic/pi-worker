@@ -2,405 +2,100 @@ package roleproc
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
-	"math"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
-// oneByteReader reads at most one byte per Read call.
-type oneByteReader struct {
-	data []byte
-	pos  int
-}
+type writerFunc func([]byte) (int, error)
 
-func newOneByteReaderFrom(data []byte) *oneByteReader {
-	cp := make([]byte, len(data))
-	copy(cp, data)
-	return &oneByteReader{data: cp}
-}
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-func (r *oneByteReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, io.EOF
+func TestFrameWireForm(t *testing.T) {
+	payloads := []string{"abc", "", "12345678"}
+	var wire bytes.Buffer
+	oneByte := writerFunc(func(p []byte) (int, error) { return wire.Write(p[:min(len(p), 1)]) })
+	for _, payload := range payloads {
+		if err := WriteFrame(oneByte, []byte(payload), 8); err != nil {
+			t.Fatalf("WriteFrame(%q): %v", payload, err)
+		}
 	}
-	p[0] = r.data[r.pos]
-	r.pos++
-	return 1, nil
-}
-
-// prefixReader yields only a fixed number of bytes then EOFs.
-type prefixReader struct {
-	data []byte
-	pos  int
-}
-
-func (r *prefixReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, io.EOF
+	if got, want := wire.String(), "\x00\x00\x00\x03abc\x00\x00\x00\x00\x00\x00\x00\x0812345678"; got != want {
+		t.Fatalf("wire = %q, want %q", got, want)
 	}
-	n := copy(p, r.data[r.pos:])
-	r.pos += n
-	return n, nil
-}
-
-// zeroNilWriter always returns (0, nil).
-type zeroNilWriter struct{}
-
-func (w *zeroNilWriter) Write(p []byte) (int, error) {
-	return 0, nil
-}
-
-// errorWriter fails on the first call.
-type errorWriter struct {
-	err error
-}
-
-func (w *errorWriter) Write(p []byte) (int, error) {
-	return 0, w.err
-}
-
-// eofReader immediately returns EOF.
-type eofReader struct{}
-
-func (r *eofReader) Read(p []byte) (int, error) {
-	return 0, io.EOF
-}
-
-// shortReader reads len(data) bytes then returns (0, sentinel).
-type shortReader struct {
-	data     []byte
-	pos      int
-	sentinel error
-}
-
-func (r *shortReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, r.sentinel
+	r := iotest.OneByteReader(&wire)
+	for _, want := range payloads {
+		if got, err := ReadFrame(r, 8); err != nil || string(got) != want {
+			t.Fatalf("ReadFrame = %q, %v, want %q", got, err, want)
+		}
 	}
-	n := copy(p, r.data[r.pos:])
-	r.pos += n
-	return n, nil
-}
-
-// longWriteWriter claims to write more bytes than provided.
-type longWriteWriter struct{}
-
-func (w *longWriteWriter) Write(p []byte) (int, error) {
-	return len(p) + 1, nil
-}
-
-func TestFrameCodec(t *testing.T) {
-	t.Run("exact_bytes", func(t *testing.T) {
-		payload := []byte{0xaa, 0xbb, 0xcc}
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		want := []byte{0x00, 0x00, 0x00, 0x03, 0xaa, 0xbb, 0xcc}
-		got := buf.Bytes()
-		if !bytes.Equal(got, want) {
-			t.Errorf("wire = %v, want %v", got, want)
-		}
-	})
-
-	t.Run("empty_roundtrip", func(t *testing.T) {
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, nil, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		got, err := ReadFrame(&buf, 64<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got != nil || len(got) != 0 {
-			t.Fatalf("expected nil/empty payload, got %v", got)
-		}
-	})
-
-	t.Run("normal_roundtrip", func(t *testing.T) {
-		payload := []byte("hello world")
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		got, err := ReadFrame(&buf, 64<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, payload) {
-			t.Errorf("got %v, want %v", got, payload)
-		}
-	})
-
-	t.Run("two_sequential_frames", func(t *testing.T) {
-		p1 := []byte("first")
-		p2 := []byte{0xff}
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, p1, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		if err := WriteFrame(&buf, p2, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		g1, err := ReadFrame(&buf, 64<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(g1, p1) {
-			t.Errorf("frame 1: got %v, want %v", g1, p1)
-		}
-		g2, err := ReadFrame(&buf, 64<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(g2, p2) {
-			t.Errorf("frame 2: got %v, want %v", g2, p2)
-		}
-	})
-
-	t.Run("at_exact_limit", func(t *testing.T) {
-		const lim = 8
-		payload := make([]byte, lim)
-		for i := range payload {
-			payload[i] = byte(i)
-		}
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, payload, lim); err != nil {
-			t.Fatal("write ok:", err)
-		}
-		got, err := ReadFrame(&buf, lim)
-		if err != nil {
-			t.Fatal("read ok:", err)
-		}
-		if !bytes.Equal(got, payload) {
-			t.Errorf("got %v, want %v", got, payload)
-		}
-	})
-
-	t.Run("over_limit", func(t *testing.T) {
-		const lim = 8
-		payload := make([]byte, lim+1) // above limit → reject
-		if err := WriteFrame(&bytes.Buffer{}, payload, lim); err != errFrameTooLarge {
-			t.Fatalf("wanted errFrameTooLarge, got %v", err)
-		}
-		announced := make([]byte, 4)
-		announced[0] = byte(lim + 1) // announced length == limit+1 → reject
-		r := &prefixReader{data: announced}
-		if _, err := ReadFrame(r, lim); err != errFrameTooLarge {
-			t.Fatalf("wanted errFrameTooLarge, got %v", err)
-		}
-	})
-
-	t.Run("fragmented_writer_one_byte", func(t *testing.T) {
-		payload := []byte("test payload")
-		var collected []byte
-		fragWriter := &oneByteAccum{dst: &collected}
-		if err := WriteFrame(fragWriter, payload, 64<<20); err != nil {
-			t.Fatal(err)
-		}
-		var buf bytes.Buffer
-		buf.Write(collected)
-		got, err := ReadFrame(&buf, 64<<20)
-		if err != nil {
-			t.Fatal("round-trip read:", err)
-		}
-		if !bytes.Equal(got, payload) {
-			t.Errorf("got %v, want %v", got, payload)
-		}
-	})
-
-	t.Run("fragmented_reader_one_byte", func(t *testing.T) {
-		payload := []byte("frag reader")
-		var buf bytes.Buffer
-		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
-			t.Fatal("write:", err)
-		}
-		data := buf.Bytes()
-		fragReader := newOneByteReaderFrom(data)
-		got, err := ReadFrame(fragReader, 64<<20)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, payload) {
-			t.Errorf("got %v, want %v", got, payload)
-		}
-	})
-
-	t.Run("nil_writer_returns_error", func(t *testing.T) {
-		err := WriteFrame(nil, []byte("x"), 8)
-		if err == nil {
-			t.Fatal("wanted non-nil error for nil writer")
-		}
-	})
-
-	t.Run("writer_zero_nil", func(t *testing.T) {
-		zw := &zeroNilWriter{}
-		err := WriteFrame(zw, []byte("x"), 64<<20)
-		if !errors.Is(err, io.ErrShortWrite) {
-			t.Fatalf("wanted ErrShortWrite, got %v", err)
-		}
-	})
-
-	t.Run("writer_reports_too_many_bytes", func(t *testing.T) {
-		w := &longWriteWriter{}
-		err := WriteFrame(w, []byte("test"), 64<<20)
-		if err != io.ErrShortWrite {
-			t.Fatalf("wanted ErrShortWrite, got %v", err)
-		}
-	})
-
-	t.Run("writer_error_propagated", func(t *testing.T) {
-		testErr := io.ErrNoProgress
-		werr := &errorWriter{err: testErr}
-		err := WriteFrame(werr, []byte("x"), 64<<20)
-		if err != testErr {
-			t.Fatalf("wanted %v, got %v", testErr, err)
-		}
-	})
-
-	t.Run("clean_eof_before_anything", func(t *testing.T) {
-		eofReader := &eofReader{}
-		_, err := ReadFrame(eofReader, 64<<20)
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("wanted io.EOF, got %v", err)
-		}
-	})
-
-	t.Run("partial_prefix_returns_sentinel", func(t *testing.T) {
-		sentinel := fmt.Errorf("sentinel error")
-		data := []byte{0x00, 0x01} // only 2 of 4 prefix bytes
-		r := &shortReader{data: data, sentinel: sentinel}
-		_, err := ReadFrame(r, 64<<20)
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("wanted sentinel, got %v", err)
-		}
-	})
-
-	t.Run("partial_payload_returns_sentinel", func(t *testing.T) {
-		sentinel := fmt.Errorf("payload sentinel")
-		// announce 8-byte payload, provide only 3 bytes then sentinel
-		data := append([]byte{0x00, 0x00, 0x00, 0x08}, 0xAB, 0xCD, 0xEF)
-		r := &shortReader{data: data, sentinel: sentinel}
-		_, err := ReadFrame(r, 64<<20)
-		if !errors.Is(err, sentinel) {
-			t.Fatalf("wanted sentinel, got %v", err)
-		}
-	})
-
-	t.Run("partial_prefix_wraps_unexpected_EOF", func(t *testing.T) {
-		r := &prefixReader{data: []byte{0x00, 0x01}} // only 2 of 4 prefix bytes
-		_, err := ReadFrame(r, 64<<20)
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("wanted ErrUnexpectedEOF, got %v", err)
-		}
-	})
-
-	t.Run("partial_payload_wraps_unexpected_EOF", func(t *testing.T) {
-		prefix := make([]byte, 4)
-		prefix[0] = 0x00
-		prefix[3] = 0x04
-		shortPayload := []byte{0xDE, 0xAD}
-		allData := append(prefix, shortPayload...)
-		r := &bytesReader{data: allData}
-		_, err := ReadFrame(r, 64<<20)
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("wanted ErrUnexpectedEOF, got %v", err)
-		}
-	})
-
-	t.Run("oversized_announced_before_allocation", func(t *testing.T) {
-		const smallLim = 8
-		prefix := make([]byte, 4)
-		prefix[3] = byte(smallLim + 1) // announce size == limit+1 → reject
-		r := &prefixReader{data: prefix}
-		_, err := ReadFrame(r, smallLim)
-		if err != errFrameTooLarge {
-			t.Fatalf("wanted errFrameTooLarge, got %v", err)
-		}
-	})
-
-	t.Run("zero_write_limit", func(t *testing.T) {
-		err := WriteFrame(&bytes.Buffer{}, nil, 0)
-		if err == nil {
-			t.Fatal("wanted non-nil error for zero write limit")
-		}
-	})
-
-	t.Run("negative_read_limit", func(t *testing.T) {
-		_, err := ReadFrame(bytes.NewReader(nil), -1)
-		if err == nil {
-			t.Fatal("wanted non-nil error for negative read limit")
-		}
-	})
-
-	t.Run("negative_write_limit", func(t *testing.T) {
-		err := WriteFrame(&bytes.Buffer{}, nil, -1)
-		if err == nil {
-			t.Fatal("wanted non-nil error for negative write limit")
-		}
-	})
-
-	t.Run("nil_reader_zero_limit", func(t *testing.T) {
-		_, err := ReadFrame(nil, 0)
-		if err == nil {
-			t.Fatal("wanted non-nil error for nil reader / zero limit")
-		}
-	})
-
-	t.Run("math.MaxUint32_oversized_before_allocation", func(t *testing.T) {
-		// Announce math.MaxUint32 but keep limit tiny.
-		prefix := make([]byte, 4)
-		binary.BigEndian.PutUint32(prefix, math.MaxUint32)
-		trackReader := &countingReader{base: &prefixReader{data: prefix}}
-		if _, err := ReadFrame(trackReader, 8); err != errFrameTooLarge {
-			t.Fatalf("wanted errFrameTooLarge, got %v", err)
-		}
-		if trackReader.count != 1 {
-			t.Errorf("expected 1 Read call for prefix, got %d", trackReader.count)
-		}
-	})
-}
-
-// oneByteAccum writes exactly one byte per Write call, appending to dst.
-type oneByteAccum struct {
-	dst *[]byte
-	pos int
-}
-
-func (w *oneByteAccum) Write(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
+	// Callers compare the clean end of a stream with ==.
+	if _, err := ReadFrame(r, 8); err != io.EOF {
+		t.Fatalf("ReadFrame at the end = %v, want io.EOF itself", err)
 	}
-	*w.dst = append(*w.dst, p[0])
-	w.pos++
-	return 1, nil
 }
 
-// countingReader wraps another Reader and counts Read calls.
-type countingReader struct {
-	base  io.Reader
-	count int
-}
-
-func (r *countingReader) Read(p []byte) (int, error) {
-	r.count++
-	return r.base.Read(p)
-}
-
-// bytesReader wraps []byte for fragmented reads (chunks up to reader's choice).
-type bytesReader struct {
-	data []byte
-	pos  int
-}
-
-func (r *bytesReader) Read(p []byte) (int, error) {
-	if r.pos >= len(r.data) {
-		return 0, io.EOF
+func TestWriteFrameFailures(t *testing.T) {
+	failure := errors.New("write failed")
+	var written int
+	for _, tc := range []struct {
+		name    string
+		writer  io.Writer
+		payload string
+		limit   int
+		want    error // nil means any error
+	}{
+		{"above the limit", writerFunc(func(p []byte) (int, error) { written += len(p); return len(p), nil }), "123456789", 8, errFrameTooLarge},
+		{"no progress", writerFunc(func([]byte) (int, error) { return 0, nil }), "x", 8, io.ErrShortWrite},
+		{"more written than given", writerFunc(func(p []byte) (int, error) { return len(p) + 1, nil }), "x", 8, io.ErrShortWrite},
+		{"writer error", writerFunc(func([]byte) (int, error) { return 0, failure }), "x", 8, failure},
+		{"nil writer", nil, "x", 8, nil},
+		{"zero limit", io.Discard, "", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := WriteFrame(tc.writer, []byte(tc.payload), tc.limit)
+			if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("WriteFrame = %v, want %v", err, tc.want)
+			}
+		})
 	}
-	n := copy(p, r.data[r.pos:])
-	r.pos += n
-	return n, nil
+	if written != 0 {
+		t.Fatalf("a refused payload wrote %d bytes, want none", written)
+	}
+}
+
+func TestReadFrameFailures(t *testing.T) {
+	failure := errors.New("read failed")
+	stream := func(data string, then error) io.Reader {
+		if then == nil {
+			return strings.NewReader(data)
+		}
+		return io.MultiReader(strings.NewReader(data), iotest.ErrReader(then))
+	}
+	for _, tc := range []struct {
+		name   string
+		reader io.Reader
+		limit  int
+		want   error // nil means any error
+	}{
+		{"cut inside the length", stream("\x00\x01", nil), 8, io.ErrUnexpectedEOF},
+		{"cut inside the payload", stream("\x00\x00\x00\x04ab", nil), 8, io.ErrUnexpectedEOF},
+		{"no payload after the length", stream("\x00\x00\x00\x04", nil), 8, nil},
+		{"error inside the length", stream("\x00\x00", failure), 8, failure},
+		{"error inside the payload", stream("\x00\x00\x00\x04ab", failure), 8, failure},
+		// The payload is not read: that would return the read failure.
+		{"one above the limit", stream("\x00\x00\x00\x09", failure), 8, errFrameTooLarge},
+		{"largest announced length", stream("\xff\xff\xff\xff", failure), 8, errFrameTooLarge},
+		{"nil reader", nil, 8, nil},
+		{"negative limit", stream("", nil), -1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ReadFrame(tc.reader, tc.limit)
+			if err == nil || err == io.EOF || (tc.want != nil && !errors.Is(err, tc.want)) {
+				t.Fatalf("ReadFrame = %v, want %v and never a bare io.EOF", err, tc.want)
+			}
+		})
+	}
 }

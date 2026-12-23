@@ -3,87 +3,110 @@
 package snapshot
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
-	"time"
 
-	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
+	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// TestListRunsNonTerminalDeadSupervisorIsInterrupted requires that a
-// non-terminal snapshot whose supervisor is provably dead lists as
-// interrupted, by the same liveness answer runlog.List uses.
-func TestListRunsNonTerminalDeadSupervisorIsInterrupted(t *testing.T) {
-	root := t.TempDir()
-	pid, createTime := startAndStopProcess(t)
-	acceptedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	snap, err := New(Acceptance{
-		RunID:            "20260901T120000Z-2",
-		AcceptedAt:       acceptedAt,
-		Workspace:        "/test-workspace",
-		Supervisor:       ProcessIdentity{PID: pid, CreateTime: createTime},
-		Tasks:            []run.Task{{Prompt: "task", Model: "acme/a", ThinkingLevel: pi.ThinkingLow}},
-		ExecutionTimeout: time.Minute,
-	})
+// deadProcess returns the identity a process had before it was killed.
+func deadProcess(t *testing.T) ProcessIdentity {
+	t.Helper()
+	cmd := exec.Command("sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	identity, err := IdentifyProcess(cmd.Process.Pid)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("IdentifyProcess: %v", err)
 	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if err := createUnlockedSnapshot(store, snap); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	runs, err := ListRuns(root)
-	if err != nil {
-		t.Fatalf("ListRuns: %v", err)
-	}
-	if len(runs) != 1 {
-		t.Fatalf("runs = %+v, want one entry", runs)
-	}
-	if runs[0].Outcome != "interrupted" {
-		t.Fatalf("outcome = %q, want interrupted", runs[0].Outcome)
-	}
+	return identity
 }
 
-// TestListRunsHeldOwnerLockIsRunningEvenWithDeadPid requires that a held
-// owner lock lists the run as running although its recorded supervisor pid
-// is gone, and that the entry's path is the run directory.
-func TestListRunsHeldOwnerLockIsRunningEvenWithDeadPid(t *testing.T) {
-	root := t.TempDir()
-	pid, createTime := startAndStopProcess(t)
-	runID := storeLiveSnapshot(t, root, ProcessIdentity{PID: pid, CreateTime: createTime})
-	runDir := filepath.Join(root, runID)
-	holdOwnerLock(t, runDir)
-
-	runs, err := ListRuns(root)
+func TestListRuns(t *testing.T) {
+	live, err := IdentifyProcess(os.Getpid())
 	if err != nil {
-		t.Fatalf("ListRuns: %v", err)
+		t.Fatalf("IdentifyProcess: %v", err)
 	}
-	if len(runs) != 1 || runs[0].Outcome != "running" {
-		t.Fatalf("runs = %+v, want one running entry", runs)
-	}
-	if runs[0].Path != runDir {
-		t.Fatalf("path = %q, want the run directory %q", runs[0].Path, runDir)
-	}
-}
-
-// TestListRunsFreeOwnerLockIsInterruptedEvenWithLivePid requires that a free
-// owner lock lists the run as interrupted although its recorded supervisor
-// pid is alive.
-func TestListRunsFreeOwnerLockIsInterruptedEvenWithLivePid(t *testing.T) {
+	dead := deadProcess(t)
 	root := t.TempDir()
-	runID := storeLiveSnapshot(t, root, liveIdentity(t))
-	leaveOwnerLockFree(t, filepath.Join(root, runID))
+	store := newStore(t, root)
 
-	runs, err := ListRuns(root)
-	if err != nil {
-		t.Fatalf("ListRuns: %v", err)
+	if got, err := ListRuns(filepath.Join(root, "missing")); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("ListRuns of a missing root = %#v, %v, want an empty list", got, err)
 	}
-	if len(runs) != 1 || runs[0].Outcome != "interrupted" {
-		t.Fatalf("runs = %+v, want one interrupted entry", runs)
+
+	// Entries are listed newest first whatever order they were made in.
+	var want []runlog.Run
+	add := func(hour string, supervisor ProcessIdentity, lock, outcome string, models ...string) {
+		runID := "20260901T" + hour + "0000Z-1"
+		a := acceptance()
+		a.RunID, a.Supervisor, a.Tasks = runID, supervisor, nil
+		if a.AcceptedAt, err = runlog.ParseRunID(runID); err != nil {
+			t.Fatal(err)
+		}
+		for _, model := range models {
+			a.Tasks = append(a.Tasks, run.Task{Prompt: "task", Model: model})
+		}
+		snap, err := New(a)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if outcome == "completed" {
+			snap = completed(t, snap)
+		}
+		runDir := filepath.Join(root, runID)
+		held, err := store.Create(snap)
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		switch lock {
+		case "held":
+			t.Cleanup(func() { held.Close() })
+		case "free":
+			held.Close()
+		case "none": // as written before runs had an owner lock
+			held.Close()
+			if err := os.Remove(filepath.Join(runDir, runlog.OwnerLockName)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		distinct := []string{models[0]}
+		if len(models) > 1 {
+			distinct = append(distinct, models[1])
+		}
+		want = append(want, runlog.Run{RunID: runID, StartedAt: "2026-09-01T" + hour + ":00:00Z",
+			Workspace: "/ws", Tasks: len(models), Models: distinct, Outcome: outcome, Path: runDir})
+	}
+	add("17", dead, "free", "completed", "acme/a", "acme/b", "acme/a")
+	add("16", dead, "held", "running", "acme/a")
+	add("15", live, "free", "interrupted", "acme/a")
+	add("14", dead, "none", "interrupted", "acme/a")
+	add("13", live, "none", "running", "acme/a")
+
+	unreadable := "20260901T120000Z-1"
+	plantSnapshot(t, root, unreadable, []byte("not a snapshot"))
+	want = append(want, runlog.Run{RunID: unreadable, Models: []string{}, Outcome: "unknown", Path: filepath.Join(root, unreadable)})
+
+	// Only directories named by a run id are runs.
+	if err := os.Mkdir(filepath.Join(root, "not-a-run-id"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"reported.json", "20260901T110000Z-1.jsonl", "20260901T100000Z-1"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got, err := ListRuns(root); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListRuns = %+v, %v\nwant %+v", got, err, want)
 	}
 }

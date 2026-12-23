@@ -13,75 +13,90 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 )
 
-// roleProcessExitCanary makes an echoing child exit with code 95.
-var roleProcessExitCanary = []byte("__role_process_test_exit__")
+// A supervisor child that reads exitFrame exits with exitCode and no answer.
+var exitFrame = []byte("exit")
 
-// A worker-host child with workerHostStuckEnv set ignores its pipes and lives
-// until it is killed. It records its pid in workerHostStuckPIDFileEnv.
-const (
-	workerHostStuckEnv        = "PI_WORKER_ROLEPROC_TEST_STUCK"
-	workerHostStuckPIDFileEnv = "PI_WORKER_ROLEPROC_TEST_STUCK_PIDFILE"
-)
+const exitCode = 95
+
+// A child with stuckEnv set ignores its pipes, so only a signal ends it early.
+// Its own exit bounds the orphan a killed test binary would leave behind.
+const stuckEnv = "PI_WORKER_ROLEPROC_TEST_STUCK"
 
 // TestMain plays the role child when the binary is started with a role token.
 // A supervisor child echoes frames. A worker-host child waits for its owner to
 // close the ownership pipe.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 {
-		if r := Role(os.Args[1]); r == Supervisor || r == WorkerHost {
-			os.Exit(runTestChild(r))
-		}
+	if len(os.Args) == 2 && Role(os.Args[1]).valid() {
+		os.Exit(runTestChild(Role(os.Args[1])))
 	}
 	os.Exit(m.Run())
 }
 
 func runTestChild(r Role) int {
-	pipes, err := OpenChild(r)
+	if os.Getenv(stuckEnv) != "" {
+		time.Sleep(2 * time.Minute)
+		return 0
+	}
+	child, err := OpenChild(r)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "OpenChild: %v\n", err)
+		fmt.Fprintln(os.Stderr, err)
 		return 91
 	}
-	defer pipes.Close()
+	defer child.Close()
 	// An exec after this one must not inherit the transport ends.
-	if err := bgtest.CheckCloexec(pipes.Request, pipes.Response, pipes.Ownership); err != nil {
-		fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
+	if err := bgtest.CheckCloexec(child.Request, child.Response, child.Ownership); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 96
 	}
-	if r == Supervisor {
-		return echoFrames(pipes)
-	}
-	if os.Getenv(workerHostStuckEnv) != "" {
-		_ = os.WriteFile(os.Getenv(workerHostStuckPIDFileEnv), fmt.Appendf(nil, "%d", os.Getpid()), 0o600)
-		// A bare select {} would trip the runtime's deadlock detector.
-		for {
-			time.Sleep(24 * time.Hour)
+	if r == WorkerHost {
+		if n, err := child.Ownership.Read(make([]byte, 1)); n != 0 || err != io.EOF {
+			return 98
 		}
-	}
-	switch n, err := pipes.Ownership.Read(make([]byte, 1)); {
-	case n == 0 && err == io.EOF:
 		return 0
-	case n > 0:
-		return 97 // the ownership pipe carries no bytes
-	default:
-		return 98
 	}
-}
-
-func echoFrames(pipes *Child) int {
 	for {
-		payload, err := ReadFrame(pipes.Request, FrameLimit)
+		payload, err := ReadFrame(child.Request, FrameLimit)
 		switch {
 		case err == io.EOF:
 			return 0
 		case err != nil:
-			fmt.Fprintf(os.Stderr, "ReadFrame: %v\n", err)
 			return 92
-		case bytes.Equal(payload, roleProcessExitCanary):
-			return 95
+		case bytes.Equal(payload, exitFrame):
+			return exitCode
 		}
-		if err := WriteFrame(pipes.Response, payload, FrameLimit); err != nil {
-			fmt.Fprintf(os.Stderr, "WriteFrame: %v\n", err)
+		if err := WriteFrame(child.Response, payload, FrameLimit); err != nil {
 			return 93
 		}
+	}
+}
+
+func testExecutable(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	return exe
+}
+
+// startChild runs this test binary in role r and closes it at cleanup.
+func startChild(t *testing.T, r Role) *Process {
+	t.Helper()
+	p, err := Start(testExecutable(t), r)
+	if err != nil {
+		t.Fatalf("Start(%q): %v", r, err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	return p
+}
+
+func await(t *testing.T, ch <-chan error, what string) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not return", what)
+		return nil
 	}
 }

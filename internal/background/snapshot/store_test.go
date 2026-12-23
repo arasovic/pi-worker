@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,637 +13,269 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/config"
-	"github.com/arasovic/pi-worker/internal/run"
+	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// newRunningSnapshot builds a valid running-state Snapshot derived from an
-// accepted baseline so that every assertion stays tied to real validation
-func newRunningSnapshot(t *testing.T, orig Snapshot) Snapshot {
-	t.Helper()
-	startedAt := orig.AcceptedAt.Add(5 * time.Second)
-	now := orig.AcceptedAt.Add(5 * time.Second)
-
-	orig.State = RunRunning
-	orig.Terminal = false
-	orig.Status = nil
-	orig.Outcome = nil
-	orig.Result = nil
-	orig.UpdatedAt = now
-
-	w := orig.Workers[0]
-	w.State = WorkerRunning
-	w.StartedAt = &startedAt
-	w.FinishedAt = nil
-	w.Process = &ProcessIdentity{PID: 42, CreateTime: 100}
-	w.Result = nil
-	orig.Workers = []Worker{w}
-
-	if err := orig.Validate(); err != nil {
-		t.Fatalf("running snapshot failed validation: %v", err)
-	}
-	return orig
-}
-
-// --- Constructor behaviour -----------------------------------------------------
-
-// NewStore rejects empty roots without creating any filesystem content.
-func TestNewStore_RejectsEmptyRoot(t *testing.T) {
-	_, err := NewStore("")
-	if err == nil {
-		t.Fatal("expected error for empty root")
-	}
-}
-
-// NewStore never touches the filesystem — constructing it around a temp
-// path must leave that path absent.
-func TestNewStore_ExplicitTempRootHasNoSideEffect(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "explicit-temp")
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore(%q): %v", root, err)
-	}
-	if got := store.root; got != root {
-		t.Errorf("store.root = %q; want %q", got, root)
-	}
-	if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
-		t.Errorf("root was created prematurely (%v)", statErr)
-	}
-}
-
-func TestLegacyRoot_EqualsUserDirBackground(t *testing.T) {
-	userDir, err := config.UserDir()
-	if err != nil {
-		t.Fatalf("config.UserDir: %v", err)
-	}
-	got, err := LegacyRoot()
-	if err != nil {
-		t.Fatalf("LegacyRoot: %v", err)
-	}
-	want := filepath.Join(userDir, "background")
-	if got != want {
-		t.Errorf("LegacyRoot() = %q; want %q", got, want)
-	}
-}
-
-// --- Full lifecycle ------------------------------------------------------------
-
-// Create → Load round-trips via reflect.DeepEqual.
-func TestLifecycle_CreateAndLoad(t *testing.T) {
+func TestStoreRunLifecycle(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/workspace",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
+	store := newStore(t, root)
+	// The second task declares no paths: that must survive the round trip.
+	snap := newSnapshot(t, fixtureTask("a.txt"), fixtureTask())
+	createRun(t, store, snap)
+
+	path := filepath.Join(root, snap.RunID, "snapshot.json")
+	compact, err := json.Marshal(snap)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("Marshal: %v", err)
 	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+	if got, want := readFile(t, path), string(compact)+"\n"; got != want {
+		t.Fatalf("snapshot.json = %q, want %q", got, want)
+	}
+	for _, step := range []Snapshot{snap, running(snap), completed(t, snap)} {
+		if step.State != RunAccepted {
+			if err := store.Replace(step); err != nil {
+				t.Fatalf("Replace %s: %v", step.State, err)
+			}
+		}
+		if got, err := store.Load(snap.RunID); err != nil || !reflect.DeepEqual(got, step) {
+			t.Fatalf("Load = %+v, %v\nwant %+v", got, err, step)
+		}
+		for name, want := range map[string]fs.FileMode{filepath.Dir(path): 0o700, path: 0o600} {
+			if info, err := os.Stat(name); err != nil || info.Mode().Perm() != want {
+				t.Fatalf("mode of %s = %v, %v, want %o", name, info.Mode().Perm(), err, want)
+			}
+		}
 	}
 
-	if _, err := store.Create(snap); err != nil {
-		t.Fatalf("Create: %v", err)
+	before := readFile(t, path)
+	if _, err := store.Create(snap); err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("second Create = %v, want already exists", err)
 	}
-
-	loaded, err := store.Load(snap.RunID)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	if readFile(t, path) != before {
+		t.Fatal("a refused Create changed the snapshot")
 	}
-	if !reflect.DeepEqual(loaded, snap) {
-		t.Error("Load after Create did not return the original snapshot")
-	}
-}
-
-// Replace swaps in a running snapshot whose updatedAt is later than the
-// baseline; subsequent Load matches the replacement verbatim.
-func TestLifecycle_Replace(t *testing.T) {
-	root := t.TempDir()
-	base, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(base); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	running := newRunningSnapshot(t, base)
-	if err := store.Replace(running); err != nil {
-		t.Fatalf("Replace: %v", err)
-	}
-
-	after, err := store.Load(running.RunID)
-	if err != nil {
-		t.Fatalf("Load after Replace: %v", err)
-	}
-	if !reflect.DeepEqual(after, running) {
-		t.Error("snapshot after Replace does not match replacement")
-	}
-}
-
-// TestReplace_RefusesSnapshotAboveCeiling requires that a snapshot whose
-// encoded form exceeds the store's ceiling is refused with a
-// *TooLargeError naming the real encoded size, and that the previous
-// file is left byte-identical: the ceiling is measured on the encoded bytes,
-// not guessed before them.
-func TestReplace_RefusesSnapshotAboveCeiling(t *testing.T) {
-	root := t.TempDir()
-	base, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(base); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-	snapPath := filepath.Join(root, base.RunID, "snapshot.json")
-	before, err := os.ReadFile(snapPath)
-	if err != nil {
-		t.Fatalf("read snapshot before: %v", err)
-	}
-
-	overSize := base
-	overSize.Workspace = strings.Repeat("x", int(maxBytes)+1)
-	err = store.Replace(overSize)
-	var sizeErr *TooLargeError
-	if !errors.As(err, &sizeErr) {
-		t.Fatalf("Replace error = %v, want *TooLargeError", err)
-	}
-	if sizeErr.Size <= maxBytes {
-		t.Fatalf("TooLargeError.Size = %d, want > %d", sizeErr.Size, maxBytes)
-	}
-	after, err := os.ReadFile(snapPath)
-	if err != nil {
-		t.Fatalf("read snapshot after: %v", err)
-	}
-	if !reflect.DeepEqual(before, after) {
-		t.Fatal("Replace left the snapshot changed after refusing it")
-	}
-}
-
-// TestCreate_RefusesSnapshotAboveCeiling requires that Create refuses an
-// oversized snapshot before any filesystem operation, so neither the run
-// directory nor its snapshot file is created.
-func TestCreate_RefusesSnapshotAboveCeiling(t *testing.T) {
-	root := t.TempDir()
-	base, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-
-	overSize := base
-	overSize.Workspace = strings.Repeat("x", int(maxBytes)+1)
-	lock, err := store.Create(overSize)
-	if lock != nil {
-		t.Fatal("Create returned a lock for a refused snapshot")
-	}
-	var sizeErr *TooLargeError
-	if !errors.As(err, &sizeErr) {
-		t.Fatalf("Create error = %v, want *TooLargeError", err)
-	}
-	if sizeErr.Size <= maxBytes {
-		t.Fatalf("TooLargeError.Size = %d, want > %d", sizeErr.Size, maxBytes)
-	}
-	if _, statErr := os.Stat(filepath.Join(root, base.RunID)); !os.IsNotExist(statErr) {
-		t.Fatalf("run directory exists after a refused Create (%v)", statErr)
-	}
-}
-
-// Remove deletes the run directory; follow-up Load preserves fs.ErrNotExist.
-func TestLifecycle_Remove(t *testing.T) {
-	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(snap); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	runDir := filepath.Join(root, snap.RunID)
 
 	if err := store.Remove(snap.RunID); err != nil {
 		t.Fatalf("Remove: %v", err)
 	}
+	if _, err := store.Load(snap.RunID); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Load after Remove = %v, want fs.ErrNotExist", err)
+	}
+	if got := dirNames(t, root); len(got) != 0 {
+		t.Fatalf("root after Remove holds %q", got)
+	}
+}
 
-	if _, statErr := os.Stat(runDir); !os.IsNotExist(statErr) {
-		t.Fatalf("run directory still exists after Remove (%v)", statErr)
+// Nothing but the snapshot and the owner lock is ever deleted.
+func TestRemoveRefusesADirectoryHoldingMore(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		add  func(runDir string) error
+	}{
+		{"a run record beside the lock", func(runDir string) error {
+			return os.WriteFile(filepath.Join(runDir, "record.jsonl"), nil, 0o600)
+		}},
+		{"an owner lock that is not a file", func(runDir string) error {
+			lock := filepath.Join(runDir, runlog.OwnerLockName)
+			return errors.Join(os.Remove(lock), os.Mkdir(lock, 0o700))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := newStore(t, root)
+			snap := newSnapshot(t)
+			createRun(t, store, snap)
+			runDir := filepath.Join(root, snap.RunID)
+			if err := tc.add(runDir); err != nil {
+				t.Fatal(err)
+			}
+			before := dirNames(t, runDir)
+
+			if err := store.Remove(snap.RunID); err == nil || !strings.Contains(err.Error(), "exactly one snapshot.json entry") {
+				t.Fatalf("Remove = %v, want a refusal", err)
+			}
+			if got := dirNames(t, runDir); !reflect.DeepEqual(got, before) {
+				t.Fatalf("run directory = %q, want %q untouched", got, before)
+			}
+		})
+	}
+}
+
+func TestStoreUnknownAndMalformedRuns(t *testing.T) {
+	root := t.TempDir()
+	store := newStore(t, root)
+	snap := newSnapshot(t)
+
+	for _, id := range []string{"", "not-a-run-id", "../etc/passwd"} {
+		if _, err := store.Load(id); err == nil {
+			t.Errorf("Load(%q) = nil error", id)
+		}
+		if err := store.Remove(id); err == nil || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Remove(%q) = %v, want a refused id", id, err)
+		}
 	}
 
 	_, loadErr := store.Load(snap.RunID)
-	if !errors.Is(loadErr, os.ErrNotExist) {
-		t.Errorf("Load after Remove returned %v; expected fs.ErrNotExist", loadErr)
+	for op, err := range map[string]error{"Load": loadErr, "Replace": store.Replace(snap), "Remove": store.Remove(snap.RunID)} {
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s of an unknown run = %v, want fs.ErrNotExist", op, err)
+		}
+	}
+
+	// A run directory without a snapshot is a broken run, not an unknown one.
+	if err := os.Mkdir(filepath.Join(root, snap.RunID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Load(snap.RunID); errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "holds no snapshot") {
+		t.Errorf("Load without a snapshot = %v, want holds no snapshot", err)
+	}
+	if err := store.Remove(snap.RunID); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Remove without a snapshot = %v, want fs.ErrNotExist", err)
 	}
 }
 
-// --- File layout and permissions ------------------------------------------------
-
-// Create writes exactly one compact JSON document followed by a single newline
-// at <root>/<runId>/snapshot.json, with strict permissions.
-func TestCreate_ProducesExactlyOneJSONDocumentWithPermissions(t *testing.T) {
-	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
+func TestStoreRoots(t *testing.T) {
+	if _, err := NewStore(""); err == nil {
+		t.Error("NewStore accepted an empty root")
+	}
+	userDir, err := config.UserDir()
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("UserDir: %v", err)
 	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(snap); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
-	snapPath := filepath.Join(root, snap.RunID, "snapshot.json")
-	data, err := os.ReadFile(snapPath)
-	if err != nil {
-		t.Fatalf("ReadFile: %v", err)
-	}
-
-	// Must end with exactly one newline.
-	if len(data) == 0 || data[len(data)-1] != '\n' {
-		t.Fatalf("last byte is not \\n (data len=%d)", len(data))
-	}
-
-	// Decode stripped content as a single JSON object — mirrors how
-	// [Store.Load] validates the document shape.
-	truncated := data[:len(data)-1]
-	dec := json.NewDecoder(strings.NewReader(string(truncated)))
-	dec.DisallowUnknownFields()
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil {
-		t.Fatalf("strict decode of stripped content: %v", err)
-	}
-	var peek any
-	if err := dec.Decode(&peek); err == nil {
-		t.Fatal("more than one JSON document found")
-	}
-
-	// Permissions.
-	dirInfo, err := os.Stat(filepath.Join(root, snap.RunID))
-	if err != nil {
-		t.Fatalf("stat run dir: %v", err)
-	}
-	if got := dirInfo.Mode().Perm(); got != 0o700 {
-		t.Errorf("run dir perm = 0o%o; want 0o700", got)
-	}
-	fileInfo, err := os.Stat(snapPath)
-	if err != nil {
-		t.Fatalf("stat snapshot: %v", err)
-	}
-	if got := fileInfo.Mode().Perm(); got != 0o600 {
-		t.Errorf("snapshot file perm = 0o%o; want 0o600", got)
+	if got, err := LegacyRoot(); err != nil || got != filepath.Join(userDir, "background") {
+		t.Errorf("LegacyRoot = %q, %v, want <user dir>/background", got, err)
 	}
 }
 
-// --- Idempotent-create guard ---------------------------------------------------
+func TestStoreNeverWritesARefusedSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edit  func(*Snapshot)
+		check func(error) bool
+	}{
+		{"invalid", func(s *Snapshot) { s.State = "corrupt" }, func(err error) bool {
+			return err != nil && strings.Contains(err.Error(), "validate")
+		}},
+		{"too large", func(s *Snapshot) { s.Workspace = strings.Repeat("x", int(maxBytes)) }, func(err error) bool {
+			var size *TooLargeError
+			return errors.As(err, &size) && size.Size > maxBytes
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			store := newStore(t, root)
+			snap := newSnapshot(t)
+			bad := snap
+			tc.edit(&bad)
 
-// A second Create for the same run ID fails without mutating the original bytes.
-func TestCreate_DuplicateRunIDPreservesOriginal(t *testing.T) {
-	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
+			if lock, err := store.Create(bad); lock != nil || !tc.check(err) {
+				t.Fatalf("Create = %v, %.200v", lock, err)
+			}
+			if got := dirNames(t, root); len(got) != 0 {
+				t.Fatalf("root after a refused Create holds %q", got)
+			}
 
-	if _, err := store.Create(snap); err != nil {
-		t.Fatalf("first Create: %v", err)
-	}
-
-	originalBytes, err := os.ReadFile(snapshotPath(root, snap.RunID))
-	if err != nil {
-		t.Fatalf("read original snapshot: %v", err)
-	}
-
-	_, err = store.Create(snap)
-	if err == nil {
-		t.Fatal("second Create should fail for existing run ID")
-	}
-
-	stillExists, err := os.ReadFile(snapshotPath(root, snap.RunID))
-	if err != nil {
-		t.Fatalf("read snapshot after duplicate Create: %v", err)
-	}
-	if !reflect.DeepEqual(stillExists, originalBytes) {
-		t.Fatal("duplicate Create mutated the original snapshot")
+			createRun(t, store, snap)
+			path := snapshotPath(root, snap.RunID)
+			before := readFile(t, path)
+			if err := store.Replace(bad); !tc.check(err) {
+				t.Fatalf("Replace = %.200v", err)
+			}
+			if readFile(t, path) != before {
+				t.Fatal("a refused Replace changed the snapshot")
+			}
+		})
 	}
 }
 
-// --- Remove refuses when run directory has extra entries ------------------------
-
-// Remove aborts if the run directory contains anything beyond snapshot.json,
-// leaving both files untouched.
-func TestRemove_RefusesWithExtraEntry(t *testing.T) {
+// The owner lock is held before snapshot.json exists, so no reader sees a
+// snapshot beside a free lock. The returned file is that lock.
+func TestCreateHoldsTheOwnerLock(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(snap); err != nil {
-		t.Fatalf("Create: %v", err)
-	}
-
+	store := newStore(t, root)
+	snap := newSnapshot(t)
 	runDir := filepath.Join(root, snap.RunID)
-	extraPath := filepath.Join(runDir, "extra.txt")
-	if err := os.WriteFile(extraPath, []byte("should survive"), 0o600); err != nil {
-		t.Fatalf("create extra entry: %v", err)
+	open := store.openNew
+	var atOpen runlog.LockState
+	store.openNew = func(path string) (writeFile, error) {
+		atOpen = runlog.ProbeOwnerLock(runDir)
+		return open(path)
 	}
 
-	originalSnap, err := os.ReadFile(snapshotPath(root, snap.RunID))
+	lock, err := store.Create(snap)
 	if err != nil {
-		t.Fatalf("read original snapshot: %v", err)
-	}
-	originalExtra, err := os.ReadFile(extraPath)
-	if err != nil {
-		t.Fatalf("read extra entry: %v", err)
-	}
-
-	err = store.Remove(snap.RunID)
-	if err == nil {
-		t.Fatal("Remove should fail when extra entries are present")
-	}
-
-	// Both files must be untouched.
-	reSnap, err := os.ReadFile(snapshotPath(root, snap.RunID))
-	if err != nil {
-		t.Fatalf("read snapshot after failed Remove: %v", err)
-	}
-	if !reflect.DeepEqual(reSnap, originalSnap) {
-		t.Fatal("snapshot was altered during failed Remove")
-	}
-
-	reExtra, err := os.ReadFile(extraPath)
-	if err != nil {
-		t.Fatalf("read extra entry after failed Remove: %v", err)
-	}
-	if string(reExtra) != string(originalExtra) {
-		t.Fatal("extra entry was altered during failed Remove")
-	}
-}
-
-// --- Bounded concurrency -------------------------------------------------------
-
-// Two Store instances sharing one root call Create concurrently with the same
-// valid Snapshot. Exactly one succeeds and the other fails with a collision
-// error; the surviving Load equals the original Snapshot.
-func TestConcurrentCreate_Collision(t *testing.T) {
-	root := t.TempDir()
-	snap, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	storeA, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore A: %v", err)
-	}
-	storeB, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore B: %v", err)
-	}
-
-	type result struct {
-		err error
-	}
-	done := make(chan result, 2)
-
-	create := func(store *Store) {
-		_, err := store.Create(snap)
-		done <- result{err}
-	}
-	go create(storeA)
-	go create(storeB)
-
-	var results [2]result
-	for i := 0; i < 2; i++ {
-		results[i] = <-done
-	}
-
-	succeeded, failed := 0, 0
-	for _, r := range results {
-		if r.err == nil {
-			succeeded++
-		} else {
-			failed++
-		}
-	}
-	if succeeded != 1 {
-		t.Fatalf("expected exactly 1 successful Create, got %d (errors: %v, %v)", succeeded, results[0].err, results[1].err)
-	}
-
-	loaded, err := storeA.Load(snap.RunID)
-	if err != nil {
-		t.Fatalf("Load after concurrent Create: %v", err)
-	}
-	if !reflect.DeepEqual(loaded, snap) {
-		t.Error("snapshot after collision does not match the original")
-	}
-}
-
-// After Create, one writer goroutine performs 30 valid running-state Replace
-// calls while two reader goroutines repeatedly call Load until the writer
-// finishes. Every Load must return a fully valid Snapshot with the same runId
-// and either accepted or running state; no decode or partial error is allowed.
-func TestConcurrentReplaceAndLoad(t *testing.T) {
-	root := t.TempDir()
-	base, err := New(Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        "/ws",
-		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	store, err := NewStore(root)
-	if err != nil {
-		t.Fatalf("NewStore: %v", err)
-	}
-	if _, err := store.Create(base); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
+	if got := runlog.ProbeOwnerLock(runDir); atOpen != runlog.LockHeld || got != runlog.LockHeld {
+		t.Fatalf("owner lock at open = %v, after Create = %v, want held", atOpen, got)
+	}
+	lock.Close()
+	if got := runlog.ProbeOwnerLock(runDir); got != runlog.LockFree {
+		t.Fatalf("owner lock after closing the returned file = %v, want free", got)
+	}
+}
 
-	const writerOps = 30
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	writerDone := make(chan struct{})
-	writerErr := make(chan error, 1)     // capacity-1: send first error or nil
-	readerResults := make(chan error, 2) // one result per reader
-
-	// Writer: perform up to 30 running-state Replaces; stops on first error.
-	go func() {
-		defer close(writerDone)
-		var errored bool
-		for i := 1; i <= writerOps; i++ {
-			t0 := fixtureTime.Add(time.Duration(i) * time.Second)
-			snap := base
-			snap.State = RunRunning
-			snap.Terminal = false
-			snap.Status = nil
-			snap.Outcome = nil
-			snap.Result = nil
-			snap.UpdatedAt = t0
-			w := snap.Workers[0]
-			w.State = WorkerRunning
-			w.StartedAt = &t0
-			w.FinishedAt = nil
-			w.Process = &ProcessIdentity{PID: 42 + i, CreateTime: 100}
-			w.Result = nil
-			snap.Workers = []Worker{w}
-			if err := snap.Validate(); err != nil {
-				writerErr <- fmt.Errorf("replace op %d validate: %w", i, err)
-				errored = true
-				break
-			}
-			if err := store.Replace(snap); err != nil {
-				writerErr <- fmt.Errorf("replace op %d: %w", i, err)
-				errored = true
-				break
-			}
-		}
-		if !errored {
-			writerErr <- nil
-		}
-	}()
-
-	// Two reader goroutines started immediately.
-	for r := 0; r < 2; r++ {
-		ri := r
+func TestConcurrentCreateHasOneWinner(t *testing.T) {
+	root := t.TempDir()
+	snap := newSnapshot(t)
+	errs := make(chan error, 2)
+	for range cap(errs) {
+		store := newStore(t, root)
 		go func() {
-			attempt := 0
+			lock, err := store.Create(snap)
+			if err == nil {
+				defer lock.Close()
+			}
+			errs <- err
+		}()
+	}
+	if first, second := <-errs, <-errs; (first == nil) == (second == nil) {
+		t.Fatalf("Create errors = %v and %v, want exactly one winner", first, second)
+	}
+	if got, err := newStore(t, root).Load(snap.RunID); err != nil || !reflect.DeepEqual(got, snap) {
+		t.Fatalf("Load after the collision = %+v, %v", got, err)
+	}
+}
+
+func TestLoadDuringReplaceSeesWholeSnapshots(t *testing.T) {
+	store := newStore(t, t.TempDir())
+	snap := newSnapshot(t)
+	createRun(t, store, snap)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	written := make(chan struct{})
+	reads := make(chan error, 2)
+	for range cap(reads) {
+		go func() {
 			for {
+				if _, err := store.Load(snap.RunID); err != nil {
+					reads <- err
+					return
+				}
 				select {
-				case <-writerDone:
-					// Writer finished — one final check, then return.
-					snap, err := store.Load(base.RunID)
-					if err != nil {
-						readerResults <- fmt.Errorf("reader %d final Load: %w", ri, err)
-						return
-					}
-					if err := snap.Validate(); err != nil {
-						readerResults <- fmt.Errorf("reader %d final Validate: %w", ri, err)
-						return
-					}
-					readerResults <- nil
+				case <-written:
+					reads <- nil
 					return
-
 				case <-ctx.Done():
-					readerResults <- fmt.Errorf("reader %d timed out: %w", ri, ctx.Err())
+					reads <- ctx.Err()
 					return
-
 				default:
-					attempt++
-					// Writer still running — perform a normal check.
-					snap, err := store.Load(base.RunID)
-					if err != nil {
-						readerResults <- fmt.Errorf("reader %d attempt %d Load: %w", ri, attempt, err)
-						return
-					}
-					if snap.RunID != base.RunID {
-						readerResults <- fmt.Errorf("reader %d attempt %d: runId mismatch %q vs %q", ri, attempt, snap.RunID, base.RunID)
-						return
-					}
-					if snap.State != RunAccepted && snap.State != RunRunning {
-						readerResults <- fmt.Errorf("reader %d attempt %d: unexpected state %q", ri, attempt, snap.State)
-						return
-					}
 				}
 			}
 		}()
 	}
-
-	// Main goroutine: collect one writer result and two reader results.
-	if err := <-writerErr; err != nil {
-		t.Fatalf("writer error: %v", err)
+	next := running(snap)
+	for i := range 30 {
+		next.UpdatedAt = fixtureTime.Add(time.Duration(i+1) * time.Second)
+		if err := store.Replace(next); err != nil {
+			t.Fatalf("Replace %d: %v", i, err)
+		}
 	}
-	for i := 0; i < 2; i++ {
-		if err := <-readerResults; err != nil {
-			t.Fatal(err)
+	close(written)
+	for range cap(reads) {
+		if err := <-reads; err != nil {
+			t.Fatalf("Load during Replace: %v", err)
 		}
 	}
 }

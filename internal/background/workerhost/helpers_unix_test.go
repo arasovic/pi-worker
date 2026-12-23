@@ -3,6 +3,7 @@
 package workerhost
 
 import (
+	"encoding/json"
 	"os"
 	"runtime"
 	"testing"
@@ -11,199 +12,160 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
-	"github.com/shirou/gopsutil/v4/process"
+	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
-// countStrings counts occurrences of want in values.
-func countStrings(values []string, want string) int {
-	n := 0
-	for _, value := range values {
-		if value == want {
-			n++
-		}
+// runTimeout bounds one worker run: a hung run fails fast.
+const runTimeout = 30 * time.Second
+
+const retryWarning = "startup succeeded on attempt 2/3 after unavailable startup failure"
+
+// retryOnce makes Pi's first model listing fail, so that the worker starts it
+// a second time.
+func retryOnce(s *script.Script) {
+	if s.TriggerSequences == nil {
+		s.TriggerSequences = map[string][][]script.Step{}
 	}
-	return n
+	s.TriggerSequences["get_available_models"] = [][]script.Step{
+		{{Response: &script.Response{Success: false, Error: "temporary catalog outage"}}},
+		{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}}},
+	}
 }
 
-// fixture is one exchange over real pipes, seen from the parent. The handler
-// takes the child ends in pipes.
-type fixture struct {
-	pipes           *roleproc.Child
-	server          *server  // the handler startServer runs
-	requestWriter   *os.File // parent -> host
-	responseReader  *os.File // host -> parent
-	ownershipWriter *os.File // parent -> host
-	childFinished   <-chan struct{}
-}
-
-// newFixture creates one pipe per direction.
-func newFixture(t *testing.T) *fixture {
+func testExe(t *testing.T) string {
 	t.Helper()
-	requestReader, requestWriter, err := os.Pipe()
+	exe, err := os.Executable()
 	if err != nil {
-		t.Fatalf("create request pipe: %v", err)
+		t.Fatalf("os.Executable: %v", err)
 	}
-	responseReader, responseWriter, err := os.Pipe()
-	if err != nil {
-		requestReader.Close()
-		requestWriter.Close()
-		t.Fatalf("create response pipe: %v", err)
-	}
-	ownershipReader, ownershipWriter, err := os.Pipe()
-	if err != nil {
-		requestReader.Close()
-		requestWriter.Close()
-		responseReader.Close()
-		responseWriter.Close()
-		t.Fatalf("create ownership pipe: %v", err)
-	}
-	fx := &fixture{
-		pipes: &roleproc.Child{
-			Request:   requestReader,
-			Response:  responseWriter,
-			Ownership: ownershipReader,
-		},
-		requestWriter:   requestWriter,
-		responseReader:  responseReader,
-		ownershipWriter: ownershipWriter,
-	}
-	fx.server = newServer(fx.pipes)
-	t.Cleanup(fx.close)
-	return fx
+	return exe
 }
 
-// close closes every end still open. It first waits, bounded, for a started
-// handler, so that it does not race the handler's own close. Leak checks call it
-// before they count descriptors.
-func (fx *fixture) close() {
-	if fx.childFinished != nil {
-		select {
-		case <-fx.childFinished:
-		case <-time.After(10 * time.Second):
-			// The handler is stuck; the test is already failing. Never
-			// touch the pipes the handler still owns.
-			fx.pipes = nil
+// servingAdapter returns an adapter whose hosts run Serve against the fake Pi.
+func servingAdapter(t *testing.T) *Adapter {
+	t.Helper()
+	t.Setenv(modeEnv, "serve")
+	return NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: bgtest.FakePi(t)})
+}
+
+func adapterRequest(workspace string) pi.WorkerRequest {
+	return pi.WorkerRequest{Model: "acme/m-1", Prompt: "run the focused task", Workspace: workspace, WorkerID: 1}
+}
+
+// hostRequest is a request the fake Pi can run.
+func hostRequest(t *testing.T) request {
+	t.Helper()
+	req := validRequest()
+	req.workspace = t.TempDir()
+	req.piExecutable = bgtest.FakePi(t)
+	return req
+}
+
+// served is a handler running in this process, seen from the parent.
+type served struct {
+	server    *server
+	request   *os.File // parent -> host
+	response  *os.File // host -> parent
+	ownership *os.File // parent -> host
+	done      chan error
+	result    pi.WorkerResult // valid once done delivered
+}
+
+// newServed opens the three pipes. The handler starts with start.
+func newServed(t *testing.T) *served {
+	t.Helper()
+	open := func() (*os.File, *os.File) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("pipe: %v", err)
 		}
+		t.Cleanup(func() { r.Close(); w.Close() })
+		return r, w
 	}
-	if fx.pipes != nil {
-		if fx.pipes.Request != nil {
-			fx.pipes.Request.Close()
-		}
-		if fx.pipes.Response != nil {
-			fx.pipes.Response.Close()
-		}
-		if fx.pipes.Ownership != nil {
-			fx.pipes.Ownership.Close()
-		}
-	}
-	if fx.requestWriter != nil {
-		fx.requestWriter.Close()
-	}
-	if fx.responseReader != nil {
-		fx.responseReader.Close()
-	}
-	if fx.ownershipWriter != nil {
-		fx.ownershipWriter.Close()
+	requestReader, requestWriter := open()
+	responseReader, responseWriter := open()
+	ownershipReader, ownershipWriter := open()
+	return &served{
+		server:    newServer(&roleproc.Child{Request: requestReader, Response: responseWriter, Ownership: ownershipReader}),
+		request:   requestWriter,
+		response:  responseReader,
+		ownership: ownershipWriter,
+		done:      make(chan error, 1),
 	}
 }
 
-// serveOutcome is what one serve call returned.
-type serveOutcome struct {
-	result pi.WorkerResult
-	err    error
-}
-
-// startServer runs the handler on its own goroutine.
-func startServer(fx *fixture) <-chan serveOutcome {
-	done := make(chan serveOutcome, 1)
-	finished := make(chan struct{})
-	fx.childFinished = finished
+func (s *served) start() {
 	go func() {
-		defer close(finished)
-		result, err := fx.server.serve()
-		done <- serveOutcome{result: result, err: err}
+		result, err := s.server.serve()
+		s.result = result
+		s.done <- err
 	}()
-	return done
 }
 
-// waitServer blocks on done no longer than the bound and fails
-// the test when the handler does not finish in time.
-func waitServer(t *testing.T, done <-chan serveOutcome, bound time.Duration) serveOutcome {
-	t.Helper()
-	select {
-	case out := <-done:
-		return out
-	case <-time.After(bound):
-		t.Fatal("worker host child did not finish within the bounded wait")
-		return serveOutcome{} // unreachable
-	}
-}
-
-// sendRequest encodes req and writes exactly one request frame
-// to the fixture request writer, which stays open.
-func sendRequest(t *testing.T, fx *fixture, req request) {
+func (s *served) send(t *testing.T, req request) {
 	t.Helper()
 	payload, err := encodeRequest(req)
 	if err != nil {
-		t.Fatalf("encode worker host request: %v", err)
+		t.Fatalf("encodeRequest: %v", err)
 	}
-	if err := roleproc.WriteFrame(fx.requestWriter, payload, roleproc.FrameLimit); err != nil {
-		t.Fatalf("write worker host request frame: %v", err)
+	if err := roleproc.WriteFrame(s.request, payload, roleproc.FrameLimit); err != nil {
+		t.Fatalf("WriteFrame: %v", err)
 	}
 }
 
-// readResponse reads exactly one response frame from the fixture
-// response reader under a bounded read deadline and decodes it strictly.
-func readResponse(t *testing.T, fx *fixture) response {
+// wait returns the handler's error.
+func (s *served) wait(t *testing.T) error {
 	t.Helper()
-	if err := fx.responseReader.SetReadDeadline(time.Now().Add(fixtureReadBound)); err != nil {
-		t.Fatalf("set response read deadline: %v", err)
+	select {
+	case err := <-s.done:
+		return err
+	case <-time.After(20 * time.Second):
+		t.Fatal("the handler did not return")
+		return nil
 	}
-	payload, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit)
+}
+
+func readFrame(t *testing.T, f *os.File) response {
+	t.Helper()
+	if err := f.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	payload, err := roleproc.ReadFrame(f, roleproc.FrameLimit)
 	if err != nil {
-		t.Fatalf("read worker host response frame: %v", err)
+		t.Fatalf("ReadFrame: %v", err)
 	}
 	frame, err := decodeResponse(payload)
 	if err != nil {
-		t.Fatalf("decode worker host response frame: %v", err)
+		t.Fatalf("decodeResponse: %v", err)
 	}
 	return frame
 }
 
-// fixtureReadBound bounds one frame read in worker-host tests.
-const fixtureReadBound = 15 * time.Second
-
-// warmUpGopsutilSelfProbe resolves this process's gopsutil identity and
-// boot time before a fixture test measures its leak baseline: gopsutil's
-// one-time /proc/cpuinfo read must happen here, outside the measured
-// exchange, so the descriptor some Linux runtimes keep on that file is
-// already counted in the baseline.
-func warmUpGopsutilSelfProbe(t *testing.T) {
+// readResult skips the progress frames.
+func readResult(t *testing.T, f *os.File) pi.WorkerResult {
 	t.Helper()
-	self, err := process.NewProcess(int32(os.Getpid()))
-	if err != nil {
-		t.Fatalf("gopsutil self process: %v", err)
-	}
-	if _, err := self.CreateTime(); err != nil {
-		t.Fatalf("gopsutil self boot time: %v", err)
+	for {
+		if frame := readFrame(t, f); frame.kind == frameResult {
+			return frame.result
+		}
 	}
 }
 
-// requireNoLeak fails when goroutines or file descriptors grew
-// across one worker-host operation: no goroutine or pipe end of a
-// finished exchange may survive.
-func requireNoLeak(t *testing.T, fdsBefore, gosBefore int) {
+// leakCheck returns a check that no goroutine or descriptor was left behind.
+func leakCheck(t *testing.T) func() {
 	t.Helper()
-	deadline := time.Now().Add(1 * time.Second)
-	for runtime.NumGoroutine() > gosBefore && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := runtime.NumGoroutine(); got > gosBefore {
-		t.Fatalf("goroutine growth across worker host exchange: before %d, after %d", gosBefore, got)
-	}
-	if fdsBefore > 0 {
-		if after := bgtest.CountFDs(); after > fdsBefore {
-			t.Fatalf("fd growth across worker host exchange: before %d, after %d", fdsBefore, after)
+	fds, goroutines := bgtest.CountFDs(), runtime.NumGoroutine()
+	return func() {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for runtime.NumGoroutine() > goroutines && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := runtime.NumGoroutine(); got > goroutines {
+			t.Errorf("goroutines = %d, want at most %d", got, goroutines)
+		}
+		if got := bgtest.CountFDs(); fds > 0 && got > fds {
+			t.Errorf("open fds = %d, want at most %d", got, fds)
 		}
 	}
 }

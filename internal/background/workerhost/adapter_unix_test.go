@@ -5,8 +5,10 @@ package workerhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,496 +16,298 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
-	"golang.org/x/sys/unix"
 )
 
-// startServingAdapter configures the environment so any
-// roleproc.WorkerHost child spawned by the adapter dispatches the real
-// production handler, and returns an adapter over the test binary and
-// the built fakepi helper.
-func startServingAdapter(t *testing.T) *Adapter {
-	t.Helper()
-	t.Setenv(serveEnv, "1")
-	return NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: bgtest.FakePi(t)})
-}
-
-// adapterRequest returns one runnable worker request for the
-// adapter tests.
-func adapterRequest(workspace string) pi.WorkerRequest {
-	return pi.WorkerRequest{
-		Model:     "acme/m-1",
-		Prompt:    "run the focused task",
-		Workspace: workspace,
-		WorkerID:  1,
+// One run carries the request to Pi and every report back.
+func TestAdapterRunsATaskInAHost(t *testing.T) {
+	checkLeaks := leakCheck(t)
+	runDir := filepath.Join(t.TempDir(), "20260930T120000Z-1")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
 	}
-}
+	a := servingAdapter(t)
+	a.config.RunDir = runDir
+	a.config.DebugLog, a.config.DebugStart = filepath.Join(runDir, runlog.DebugLogFileName), time.Now().UTC()
 
-// TestWorkerHostAdapterValidationFailures mirrors the executed worker's
-// own pre-launch validation: each failure returns the same status and
-// message the worker would, without spawning any host.
-func TestWorkerHostAdapterValidationFailures(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	sc := bgtest.HappyPath("adapter answer")
+	retryOnce(sc)
+	ok := func(data string) []script.Step {
+		return []script.Step{{Response: &script.Response{Success: true, Data: json.RawMessage(data)}}}
+	}
+	sc.TriggerSequences["get_state"] = [][]script.Step{
+		ok(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium"}`),
+		ok(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"max"}`),
+	}
+	sc.Triggers["get_available_thinking_levels"] = ok(`{"levels":["off","medium","max"]}`)
+	sc.Triggers["set_thinking_level"] = ok(`{}`)
+	tool := []script.Step{
+		{Event: json.RawMessage(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`)},
+		{Event: json.RawMessage(`{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","isError":false}`)},
+	}
+	sc.Triggers["prompt"] = slices.Insert(sc.Triggers["prompt"], 2, tool...)
+	logPath := bgtest.UseFakePi(t, sc)
+	metaPath := filepath.Join(t.TempDir(), "meta.json")
+	t.Setenv("FAKEPI_META", metaPath)
+
+	req := adapterRequest(t.TempDir())
+	req.WorkerID, req.ThinkingLevel = 4, pi.ThinkingMax
+	var pids []int
+	sawTool := false
+	req.OnProcessStart = func(workerID, pid int) {
+		if workerID != 4 || pid <= 0 {
+			t.Errorf("process start of worker %d, pid %d", workerID, pid)
+		}
+		pids = append(pids, pid)
+	}
+	req.OnActivity = func(workerID int, activity pi.Activity) {
+		sawTool = sawTool || (workerID == 4 && activity.ToolCalls == 1 && activity.LastTool == "bash")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
-	ws := t.TempDir()
+	result := a.Run(ctx, req)
 
-	tests := []struct {
-		name    string
-		mutate  func(*pi.WorkerRequest)
-		wantErr string
-	}{
-		{"empty model", func(r *pi.WorkerRequest) { r.Model = "" }, "model is required"},
-		{"invalid thinking", func(r *pi.WorkerRequest) { r.ThinkingLevel = "turbo" }, "invalid thinking level"},
-		{"empty prompt", func(r *pi.WorkerRequest) { r.Prompt = "" }, "prompt is required"},
-		{"empty workspace", func(r *pi.WorkerRequest) { r.Workspace = "" }, "workspace is required"},
-		{"invalid model selector", func(r *pi.WorkerRequest) { r.Model = "no-slash" }, "invalid model selector"},
+	transcript := filepath.Join(runDir, "worker-4", "fakepi-session.jsonl")
+	if result.Status != pi.StatusCompleted || result.Explanation != "adapter answer" || result.Model != "acme/m-1" ||
+		result.RequestedThinkingLevel != pi.ThinkingMax || result.Warning != retryWarning || result.Transcript != transcript {
+		t.Fatalf("result = %+v", result)
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			req := adapterRequest(ws)
-			tt.mutate(&req)
-			result := a.Run(ctx, req)
-			if result.Status != pi.StatusFailed {
-				t.Fatalf("result = %+v, want failed", result)
+	if len(pids) != 2 || pids[0] == pids[1] || !sawTool {
+		t.Errorf("pids = %v, tool activity = %v, want two pids and the bash call", pids, sawTool)
+	}
+	if types := bgtest.RequestLog(logPath); !slices.Contains(types, "set_thinking_level") {
+		t.Errorf("Pi requests = %v, want the thinking level set", types)
+	}
+	var meta struct {
+		Argv []string `json:"argv"`
+		Cwd  string   `json:"cwd"`
+	}
+	data, err := os.ReadFile(metaPath)
+	if err == nil {
+		err = json.Unmarshal(data, &meta)
+	}
+	if err != nil || meta.Cwd != req.Workspace {
+		t.Errorf("Pi ran in %q, %v, want %q", meta.Cwd, err, req.Workspace)
+	}
+	// Nothing of the task is visible in Pi's argv.
+	for _, arg := range meta.Argv {
+		if arg == req.Prompt || arg == req.Model || arg == string(req.ThinkingLevel) || arg == req.Workspace {
+			t.Errorf("Pi argv %q holds %q", meta.Argv, arg)
+		}
+	}
+	if info, err := os.Stat(filepath.Dir(transcript)); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("transcript directory = %v, %v, want mode 0700", info, err)
+	}
+	if info, err := os.Stat(a.config.DebugLog); err != nil || info.Size() == 0 {
+		t.Errorf("debug log = %v, %v, want lines", info, err)
+	}
+	checkLeaks()
+}
+
+// The shipped binary is what serves the role for users.
+func TestShippedBinaryServesAsAHost(t *testing.T) {
+	a := NewAdapter(Config{RoleExecutable: bgtest.PiWorker(t), PiExecutable: bgtest.FakePi(t)})
+	bgtest.UseFakePi(t, bgtest.HappyPath("production answer"))
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	result := a.Run(ctx, adapterRequest(t.TempDir()))
+	if result.Status != pi.StatusCompleted || result.Explanation != "production answer" {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+// A cancelled or timed-out host cleans up its own Pi and reports it.
+func TestAdapterStopsARunningHost(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		cancel  bool
+		status  pi.Status
+		want    string
+	}{
+		{"cancelled", runTimeout, true, pi.StatusCancelled, "cancelled"},
+		{"deadline", 2 * time.Second, false, pi.StatusTimedOut, "timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkLeaks := leakCheck(t)
+			a := servingAdapter(t)
+			bgtest.UseFakePi(t, bgtest.StuckPath())
+			pidPath := filepath.Join(t.TempDir(), "pi.pid")
+			t.Setenv("FAKEPI_PIDFILE", pidPath)
+			ctx, cancel := context.WithTimeout(context.Background(), tc.timeout)
+			defer cancel()
+			done := make(chan pi.WorkerResult, 1)
+			go func() { done <- a.Run(ctx, adapterRequest(t.TempDir())) }()
+			piPID := bgtest.ReadPIDFile(t, pidPath)
+			if tc.cancel {
+				cancel()
 			}
-			if !strings.Contains(result.Error, tt.wantErr) {
-				t.Fatalf("error %q does not contain %q", result.Error, tt.wantErr)
+			result := awaitResult(t, done)
+			if result.Status != tc.status || !strings.Contains(result.Error, tc.want) || strings.Contains(result.Error, "force-killed") {
+				t.Fatalf("result = %+v, want the host's own %s result", result, tc.status)
+			}
+			bgtest.WaitProcessGone(t, piPID)
+			checkLeaks()
+		})
+	}
+}
+
+// A host that ends without a result is never a success. The error says what is
+// known about its Pi.
+func TestAdapterReportsAHostWithoutAResult(t *testing.T) {
+	const uncertain = "its Pi cleanup outcome is uncertain"
+	bigPrompt := strings.Repeat("p", 2<<20) // far above the pipe capacity
+	for _, tc := range []struct {
+		mode       string
+		prompt     string
+		cancel     bool // cancel once the host has recorded its pid
+		stays      bool // the host does not exit, so the bound ends it
+		unkillable bool
+		status     pi.Status
+		want       []string
+	}{
+		{mode: "crash", status: pi.StatusError,
+			want: []string{"worker failure", "exited abnormally before reporting", uncertain}},
+		{mode: "exit without a result", status: pi.StatusError,
+			want: []string{"read worker host response: EOF; worker host exited before reporting a terminal result"}},
+		{mode: "bad frame, then a result", status: pi.StatusError,
+			want: []string{"decode worker host response frame", "exited before reporting"}},
+		{mode: "stuck", cancel: true, stays: true, status: pi.StatusCancelled,
+			want: []string{"cancelled", "force-killed", uncertain}},
+		{mode: "deaf", prompt: bigPrompt, cancel: true, stays: true, status: pi.StatusCancelled,
+			want: []string{"cancelled", "force-killed", uncertain}},
+		{mode: "stuck", cancel: true, stays: true, unkillable: true, status: pi.StatusCancelled,
+			want: []string{"could not be killed", "may still be running", uncertain}},
+		{mode: "closes its response and stays", stays: true, unkillable: true, status: pi.StatusError,
+			want: []string{"read worker host response", "could not be killed", "may still be running"}},
+	} {
+		name := tc.mode
+		if tc.unkillable {
+			name += ", unkillable"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(modeEnv, tc.mode)
+			pidPath := filepath.Join(t.TempDir(), "host.pid")
+			t.Setenv(hostPIDEnv, pidPath)
+			a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+			if tc.stays {
+				a.cleanupBound = 500 * time.Millisecond
+			}
+			if tc.unkillable {
+				makeUnkillable(t, a)
+			}
+			req := adapterRequest(t.TempDir())
+			if tc.prompt != "" {
+				req.Prompt = tc.prompt
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+			defer cancel()
+			done := make(chan pi.WorkerResult, 1)
+			go func() { done <- a.Run(ctx, req) }()
+			if tc.cancel {
+				bgtest.ReadPIDFile(t, pidPath)
+				cancel()
+			}
+			result := awaitResult(t, done)
+			if result.Status != tc.status || result.Model != req.Model {
+				t.Errorf("result = %+v, want status %s", result, tc.status)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(result.Error, want) {
+					t.Errorf("error = %q, want %q", result.Error, want)
+				}
 			}
 		})
 	}
 }
 
-// TestWorkerHostAdapterRejectsUnsupportedControls verifies that non-nil
-// controls are explicitly rejected instead of silently ignored.
-func TestWorkerHostAdapterRejectsUnsupportedControls(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	req := adapterRequest(t.TempDir())
-	req.Controls = make(chan pi.WorkerControl)
-	result := a.Run(ctx, req)
-	if result.Status != pi.StatusFailed {
-		t.Fatalf("result = %+v, want explicit failed rejection", result)
-	}
-	if !strings.Contains(result.Error, "controls are not supported") {
-		t.Fatalf("error %q does not name the unsupported controls", result.Error)
-	}
-}
-
-// TestWorkerHostAdapterRequiresExecutionDeadline verifies that a
-// context without a deadline is rejected before any host exists: the
-// private worker host needs an execution timeout it can enforce.
-func TestWorkerHostAdapterRequiresExecutionDeadline(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	result := a.Run(context.Background(), adapterRequest(t.TempDir()))
-	if result.Status != pi.StatusFailed {
-		t.Fatalf("result = %+v, want failed", result)
-	}
-	if !strings.Contains(result.Error, "execution deadline is required") {
-		t.Fatalf("error %q does not report the missing deadline", result.Error)
+// makeUnkillable makes every kill of a's host fail, and ends the host at cleanup.
+func makeUnkillable(t *testing.T, a *Adapter) {
+	start := a.start
+	a.start = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
+		p, err := start(executable, r)
+		if err != nil {
+			return nil, err
+		}
+		kill := p.KillSignal
+		p.KillSignal = func() error { return errors.New("forced kill failure") }
+		t.Cleanup(func() {
+			_ = kill()
+			_ = p.Wait()
+		})
+		return p, nil
 	}
 }
 
-// TestWorkerHostAdapterExpiredContextsClassifyWithoutSpawn verifies that
-// an already-expired context returns the worker's own timed-out or
-// cancelled classification without spawning any host.
-func TestWorkerHostAdapterExpiredContextsClassifyWithoutSpawn(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	req := adapterRequest(t.TempDir())
+func awaitResult(t *testing.T, done <-chan pi.WorkerResult) pi.WorkerResult {
+	t.Helper()
+	select {
+	case result := <-done:
+		return result
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return")
+		return pi.WorkerResult{}
+	}
+}
 
-	cancelCtx, cancel := context.WithCancel(context.Background())
+// A request the worker could never run is refused before a host exists, with
+// the messages pi.Worker uses.
+func TestAdapterRefusesWithoutStartingAHost(t *testing.T) {
+	timed := func(d time.Duration) context.Context {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
-	if result := a.Run(cancelCtx, req); result.Status != pi.StatusCancelled {
-		t.Fatalf("cancelled context result = %+v, want cancelled", result)
-	}
-
-	deadlineCtx, deadlineCancel := context.WithTimeout(context.Background(), time.Nanosecond)
-	defer deadlineCancel()
-	time.Sleep(10 * time.Millisecond)
-	if result := a.Run(deadlineCtx, req); result.Status != pi.StatusTimedOut {
-		t.Fatalf("expired deadline result = %+v, want timed out", result)
-	}
-}
-
-// TestWorkerHostAdapterOversizedRequestRejectedBeforeSpawn verifies that
-// a request whose encoded payload exceeds the private frame limit is
-// rejected before any host or Pi process exists.
-func TestWorkerHostAdapterOversizedRequestRejectedBeforeSpawn(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	req := adapterRequest(t.TempDir())
-	req.Prompt = strings.Repeat("p", roleproc.FrameLimit+1)
-	result := a.Run(ctx, req)
-	if result.Status != pi.StatusFailed {
-		t.Fatalf("result = %+v, want failed", result)
-	}
-	if !strings.Contains(result.Error, "exceeding the private frame limit") {
-		t.Fatalf("error %q does not report the frame limit", result.Error)
-	}
-}
-
-// TestWorkerHostAdapterCompletedRunForwardsProcessIdentity runs one full
-// adapter exchange against a real spawned host and fake Pi: the terminal
-// result is preserved, the process-start notification reaches the
-// observer with the identity the caller assigned, and no goroutine or
-// file descriptor survives.
-func TestWorkerHostAdapterCompletedRunForwardsProcessIdentity(t *testing.T) {
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-	a := startServingAdapter(t)
-	bgtest.UseFakePi(t, bgtest.HappyPath("adapter answer"))
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	var starts []int
-	var startIDs []int
-	result := a.Run(ctx, pi.WorkerRequest{
-		Model:     "acme/m-1",
-		Prompt:    "run the focused task",
-		Workspace: t.TempDir(),
-		WorkerID:  4,
-		OnProcessStart: func(workerID, pid int) {
-			startIDs = append(startIDs, workerID)
-			starts = append(starts, pid)
-		},
-	})
-
-	if result.Status != pi.StatusCompleted || result.Explanation != "adapter answer" {
-		t.Fatalf("result = %+v, want completed with the fake Pi answer", result)
-	}
-	if result.Model != "acme/m-1" {
-		t.Fatalf("result model = %q", result.Model)
-	}
-	if len(starts) != 1 || starts[0] <= 0 {
-		t.Fatalf("process starts = %v, want one positive pid", starts)
-	}
-	if len(startIDs) != 1 || startIDs[0] != 4 {
-		t.Fatalf("process-start identities = %v, want the assigned worker id 4", startIDs)
-	}
-	requireNoLeak(t, fdsBefore, gosBefore)
-}
-
-// TestWorkerHostAdapterForwardsActivity runs one full adapter exchange
-// against a real spawned host and fake Pi whose prompt emits a tool start
-// before the answer: the child host's activity frame must reach the parent
-// loop and be forwarded to the caller's observer with the projected tool.
-func TestWorkerHostAdapterForwardsActivity(t *testing.T) {
-	a := startServingAdapter(t)
-	cfg := bgtest.HappyPath("activity answer")
-	cfg.Triggers["prompt"] = []script.Step{
-		{Response: &script.Response{Success: true}},
-		{Event: json.RawMessage(`{"type":"agent_start"}`)},
-		{Event: json.RawMessage(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash"}`)},
-		{Event: json.RawMessage(`{"type":"tool_execution_end","toolCallId":"c1","toolName":"bash","isError":false}`)},
-		{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The answer is 42."}]}}`)},
-		{Event: json.RawMessage(`{"type":"turn_end","message":{},"toolResults":[]}`)},
-		{Event: json.RawMessage(`{"type":"agent_end","messages":[],"willRetry":false}`)},
-		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
-	}
-	bgtest.UseFakePi(t, cfg)
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	var activities []pi.Activity
-	var activityIDs []int
-	result := a.Run(ctx, pi.WorkerRequest{
-		Model:     "acme/m-1",
-		Prompt:    "run the focused task",
-		Workspace: t.TempDir(),
-		WorkerID:  4,
-		OnActivity: func(workerID int, activity pi.Activity) {
-			activityIDs = append(activityIDs, workerID)
-			activities = append(activities, activity)
-		},
-	})
-
-	if result.Status != pi.StatusCompleted || result.Explanation != "activity answer" {
-		t.Fatalf("result = %+v, want completed with the fake Pi answer", result)
-	}
-	foundTool := false
-	for i, activity := range activities {
-		if activity.ToolCalls == 1 && activity.LastTool == "bash" {
-			foundTool = true
-			if activityIDs[i] != 4 {
-				t.Fatalf("activity worker id = %d, want the assigned worker id 4", activityIDs[i])
+	for _, tc := range []struct {
+		name   string
+		ctx    context.Context
+		edit   func(*pi.WorkerRequest)
+		status pi.Status
+		want   string
+	}{
+		{"no model", nil, func(r *pi.WorkerRequest) { r.Model = "" }, pi.StatusFailed, "model is required"},
+		{"bad thinking level", nil, func(r *pi.WorkerRequest) { r.ThinkingLevel = "turbo" }, pi.StatusFailed, `invalid thinking level "turbo"`},
+		{"no prompt", nil, func(r *pi.WorkerRequest) { r.Prompt = "" }, pi.StatusFailed, "prompt is required"},
+		{"blank prompt", nil, func(r *pi.WorkerRequest) { r.Prompt = "  " }, pi.StatusFailed, "prompt must not be blank"},
+		{"no workspace", nil, func(r *pi.WorkerRequest) { r.Workspace = "" }, pi.StatusFailed, "workspace is required"},
+		{"bad model selector", nil, func(r *pi.WorkerRequest) { r.Model = "no-slash" }, pi.StatusFailed, `invalid model selector "no-slash": expected provider/model`},
+		{"controls", nil, func(r *pi.WorkerRequest) { r.Controls = make(chan pi.WorkerControl) }, pi.StatusFailed, "controls are not supported"},
+		{"too large", nil, func(r *pi.WorkerRequest) { r.Prompt = strings.Repeat("p", roleproc.FrameLimit+1) }, pi.StatusFailed, "exceeding the private frame limit"},
+		{"no deadline", context.Background(), nil, pi.StatusFailed, "an execution deadline is required"},
+		{"cancelled", cancelled, nil, pi.StatusCancelled, "cancelled: context canceled"},
+		{"expired", timed(-time.Second), nil, pi.StatusTimedOut, "timed out: context deadline exceeded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewAdapter(Config{RoleExecutable: "unused", PiExecutable: "/unused/pi"})
+			a.start = func(string, roleproc.Role) (*roleproc.Process, error) {
+				t.Error("a host was started")
+				return nil, errors.New("unexpected")
 			}
-		}
-	}
-	if !foundTool {
-		t.Fatalf("activities = %+v, want one with toolCalls 1 and lastTool bash", activities)
-	}
-}
-
-// TestWorkerHostAdapterRetryNotificationsForwardAllPIDs runs a script
-// with one transient startup failure: both startup-retry identities must
-// reach the observer in launch order, and the terminal result must
-// preserve the retry warning.
-func TestWorkerHostAdapterRetryNotificationsForwardAllPIDs(t *testing.T) {
-	a := startServingAdapter(t)
-	cfg := bgtest.HappyPath("retry answer")
-	cfg.TriggerSequences = map[string][][]script.Step{
-		"get_available_models": {
-			{{Response: &script.Response{Success: false, Error: "temporary catalog outage"}}},
-			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}}},
-		},
-	}
-	bgtest.UseFakePi(t, cfg)
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	var starts []int
-	result := a.Run(ctx, pi.WorkerRequest{
-		Model:     "acme/m-1",
-		Prompt:    "run the focused task",
-		Workspace: t.TempDir(),
-		WorkerID:  1,
-		OnProcessStart: func(workerID, pid int) {
-			starts = append(starts, pid)
-		},
-	})
-
-	if result.Status != pi.StatusCompleted {
-		t.Fatalf("result = %+v, want completed after retry", result)
-	}
-	if len(starts) != 2 || starts[0] == 0 || starts[1] == 0 || starts[0] == starts[1] {
-		t.Fatalf("process starts = %v, want two distinct positive pids", starts)
-	}
-	if result.Warning != "startup succeeded on attempt 2/3 after unavailable startup failure" {
-		t.Fatalf("warning = %q, want the startup retry warning", result.Warning)
+			req := adapterRequest(t.TempDir())
+			if tc.edit != nil {
+				tc.edit(&req)
+			}
+			ctx := tc.ctx
+			if ctx == nil {
+				ctx = timed(time.Minute)
+			}
+			result := a.Run(ctx, req)
+			if result.Status != tc.status || !strings.Contains(result.Error, tc.want) || result.Model != req.Model {
+				t.Fatalf("result = %+v, want %s with %q", result, tc.status, tc.want)
+			}
+		})
 	}
 }
 
-// TestWorkerHostAdapterFailedRunPreservesResultFields runs a script
-// whose prompt is rejected: the terminal failed result must pass through
-// with its fields preserved and no fabricated success.
-func TestWorkerHostAdapterFailedRunPreservesResultFields(t *testing.T) {
-	a := startServingAdapter(t)
-	cfg := bgtest.HappyPath("never")
-	cfg.Triggers["prompt"] = []script.Step{{Response: &script.Response{Success: false, Error: "task rejected"}}}
-	bgtest.UseFakePi(t, cfg)
-
+func TestAdapterReportsAHostThatCannotStart(t *testing.T) {
+	a := NewAdapter(Config{RoleExecutable: filepath.Join(t.TempDir(), "missing"), PiExecutable: "/unused/pi"})
 	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 	result := a.Run(ctx, adapterRequest(t.TempDir()))
-
-	if result.Status != pi.StatusFailed {
-		t.Fatalf("result = %+v, want failed", result)
-	}
-	if !strings.Contains(result.Error, "task rejected") {
-		t.Fatalf("error %q does not preserve the task rejection", result.Error)
-	}
-	if result.Model != "acme/m-1" {
-		t.Fatalf("result model = %q", result.Model)
-	}
-}
-
-// TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult
-// cancels the run while it is in flight: the adapter must close
-// ownership first, let the host finish its Pi cleanup and report its own
-// cancelled terminal result, and return that result — never a
-// force-kill, and never a fabricated completion.
-func TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult(t *testing.T) {
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-	a := startServingAdapter(t)
-	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
-	bgtest.UseFakePi(t, bgtest.StuckPath())
-	t.Setenv("FAKEPI_PIDFILE", pidPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	runDone := make(chan pi.WorkerResult, 1)
-	go func() {
-		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
-	}()
-	piPID := bgtest.ReadPIDFile(t, pidPath)
-	if !bgtest.ProcessAlive(piPID) {
-		t.Fatalf("fakepi %d is not alive after start", piPID)
-	}
-	cancel()
-
-	select {
-	case result := <-runDone:
-		if result.Status != pi.StatusCancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-		if strings.Contains(result.Error, "force-killed") {
-			t.Fatalf("result %q claims a force-kill on a host that settled on its own", result.Error)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("adapter Run did not return after cancellation within the bounded wait")
-	}
-	bgtest.WaitProcessGone(t, piPID)
-	requireNoLeak(t, fdsBefore, gosBefore)
-}
-
-// TestWorkerHostAdapterTimeoutReportsHostTimedOutResult lets the
-// execution deadline expire while the run is in flight: the adapter must
-// let the host enforce its own deadline (never closing ownership and
-// turning the timeout into a cancellation) and return the host's
-// timed-out terminal result.
-func TestWorkerHostAdapterTimeoutReportsHostTimedOutResult(t *testing.T) {
-	a := startServingAdapter(t)
-	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
-	bgtest.UseFakePi(t, bgtest.StuckPath())
-	t.Setenv("FAKEPI_PIDFILE", pidPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	started := time.Now()
-	result := a.Run(ctx, adapterRequest(t.TempDir()))
-	if elapsed := time.Since(started); elapsed > 30*time.Second {
-		t.Fatalf("Run took %v, want a bounded timeout", elapsed)
-	}
-	if result.Status != pi.StatusTimedOut {
-		t.Fatalf("result = %+v, want timed out", result)
-	}
-	if !strings.Contains(result.Error, "timed out") {
-		t.Fatalf("error %q does not report the timeout", result.Error)
-	}
-	if strings.Contains(result.Error, "force-killed") {
-		t.Fatalf("result %q claims a force-kill on a host that settled on its own", result.Error)
-	}
-	// The fake Pi was cleaned up by the host after its own timeout.
-	piPID := bgtest.ReadPIDFile(t, pidPath)
-	bgtest.WaitProcessGone(t, piPID)
-}
-
-// TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty runs a host
-// that ignores ownership EOF entirely: the adapter must close ownership,
-// wait only the bounded cleanup window, force-kill the host, and report
-// the result with explicit cleanup uncertainty — never a fabricated
-// completion.
-func TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	a.cleanupBound = 400 * time.Millisecond
-	t.Setenv(stuckEnv, "1")
-	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
-	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	runDone := make(chan pi.WorkerResult, 1)
-	go func() {
-		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
-	}()
-	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
-	if !bgtest.ProcessAlive(stuckPID) {
-		t.Fatalf("stuck host %d is not alive after start", stuckPID)
-	}
-	t.Cleanup(func() {
-		if bgtest.ProcessAlive(stuckPID) {
-			_ = unix.Kill(stuckPID, unix.SIGKILL)
-			bgtest.WaitProcessGone(t, stuckPID)
-		}
-	})
-	time.Sleep(150 * time.Millisecond)
-	cancel()
-
-	select {
-	case result := <-runDone:
-		if result.Status != pi.StatusCancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-		if !strings.Contains(result.Error, "force-killed") || !strings.Contains(result.Error, "uncertain") {
-			t.Fatalf("error %q does not report the bounded fallback kill and its cleanup uncertainty", result.Error)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("adapter Run did not return after the bounded fallback within the wait")
-	}
-	bgtest.WaitProcessGone(t, stuckPID)
-}
-
-// TestWorkerHostAdapterCancelDuringBlockedSendIsBounded runs a stuck
-// host that never reads with a request larger than the pipe capacity, so
-// the adapter's send blocks; cancelling must close ownership, bound the
-// send drain, force-kill the stuck host, and report the cancellation
-// with explicit cleanup uncertainty — never hanging and never closing
-// the host before ownership loss.
-func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	a.cleanupBound = 500 * time.Millisecond
-	t.Setenv(stuckEnv, "1")
-	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
-	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	req := adapterRequest(t.TempDir())
-	req.Prompt = strings.Repeat("p", 2<<20)
-	runDone := make(chan pi.WorkerResult, 1)
-	go func() { runDone <- a.Run(ctx, req) }()
-	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
-	if !bgtest.ProcessAlive(stuckPID) {
-		t.Fatalf("stuck host %d is not alive after start", stuckPID)
-	}
-	t.Cleanup(func() {
-		if bgtest.ProcessAlive(stuckPID) {
-			_ = unix.Kill(stuckPID, unix.SIGKILL)
-			bgtest.WaitProcessGone(t, stuckPID)
-		}
-	})
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-
-	select {
-	case result := <-runDone:
-		if result.Status != pi.StatusCancelled {
-			t.Fatalf("result = %+v, want cancelled", result)
-		}
-		if !strings.Contains(result.Error, "force-killed") || !strings.Contains(result.Error, "uncertain") {
-			t.Fatalf("error %q does not report the bounded fallback kill and its cleanup uncertainty", result.Error)
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("adapter Run did not return after the bounded send drain within the wait")
-	}
-	bgtest.WaitProcessGone(t, stuckPID)
-}
-
-// TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal runs a host
-// that sends a malformed frame and then a completed result. The adapter must
-// report the protocol failure, without killing the host.
-func TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal(t *testing.T) {
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	t.Setenv(protocolFailureEnv, "1")
-
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	result := a.Run(ctx, adapterRequest(t.TempDir()))
-
-	if result.Status == pi.StatusCompleted {
-		t.Fatalf("result = %+v: a later completed terminal frame must not override the protocol failure", result)
-	}
-	if result.Status != pi.StatusError {
-		t.Fatalf("result = %+v, want the protocol-failure error status", result)
-	}
-	if !strings.Contains(result.Error, "decode worker host response frame") {
-		t.Fatalf("error %q does not report the malformed response frame", result.Error)
-	}
-	if strings.Contains(result.Error, "force-killed") {
-		t.Fatalf("result %q claims a force-kill on a host that exited on its own", result.Error)
-	}
-	requireNoLeak(t, fdsBefore, gosBefore)
-}
-
-// TestWorkerHostAdapterHostCrashWithoutTerminalResult runs a host that
-// dies immediately without reading anything: the adapter must report a
-// non-success result stating the abnormal exit and its cleanup
-// uncertainty, never implying the task ran or completed.
-func TestWorkerHostAdapterHostCrashWithoutTerminalResult(t *testing.T) {
-	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
-	t.Setenv(crashEnv, "1")
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-	result := a.Run(ctx, adapterRequest(t.TempDir()))
-	if result.Status != pi.StatusError {
-		t.Fatalf("result = %+v, want error", result)
-	}
-	if !strings.Contains(result.Error, "exited abnormally") || !strings.Contains(result.Error, "uncertain") {
-		t.Fatalf("error %q does not state the abnormal exit and cleanup uncertainty", result.Error)
-	}
-	if result.Status == pi.StatusCompleted {
-		t.Fatal("a host without a terminal result must never imply success")
+	if result.Status != pi.StatusUnavailable || !strings.Contains(result.Error, "start worker host: start role process") {
+		t.Fatalf("result = %+v, want unavailable", result)
 	}
 }
