@@ -1,7 +1,9 @@
 package snapshot
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +13,40 @@ import (
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
+
+// The controller's error decides the status and outcome over the completed
+// workers. A --verify command that is cut off ends a run this way.
+func TestFinishedTakesTheOutcomeFromTheError(t *testing.T) {
+	for _, tc := range []struct {
+		cause   error
+		status  contracts.RunStatus
+		outcome contracts.Outcome
+	}{
+		{context.DeadlineExceeded, contracts.RunTimedOut, contracts.OutcomeTimeout},
+		{context.Canceled, contracts.RunCancelled, contracts.OutcomeCancelled},
+		{errors.New("no such command"), contracts.RunFailed, contracts.OutcomeInternalError},
+	} {
+		end := Ending{
+			Result: run.Result{Status: contracts.RunCompleted, Workers: []pi.WorkerResult{{Model: "fake/model", Status: pi.StatusCompleted}}},
+			Err:    fmt.Errorf("verification: %w", tc.cause),
+			At:     fixtureTime.Add(time.Second),
+		}
+		got, err := newSnapshot(t).Finished(end)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if *got.Status != tc.status || *got.Outcome != tc.outcome || got.Error != end.Err.Error() {
+			t.Errorf("%v: status = %q, outcome = %q, error = %q, want %q and %q",
+				tc.cause, *got.Status, *got.Outcome, got.Error, tc.status, tc.outcome)
+		}
+		if got.Workers[0].State != WorkerCompleted {
+			t.Errorf("%v: worker state = %q, want completed", tc.cause, got.Workers[0].State)
+		}
+	}
+}
 
 // A result too large to store loses its answer texts and says so. A completed
 // run then counts as failed, and an earlier failure keeps its outcome.
