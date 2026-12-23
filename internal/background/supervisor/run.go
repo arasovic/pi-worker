@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package background
+package supervisor
 
 import (
 	"context"
@@ -174,13 +172,13 @@ var supervisorStderr io.Writer = os.Stderr
 // snapshot through the production private worker host. executable names the
 // same-binary role executable that spawns worker-host children.
 func runAcceptedRun(ctx context.Context, executable string, result supervisorStartResult) error {
-	config := workerhost.Config{RoleExecutable: executable, PiExecutable: result.request.piExecutable}
-	if result.request.debug {
-		config.DebugLog = filepath.Join(result.request.backgroundRoot, result.request.runID, runlog.DebugLogFileName)
-		config.DebugStart = result.request.acceptedAt
+	config := workerhost.Config{RoleExecutable: executable, PiExecutable: result.request.PiExecutable}
+	if result.request.Debug {
+		config.DebugLog = filepath.Join(result.request.BackgroundRoot, result.request.RunID, runlog.DebugLogFileName)
+		config.DebugStart = result.request.AcceptedAt
 	}
-	if !result.request.noTranscript {
-		config.RunDir = filepath.Join(result.request.backgroundRoot, result.request.runID)
+	if !result.request.NoTranscript {
+		config.RunDir = filepath.Join(result.request.BackgroundRoot, result.request.RunID)
 	}
 	return runAcceptedRunWith(ctx, workerhost.NewAdapter(config), result)
 }
@@ -202,7 +200,7 @@ func runAcceptedRun(ctx context.Context, executable string, result supervisorSta
 // nil return means the terminal snapshot is durable.
 func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisorStartResult) error {
 	if !result.accepted || result.preparation == nil {
-		return fmt.Errorf("run accepted run (%s): start result is not accepted", result.request.runID)
+		return fmt.Errorf("run accepted run (%s): start result is not accepted", result.request.RunID)
 	}
 	req, prep, store := result.request, result.preparation, result.preparation.store
 	var errs []error
@@ -219,14 +217,14 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	recorder := startRunRecord(req)
 	observe := observer.observer()
 	options := []run.Option{run.WithGitInspector(run.NewDefaultGitInspector())}
-	if len(req.verify) > 0 {
+	if len(req.Verify) > 0 {
 		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
 	}
-	options = append(options, run.WithPreparedAdmission(req.runID, req.acceptedAt, req.executionTimeout, prep.tickets))
+	options = append(options, run.WithPreparedAdmission(req.RunID, req.AcceptedAt, req.ExecutionTimeout, prep.tickets))
 	runResult, runErr := run.New(worker, options...).Run(ctx, run.Request{
-		Tasks:     req.tasks,
-		Workspace: req.workspace,
-		Verify:    req.verify,
+		Tasks:     req.Tasks,
+		Workspace: req.Workspace,
+		Verify:    req.Verify,
 		OnProcessStart: func(workerID, pid int) {
 			observe(workerID, pid)
 			recorder.WorkerProcess(time.Now(), workerID, pid)
@@ -234,7 +232,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 		OnActivity: observer.activity(),
 	})
 	if runErr != nil {
-		errs = append(errs, fmt.Errorf("run accepted run (%s): controller: %w", req.runID, runErr))
+		errs = append(errs, fmt.Errorf("run accepted run (%s): controller: %w", req.RunID, runErr))
 	}
 	// A launch whose process identity could not be sampled is a fact the
 	// terminal snapshot can never carry, so it fails the run: the snapshot is
@@ -245,12 +243,12 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	// its own write succeeds, and the supervisor's return value must agree with
 	// the stored outcome. Persist failures are reported on the supervisor's
 	// stderr instead.
-	identityFailures := observerFailures(req.runID, observer.identityFailures())
+	identityFailures := observerFailures(req.RunID, observer.identityFailures())
 	errs = append(errs, identityFailures...)
 	if len(identityFailures) > 0 {
 		runErr = joinSupervisorStartErrors(append([]error{runErr}, identityFailures...)...)
 	}
-	for _, err := range observerFailures(req.runID, observer.persistFailures()) {
+	for _, err := range observerFailures(req.RunID, observer.persistFailures()) {
 		fmt.Fprintf(supervisorStderr, "pi-worker: %v\n", err)
 	}
 
@@ -259,7 +257,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	base := observer.current()
 	terminal, terminalErr := base.Finished(snapshot.Ending{Result: runResult, Err: runErr, Launches: observer.launches(), At: time.Now().UTC()})
 	if terminalErr != nil {
-		err := fmt.Errorf("run accepted run (%s): build terminal snapshot: %w", req.runID, terminalErr)
+		err := fmt.Errorf("run accepted run (%s): build terminal snapshot: %w", req.RunID, terminalErr)
 		errs = append(errs, err)
 		cause := joinSupervisorStartErrors(runErr, err)
 		if writeErr := writeFailedTerminalSnapshot(observer, cause); writeErr != nil {
@@ -272,14 +270,14 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	if err := store.Replace(terminal); err != nil {
 		var tooLarge *snapshot.TooLargeError
 		if !errors.As(err, &tooLarge) {
-			errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.runID, err))
+			errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.RunID, err))
 		} else {
 			// The terminal snapshot cannot be stored at its full size. The run
 			// stays readable: the reduced snapshot drops only the worker answer
 			// texts and records why.
 			reduced := terminal.WithoutAnswers(tooLarge)
 			if reducedErr := store.Replace(reduced); reducedErr != nil {
-				errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.runID, reducedErr))
+				errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.RunID, reducedErr))
 				cause := error(tooLarge)
 				if writeErr := writeFailedTerminalSnapshot(observer, cause); writeErr != nil {
 					errs = append(errs, writeErr)
@@ -304,8 +302,8 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 // failures are dropped here and at Finish, never joined into the run's
 // errors: a record problem must not fail the run, and a supervisor's stderr
 // reaches nobody, so there is no one to warn.
-func startRunRecord(req supervisorStartRequest) *runlog.Recorder {
-	recorder, err := runlog.StartAt(filepath.Join(req.backgroundRoot, req.runID), req.runID, req.acceptedAt, req.workspace, req.tasks)
+func startRunRecord(req Request) *runlog.Recorder {
+	recorder, err := runlog.StartAt(filepath.Join(req.BackgroundRoot, req.RunID), req.RunID, req.AcceptedAt, req.Workspace, req.Tasks)
 	if err != nil {
 		return nil
 	}

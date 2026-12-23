@@ -1,4 +1,4 @@
-package background
+package supervisor
 
 import (
 	"bytes"

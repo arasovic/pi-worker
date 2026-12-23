@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"context"
@@ -34,16 +34,16 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath("end-to-end answer"))
 
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req := supervisorStartRequest{
-		runID:            runlog.RunID(acceptedAt),
-		acceptedAt:       acceptedAt,
-		workspace:        t.TempDir(),
-		tasks:            []run.Task{{Prompt: "run the end-to-end task", Model: "acme/m-1"}},
-		executionTimeout: 5 * time.Minute,
-		backgroundRoot:   t.TempDir(),
-		admissionRoot:    t.TempDir(),
-		maxModelWorkers:  1,
-		piExecutable:     bgtest.FakePi(t),
+	req := Request{
+		RunID:            runlog.RunID(acceptedAt),
+		AcceptedAt:       acceptedAt,
+		Workspace:        t.TempDir(),
+		Tasks:            []run.Task{{Prompt: "run the end-to-end task", Model: "acme/m-1"}},
+		ExecutionTimeout: 5 * time.Minute,
+		BackgroundRoot:   t.TempDir(),
+		AdmissionRoot:    t.TempDir(),
+		MaxModelWorkers:  1,
+		PiExecutable:     bgtest.FakePi(t),
 	}
 
 	var proc *roleproc.Process
@@ -60,7 +60,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 		t.Fatal("handoff reported a non-accepted result")
 	}
 
-	store, err := snapshot.NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.BackgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 	var snap snapshot.Snapshot
 	deadline := time.Now().Add(e2eTerminalDeadline)
 	for {
-		snap, err = store.Load(req.runID)
+		snap, err = store.Load(req.RunID)
 		if err != nil {
 			t.Fatalf("load snapshot: %v", err)
 		}
@@ -122,14 +122,14 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 
 	// Nothing is left holding admission: a lease this still-live parent's
 	// child never released would survive reconciliation.
-	gate, err := admission.Open(req.admissionRoot, req.maxModelWorkers)
+	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers)
 	if err != nil {
 		t.Fatalf("open admission gate for assertion: %v", err)
 	}
 	if err := gate.Reconcile(); err != nil {
 		t.Fatalf("reconcile admission gate: %v", err)
 	}
-	if st := bgtest.ReadAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, req.AdmissionRoot); len(st.Tickets) != 0 {
 		t.Errorf("admission gate holds live leases after the run: %+v", st.Tickets)
 	}
 }

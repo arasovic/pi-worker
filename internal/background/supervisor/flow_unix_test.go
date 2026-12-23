@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"context"
@@ -100,19 +100,19 @@ func waitSupervisorDriverEvent(t *testing.T, path, wantType string) supervisorDr
 // flowStartRequest returns one valid supervisor start request for the
 // flow tests: one task for the fakepi catalog, a real workspace, the
 // built fakepi as the Pi executable, and fresh temporary state roots.
-func flowStartRequest(t *testing.T) (req supervisorStartRequest, backgroundRoot, admissionRoot string) {
+func flowStartRequest(t *testing.T) (req Request, backgroundRoot, admissionRoot string) {
 	t.Helper()
 	req = minimalStartRequest()
-	req.tasks = []run.Task{{
+	req.Tasks = []run.Task{{
 		Prompt: "run the focused task",
 		Model:  "acme/m-1",
 	}}
-	req.workspace = t.TempDir()
-	req.backgroundRoot = t.TempDir()
-	req.admissionRoot = t.TempDir()
-	req.piExecutable = bgtest.FakePi(t)
-	req.executionTimeout = 5 * time.Minute
-	return req, req.backgroundRoot, req.admissionRoot
+	req.Workspace = t.TempDir()
+	req.BackgroundRoot = t.TempDir()
+	req.AdmissionRoot = t.TempDir()
+	req.PiExecutable = bgtest.FakePi(t)
+	req.ExecutionTimeout = 5 * time.Minute
+	return req, req.BackgroundRoot, req.AdmissionRoot
 }
 
 // supervisorDriverExitCode names one driver failure exit code.
@@ -159,15 +159,15 @@ func runSupervisorWorkerDriver(pipes *roleproc.Child, outcomePath, hold string) 
 	if err != nil {
 		exitErr("resolve executable: %v", err)
 	}
-	task := req.tasks[0]
+	task := req.Tasks[0]
 	var piPIDs []int
-	adapter := workerhost.NewAdapter(workerhost.Config{RoleExecutable: exe, PiExecutable: req.piExecutable})
-	runCtx, runCancel := context.WithTimeout(context.Background(), req.executionTimeout)
+	adapter := workerhost.NewAdapter(workerhost.Config{RoleExecutable: exe, PiExecutable: req.PiExecutable})
+	runCtx, runCancel := context.WithTimeout(context.Background(), req.ExecutionTimeout)
 	workerResult := adapter.Run(runCtx, pi.WorkerRequest{
 		Model:         task.Model,
 		ThinkingLevel: task.ThinkingLevel,
 		Prompt:        task.Prompt,
-		Workspace:     req.workspace,
+		Workspace:     req.Workspace,
 		WorkerID:      1,
 		OnProcessStart: func(workerID, pid int) {
 			piPIDs = append(piPIDs, pid)
@@ -296,7 +296,7 @@ func TestWorkerHostFlowStarterExitAllowsExecutionToComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
-	loaded, err := store.Load(req.runID)
+	loaded, err := store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("load accepted snapshot: %v", err)
 	}
@@ -398,7 +398,7 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
-	loaded, err := store.Load(req.runID)
+	loaded, err := store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("load accepted snapshot: %v", err)
 	}
@@ -409,8 +409,8 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	if len(st.Tickets) != 1 || st.Tickets[0].State != "leased" || st.Tickets[0].OwnerPID != supervisorPID {
 		t.Fatalf("durable admission state = %+v, want the killed supervisor's leased ticket (pid %d)", st.Tickets, supervisorPID)
 	}
-	if st.Tickets[0].RunID != req.runID || st.Tickets[0].WorkerID != 1 {
-		t.Fatalf("leased ticket = %+v, want run %s worker 1", st.Tickets[0], req.runID)
+	if st.Tickets[0].RunID != req.RunID || st.Tickets[0].WorkerID != 1 {
+		t.Fatalf("leased ticket = %+v, want run %s worker 1", st.Tickets[0], req.RunID)
 	}
 	// The driver never reached its done event.
 	for _, event := range readSupervisorDriverEvents(t, outcomePath) {

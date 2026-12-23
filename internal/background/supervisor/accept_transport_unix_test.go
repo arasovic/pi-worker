@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"bytes"
@@ -25,10 +25,10 @@ import (
 // projection contains the maximum task count, a full prompt projection, and
 // enough data metadata to make the reply write block on every supported Unix
 // target covered by this file.
-func oversizedAcceptedReplyRequest(t *testing.T) (supervisorStartRequest, string, string) {
+func oversizedAcceptedReplyRequest(t *testing.T) (Request, string, string) {
 	t.Helper()
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	base := req.tasks[0]
+	base := req.Tasks[0]
 	base.Prompt = strings.Repeat("x", 4096)
 	base.Data = make([]run.DataFile, 64)
 	for i := range base.Data {
@@ -37,8 +37,8 @@ func oversizedAcceptedReplyRequest(t *testing.T) (supervisorStartRequest, string
 			Content: []byte{byte(i)},
 		}
 	}
-	req.tasks = make([]run.Task, run.MaxTasks)
-	for i := range req.tasks {
+	req.Tasks = make([]run.Task, run.MaxTasks)
+	for i := range req.Tasks {
 		task := base
 		task.Writes.Paths = []string{"out-" + string(rune('a'+i)) + ".txt"}
 		task.Data = make([]run.DataFile, len(base.Data))
@@ -46,15 +46,15 @@ func oversizedAcceptedReplyRequest(t *testing.T) (supervisorStartRequest, string
 			file.Path = "in/task-" + string(rune('a'+i)) + "-" + string(rune('a'+j)) + strings.Repeat("p", 20000) + ".bin"
 			task.Data[j] = file
 		}
-		req.tasks[i] = task
+		req.Tasks[i] = task
 	}
-	req.maxModelWorkers = len(req.tasks)
+	req.MaxModelWorkers = len(req.Tasks)
 	return req, backgroundRoot, admissionRoot
 }
 
 // sendStartRequestAsync starts the request write after the exchange reader is
 // running. The oversized valid request can itself exceed pipe capacity.
-func sendStartRequestAsync(t *testing.T, fx *startExchangeFixture, req supervisorStartRequest) <-chan error {
+func sendStartRequestAsync(t *testing.T, fx *startExchangeFixture, req Request) <-chan error {
 	t.Helper()
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
@@ -109,7 +109,7 @@ func TestSupervisorStartExchangeAcceptedReplyZeroByteWriteFailureRollsBack(t *te
 	if !strings.Contains(out.err.Error(), "write rejection frame") {
 		t.Fatalf("error %q does not prove that a rejection write was attempted", out.err)
 	}
-	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("accepted snapshot survived zero-byte transport rollback: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
@@ -172,7 +172,7 @@ func TestSupervisorStartExchangeAcceptedReplyCloseDiagnosticPreservesAccepted(t 
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	sendStartRequest(t, fx, req)
 
-	done := startExchangeWithPrepare(fx, func(got supervisorStartRequest) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(got Request) (*supervisorPreparation, error) {
 		prep, err := prepareSupervisorStart(got)
 		if err != nil {
 			return nil, err
@@ -198,13 +198,13 @@ func TestSupervisorStartExchangeAcceptedReplyCloseDiagnosticPreservesAccepted(t 
 	if !reflect.DeepEqual(out.result.request, req) {
 		t.Fatalf("accepted result did not retain the complete request:\n got: %+v\nwant: %+v", out.result.request, req)
 	}
-	if !equalSnapshots(reply.snapshot, out.result.preparation.snapshot) || len(out.result.preparation.tickets) != len(req.tasks) {
-		t.Fatalf("accepted result did not retain the complete preparation: snapshotEqual=%v tickets=%d wantTickets=%d", equalSnapshots(reply.snapshot, out.result.preparation.snapshot), len(out.result.preparation.tickets), len(req.tasks))
+	if !equalSnapshots(reply.snapshot, out.result.preparation.snapshot) || len(out.result.preparation.tickets) != len(req.Tasks) {
+		t.Fatalf("accepted result did not retain the complete preparation: snapshotEqual=%v tickets=%d wantTickets=%d", equalSnapshots(reply.snapshot, out.result.preparation.snapshot), len(out.result.preparation.tickets), len(req.Tasks))
 	}
-	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); err != nil {
 		t.Fatalf("accepted snapshot disappeared before caller rollback: %v", err)
 	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.Tasks) {
 		t.Fatalf("tickets disappeared before caller rollback: %+v", st.Tickets)
 	}
 	if err := out.result.preparation.rollback(); err != nil {

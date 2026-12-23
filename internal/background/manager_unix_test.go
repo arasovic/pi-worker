@@ -15,6 +15,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -242,24 +243,22 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	// a close-request or detach diagnostic produces after acceptance.
 	var acceptedPath string
 	diagnostic := errors.New("injected detach diagnostic")
-	original := startSupervisorHandoffFunc
-	startSupervisorHandoffFunc = func(_ context.Context, _ string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
-		acceptedPath = req.workspace
+	m.handoff = func(_ context.Context, _ string, req supervisor.Request) (*snapshot.Snapshot, error) {
+		acceptedPath = req.Workspace
 		snap, err := snapshot.New(snapshot.Acceptance{
-			RunID:            req.runID,
-			AcceptedAt:       req.acceptedAt,
-			Workspace:        req.workspace,
+			RunID:            req.RunID,
+			AcceptedAt:       req.AcceptedAt,
+			Workspace:        req.Workspace,
 			Supervisor:       snapshot.ProcessIdentity{PID: 1, CreateTime: 1},
-			Tasks:            req.tasks,
-			ExecutionTimeout: req.executionTimeout,
-			Worktree:         req.worktree,
+			Tasks:            req.Tasks,
+			ExecutionTimeout: req.ExecutionTimeout,
+			Worktree:         req.Worktree,
 		})
 		if err != nil {
 			t.Fatalf("build accepted snapshot: %v", err)
 		}
-		return supervisorStartHandoffResult{snapshot: snap, accepted: true}, diagnostic
+		return &snap, diagnostic
 	}
-	t.Cleanup(func() { startSupervisorHandoffFunc = original })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"context"
@@ -44,16 +44,16 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 	t.Setenv(descendantEnv, descendantPIDPath)
 
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req := supervisorStartRequest{
-		runID:            runlog.RunID(acceptedAt),
-		acceptedAt:       acceptedAt,
-		workspace:        t.TempDir(),
-		tasks:            []run.Task{{Prompt: "run until shutdown", Model: "acme/m-1"}},
-		executionTimeout: 5 * time.Minute,
-		backgroundRoot:   t.TempDir(),
-		admissionRoot:    t.TempDir(),
-		maxModelWorkers:  1,
-		piExecutable:     bgtest.FakePi(t),
+	req := Request{
+		RunID:            runlog.RunID(acceptedAt),
+		AcceptedAt:       acceptedAt,
+		Workspace:        t.TempDir(),
+		Tasks:            []run.Task{{Prompt: "run until shutdown", Model: "acme/m-1"}},
+		ExecutionTimeout: 5 * time.Minute,
+		BackgroundRoot:   t.TempDir(),
+		AdmissionRoot:    t.TempDir(),
+		MaxModelWorkers:  1,
+		PiExecutable:     bgtest.FakePi(t),
 	}
 
 	var proc *roleproc.Process
@@ -69,13 +69,13 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		t.Fatal("handoff reported a non-accepted result")
 	}
 
-	store, err := snapshot.NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.BackgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
 	deadline := time.Now().Add(e2eTerminalDeadline)
 	for {
-		snap, loadErr := store.Load(req.runID)
+		snap, loadErr := store.Load(req.RunID)
 		if loadErr != nil {
 			t.Fatalf("load running snapshot: %v", loadErr)
 		}
@@ -123,7 +123,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 
 	var snap snapshot.Snapshot
 	for {
-		snap, err = store.Load(req.runID)
+		snap, err = store.Load(req.RunID)
 		if err != nil {
 			t.Fatalf("load terminal snapshot: %v", err)
 		}
@@ -156,14 +156,14 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 	assertVoluntaryExit(t, status)
 	assertRoleChildGone(t, pid)
 
-	gate, err := admission.Open(req.admissionRoot, req.maxModelWorkers)
+	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers)
 	if err != nil {
 		t.Fatalf("open admission gate for assertion: %v", err)
 	}
 	if err := gate.Reconcile(); err != nil {
 		t.Fatalf("reconcile admission gate: %v", err)
 	}
-	if st := bgtest.ReadAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, req.AdmissionRoot); len(st.Tickets) != 0 {
 		t.Errorf("admission gate holds live leases after cancellation: %+v", st.Tickets)
 	}
 }

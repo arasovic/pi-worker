@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"context"
@@ -80,17 +80,17 @@ func (w *recordingWorker) workerIDs() []int {
 // completed results.
 func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	if len(req.tasks) != 2 {
-		t.Fatalf("test setup: validStartRequest must carry two tasks, got %d", len(req.tasks))
+	if len(req.Tasks) != 2 {
+		t.Fatalf("test setup: validStartRequest must carry two tasks, got %d", len(req.Tasks))
 	}
 	// A run ID and acceptance instant from this second, so the terminal
 	// snapshot's finishedAt values fall after the accepted snapshot's
 	// acceptedAt on their own rather than on elapsed test time.
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
 	// An existing directory the run's git inspection can reach.
-	req.workspace = t.TempDir()
+	req.Workspace = t.TempDir()
 
 	prep, err := prepareSupervisorStart(req)
 	if err != nil {
@@ -105,8 +105,8 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 
 	// Every accepted task ran once, under its own worker ID.
 	ids := worker.workerIDs()
-	if len(ids) != len(req.tasks) {
-		t.Fatalf("worker ran %d tasks, want %d", len(ids), len(req.tasks))
+	if len(ids) != len(req.Tasks) {
+		t.Fatalf("worker ran %d tasks, want %d", len(ids), len(req.Tasks))
 	}
 	for i, id := range ids {
 		if id != i+1 {
@@ -114,7 +114,7 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 		}
 	}
 
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}
@@ -151,12 +151,12 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 	}
 	// The stored result is the run --json document, so a run in a private
 	// checkout carries the same worktree object a foreground run reports.
-	if want := (run.Worktree{Path: req.worktree.Path, Branch: req.worktree.Branch}); loaded.Result.Worktree == nil || *loaded.Result.Worktree != want {
+	if want := (run.Worktree{Path: req.Worktree.Path, Branch: req.Worktree.Branch}); loaded.Result.Worktree == nil || *loaded.Result.Worktree != want {
 		t.Errorf("result.worktree = %+v, want %+v", loaded.Result.Worktree, want)
 	}
 
-	if len(loaded.Workers) != len(req.tasks) {
-		t.Fatalf("workers = %d, want %d", len(loaded.Workers), len(req.tasks))
+	if len(loaded.Workers) != len(req.Tasks) {
+		t.Fatalf("workers = %d, want %d", len(loaded.Workers), len(req.Tasks))
 	}
 	for i, w := range loaded.Workers {
 		if w.State != snapshot.WorkerCompleted {
@@ -171,7 +171,7 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 		if w.Result.Status != pi.StatusCompleted {
 			t.Errorf("worker[%d].result.status = %q, want %q", i+1, w.Result.Status, pi.StatusCompleted)
 		}
-		if want := req.tasks[i].Model; w.Result.Model != want {
+		if want := req.Tasks[i].Model; w.Result.Model != want {
 			t.Errorf("worker[%d].result.model = %q, want %q", i+1, w.Result.Model, want)
 		}
 		if w.StartedAt == nil {
@@ -201,14 +201,14 @@ func TestWriteFailedTerminalSnapshotKeepsTheRunWorktree(t *testing.T) {
 		t.Fatalf("writeFailedTerminalSnapshot: %v", err)
 	}
 
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload failed terminal snapshot: %v", err)
 	}
 	if !loaded.Terminal || loaded.Result == nil {
 		t.Fatalf("snapshot terminal=%v result=%v, want a terminal snapshot with a result", loaded.Terminal, loaded.Result)
 	}
-	if want := (run.Worktree{Path: req.worktree.Path, Branch: req.worktree.Branch}); loaded.Result.Worktree == nil || *loaded.Result.Worktree != want {
+	if want := (run.Worktree{Path: req.Worktree.Path, Branch: req.Worktree.Branch}); loaded.Result.Worktree == nil || *loaded.Result.Worktree != want {
 		t.Errorf("result.worktree = %+v, want %+v", loaded.Result.Worktree, want)
 	}
 	if loaded.Error != "controller vanished" {
@@ -219,7 +219,7 @@ func TestWriteFailedTerminalSnapshotKeepsTheRunWorktree(t *testing.T) {
 // writeFailedTerminalSnapshotForTest prepares a run, writes the failed
 // terminal snapshot for it, and returns that snapshot reloaded from the
 // store. It is the shared setup for the two result-shape tests below.
-func writeFailedTerminalSnapshotForTest(t *testing.T, req supervisorStartRequest) snapshot.Snapshot {
+func writeFailedTerminalSnapshotForTest(t *testing.T, req Request) snapshot.Snapshot {
 	t.Helper()
 	prep, err := prepareSupervisorStart(req)
 	if err != nil {
@@ -229,7 +229,7 @@ func writeFailedTerminalSnapshotForTest(t *testing.T, req supervisorStartRequest
 	if err := writeFailedTerminalSnapshot(observer, errors.New("controller vanished")); err != nil {
 		t.Fatalf("writeFailedTerminalSnapshot: %v", err)
 	}
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload failed terminal snapshot: %v", err)
 	}
@@ -246,8 +246,8 @@ func writeFailedTerminalSnapshotForTest(t *testing.T, req supervisorStartRequest
 // `writes` skips with the manifest-unavailable reason.
 func TestWriteFailedTerminalSnapshotCarriesChangesAndDeclaredWrites(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	for i := range req.tasks {
-		if !req.tasks[i].Writes.Declared {
+	for i := range req.Tasks {
+		if !req.Tasks[i].Writes.Declared {
 			t.Fatalf("test setup: task %d must declare writes", i+1)
 		}
 	}
@@ -270,8 +270,8 @@ func TestWriteFailedTerminalSnapshotCarriesChangesAndDeclaredWrites(t *testing.T
 // declared is not told a check ran.
 func TestWriteFailedTerminalSnapshotCarriesChangesWithoutDeclaredWrites(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	for i := range req.tasks {
-		req.tasks[i].Writes = run.WriteDeclaration{}
+	for i := range req.Tasks {
+		req.Tasks[i].Writes = run.WriteDeclaration{}
 	}
 	loaded := writeFailedTerminalSnapshotForTest(t, req)
 
@@ -294,11 +294,11 @@ func TestWriteFailedTerminalSnapshotCarriesChangesWithoutDeclaredWrites(t *testi
 func TestRunAcceptedRunKeepsTheControllerError(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
-	req.workspace = t.TempDir()
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
+	req.Workspace = t.TempDir()
 	const missing = "pi-worker-test-no-such-verify-command"
-	req.verify = []string{missing}
+	req.Verify = []string{missing}
 	_, lookErr := exec.LookPath(missing)
 	if lookErr == nil {
 		t.Fatalf("test setup: %q must not resolve", missing)
@@ -314,7 +314,7 @@ func TestRunAcceptedRunKeepsTheControllerError(t *testing.T) {
 		t.Fatal("runAcceptedRunWith returned nil, want the controller error")
 	}
 
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}
@@ -403,9 +403,9 @@ func waitForRunningSnapshot(t *testing.T, store *snapshot.Store, runID string) s
 func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
-	req.workspace = t.TempDir()
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
+	req.Workspace = t.TempDir()
 
 	prep, err := prepareSupervisorStart(req)
 	if err != nil {
@@ -436,15 +436,15 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	runDone := make(chan error, 1)
 	go func() { runDone <- runAcceptedRunWith(context.Background(), worker, stored) }()
 
-	running := waitForRunningSnapshot(t, prep.store, req.runID)
+	running := waitForRunningSnapshot(t, prep.store, req.RunID)
 	if running.Terminal {
 		t.Errorf("mid-run terminal = true, want false")
 	}
 	if running.State != snapshot.RunRunning {
 		t.Errorf("mid-run state = %q, want %q", running.State, snapshot.RunRunning)
 	}
-	if len(running.Workers) != len(req.tasks) {
-		t.Fatalf("mid-run workers = %d, want %d", len(running.Workers), len(req.tasks))
+	if len(running.Workers) != len(req.Tasks) {
+		t.Fatalf("mid-run workers = %d, want %d", len(running.Workers), len(req.Tasks))
 	}
 	if err := running.Validate(); err != nil {
 		t.Fatalf("mid-run running snapshot failed validation: %v", err)
@@ -492,7 +492,7 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 		t.Fatalf("runAcceptedRunWith: %v", runErr)
 	}
 
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}
@@ -554,23 +554,23 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			req, _, admissionRoot := newStartRequestWithTempRoots(t)
 			acceptedAt := time.Now().UTC().Truncate(time.Second)
-			req.runID = runlog.RunID(acceptedAt)
-			req.acceptedAt = acceptedAt
-			req.workspace = t.TempDir()
+			req.RunID = runlog.RunID(acceptedAt)
+			req.AcceptedAt = acceptedAt
+			req.Workspace = t.TempDir()
 
 			prep, err := prepareSupervisorStart(req)
 			if err != nil {
 				t.Fatalf("prepareSupervisorStart: %v", err)
 			}
-			if prepared := bgtest.ReadAdmissionState(t, admissionRoot); len(prepared.Tickets) != len(req.tasks) {
-				t.Fatalf("prepared tickets = %d, want %d: %+v", len(prepared.Tickets), len(req.tasks), prepared.Tickets)
+			if prepared := bgtest.ReadAdmissionState(t, admissionRoot); len(prepared.Tickets) != len(req.Tasks) {
+				t.Fatalf("prepared tickets = %d, want %d: %+v", len(prepared.Tickets), len(req.Tasks), prepared.Tickets)
 			}
 			stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
 
 			if err := runAcceptedRunWith(context.Background(), settledStatusWorker{status: tc.status}, stored); err != nil {
 				t.Fatalf("runAcceptedRunWith: %v", err)
 			}
-			if _, err := prep.store.Load(req.runID); err != nil {
+			if _, err := prep.store.Load(req.RunID); err != nil {
 				t.Fatalf("reload terminal snapshot: %v", err)
 			}
 
@@ -578,7 +578,7 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 			// the same root, reconcile, and read what is left. Reconcile only
 			// reaps tickets whose owner is gone, so any ticket this still-live
 			// process owns is a lease the run never released.
-			gate, err := admission.Open(admissionRoot, req.maxModelWorkers)
+			gate, err := admission.Open(admissionRoot, req.MaxModelWorkers)
 			if err != nil {
 				t.Fatalf("open admission gate for assertion: %v", err)
 			}
@@ -600,10 +600,10 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 func TestRunAcceptedRunWritesItsRecordInItsRunDirectory(t *testing.T) {
 	req, backgroundRoot, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
-	req.workspace = t.TempDir()
-	req.verify = nil
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
+	req.Workspace = t.TempDir()
+	req.Verify = nil
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 
@@ -615,7 +615,7 @@ func TestRunAcceptedRunWritesItsRecordInItsRunDirectory(t *testing.T) {
 	if err := runAcceptedRunWith(context.Background(), &recordingWorker{}, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v", err)
 	}
-	for _, dir := range []string{cwd, backgroundRoot, req.workspace} {
+	for _, dir := range []string{cwd, backgroundRoot, req.Workspace} {
 		matches, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
 		if err != nil {
 			t.Fatalf("glob %s: %v", dir, err)
@@ -624,7 +624,7 @@ func TestRunAcceptedRunWritesItsRecordInItsRunDirectory(t *testing.T) {
 			t.Fatalf("the run wrote a flat record %v", matches)
 		}
 	}
-	record, err := os.ReadFile(filepath.Join(backgroundRoot, req.runID, "record.jsonl"))
+	record, err := os.ReadFile(filepath.Join(backgroundRoot, req.RunID, "record.jsonl"))
 	if err != nil {
 		t.Fatalf("read the run directory's record: %v", err)
 	}
@@ -686,10 +686,10 @@ func (w unwritableLaunchWorker) Run(ctx context.Context, req pi.WorkerRequest) p
 func TestRunAcceptedRunIdentityFailureFailsTheRun(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
-	req.workspace = t.TempDir()
-	req.verify = nil
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
+	req.Workspace = t.TempDir()
+	req.Verify = nil
 
 	const badPID = 1 << 30
 	original := supervisorPidCreateTime
@@ -711,7 +711,7 @@ func TestRunAcceptedRunIdentityFailureFailsTheRun(t *testing.T) {
 		t.Fatal("runAcceptedRunWith returned nil, want the identity failure")
 	}
 
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}
@@ -730,8 +730,8 @@ func TestRunAcceptedRunIdentityFailureFailsTheRun(t *testing.T) {
 	if loaded.Result == nil {
 		t.Fatal("result must not be nil: the completed workers' results are kept")
 	}
-	if len(loaded.Result.Workers) != len(req.tasks) {
-		t.Errorf("result.workers = %d, want %d", len(loaded.Result.Workers), len(req.tasks))
+	if len(loaded.Result.Workers) != len(req.Tasks) {
+		t.Errorf("result.workers = %d, want %d", len(loaded.Result.Workers), len(req.Tasks))
 	}
 	if loaded.Result.Changes == nil {
 		t.Error("result.changes must be present: a git inspector was configured")
@@ -759,10 +759,10 @@ func TestRunAcceptedRunIdentityFailureFailsTheRun(t *testing.T) {
 func TestRunAcceptedRunPersistFailureDoesNotFailTheRun(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req.runID = runlog.RunID(acceptedAt)
-	req.acceptedAt = acceptedAt
-	req.workspace = t.TempDir()
-	req.verify = nil
+	req.RunID = runlog.RunID(acceptedAt)
+	req.AcceptedAt = acceptedAt
+	req.Workspace = t.TempDir()
+	req.Verify = nil
 
 	var stderr strings.Builder
 	originalStderr := supervisorStderr
@@ -776,12 +776,12 @@ func TestRunAcceptedRunPersistFailureDoesNotFailTheRun(t *testing.T) {
 	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
 	worker := unwritableLaunchWorker{
 		launchReportingWorker: launchReportingWorker{report: map[int]int{1: os.Getpid()}},
-		snapshotPath:          filepath.Join(req.backgroundRoot, req.runID, runlog.SnapshotFileName),
+		snapshotPath:          filepath.Join(req.BackgroundRoot, req.RunID, runlog.SnapshotFileName),
 	}
 	if err := runAcceptedRunWith(context.Background(), worker, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v, want nil for a persist-only failure", err)
 	}
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}

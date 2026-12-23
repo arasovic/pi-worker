@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package background
+package supervisor
 
 import (
 	"errors"
@@ -18,7 +16,7 @@ import (
 // stub that returns a non-nil preparation together with an error, the
 // retry-only cleanup branch that production preparation can reach only
 // when a Store.Create failure is combined with a failing ticket cancel.
-type supervisorStartPrepareFunc func(req supervisorStartRequest) (*supervisorPreparation, error)
+type supervisorStartPrepareFunc func(req Request) (*supervisorPreparation, error)
 
 // supervisorStartResult is the outcome of one child-side supervisor start
 // exchange over the child role pipes.
@@ -33,7 +31,7 @@ type supervisorStartPrepareFunc func(req supervisorStartRequest) (*supervisorPre
 // with accepted false must never be scheduled; the caller owns it and
 // must finish the rollback.
 type supervisorStartResult struct {
-	request     supervisorStartRequest
+	request     Request
 	preparation *supervisorPreparation
 	accepted    bool
 }

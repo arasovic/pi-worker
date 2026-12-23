@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"bytes"
@@ -309,29 +309,29 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	// The reply snapshot is bound to the request and to the exact spawned
 	// child: the handoff already enforced the full binding, and the spot
 	// checks make the bound identity visible.
-	if snap.RunID != req.runID || snap.Workspace != req.workspace {
+	if snap.RunID != req.RunID || snap.Workspace != req.Workspace {
 		t.Fatalf("snapshot identity mismatch: runId=%q workspace=%q", snap.RunID, snap.Workspace)
 	}
 	if snap.Supervisor.PID != pid {
 		t.Fatalf("snapshot supervisor pid %d != spawned child pid %d", snap.Supervisor.PID, pid)
 	}
-	if len(snap.Workers) != len(req.tasks) {
-		t.Fatalf("snapshot workers = %d, want %d", len(snap.Workers), len(req.tasks))
+	if len(snap.Workers) != len(req.Tasks) {
+		t.Fatalf("snapshot workers = %d, want %d", len(snap.Workers), len(req.Tasks))
 	}
-	wantTimeout := req.executionTimeout.String()
+	wantTimeout := req.ExecutionTimeout.String()
 	for i, worker := range snap.Workers {
 		if worker.WorkerID != i+1 || worker.ExecutionTimeout != wantTimeout {
 			t.Fatalf("worker[%d] mismatch: id=%d timeout=%q", i, worker.WorkerID, worker.ExecutionTimeout)
 		}
 	}
-	if snap.Worktree == nil || *snap.Worktree != *req.worktree {
-		t.Fatalf("snapshot worktree mismatch: got %+v want %+v", snap.Worktree, req.worktree)
+	if snap.Worktree == nil || *snap.Worktree != *req.Worktree {
+		t.Fatalf("snapshot worktree mismatch: got %+v want %+v", snap.Worktree, req.Worktree)
 	}
 
 	// The child writes the accepted reply only after its acceptance is
 	// durable, so both the Snapshot and the ticket batch are observable
 	// when the handoff returns.
-	snapPath := filepath.Join(backgroundRoot, req.runID, "snapshot.json")
+	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
 	if _, err := os.Stat(snapPath); err != nil {
 		t.Fatalf("accepted snapshot not durable when the handoff returned: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("construct store for reload: %v", err)
 	}
-	loaded, err := store.Load(req.runID)
+	loaded, err := store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload accepted snapshot from disk: %v", err)
 	}
@@ -352,11 +352,11 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	}
 	requireNoDataBytesLeak(t, disk)
 	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
+	if len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
 	}
 	for i, tk := range st.Tickets {
-		if tk.RunID != req.runID || tk.WorkerID != i+1 || tk.State != "queued" {
+		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" {
 			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
 		}
 		if tk.OwnerPID != pid {
@@ -389,7 +389,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	marker := []byte("occupied run directory entry")
 	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
 		t.Fatalf("write occupied run dir entry: %v", err)
@@ -428,8 +428,8 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	// The child rolled back before rejecting: the occupied entry is the
 	// only content under the background root, byte-identical, and no
 	// durable ticket remains.
-	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.runID {
-		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.runID)
+	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.RunID {
+		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.RunID)
 	}
 	got, rerr := os.ReadFile(runDir)
 	if rerr != nil {
@@ -516,7 +516,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 		t.Fatalf("error %q does not report the bind failure", err)
 	}
 	want := fmt.Sprintf("workspace %q does not match request workspace %q",
-		supervisorHandoffTamperedWorkspace, req.workspace)
+		supervisorHandoffTamperedWorkspace, req.Workspace)
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("error %q does not identify the single mismatched workspace field: %q", err, want)
 	}
@@ -545,7 +545,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	// The bind failed, so the reply was never accepted: the never-accepted
 	// snapshot and its run directory must have been rolled back by the
 	// starter even though the child had durably written them.
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	if _, statErr := os.Stat(runDir); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("run directory survived a non-accepted start: stat %s = %v", runDir, statErr)
 	}
@@ -553,11 +553,11 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	// starter: their owner is the reaped child, so the durable batch is
 	// still observable here.
 	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
+	if len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
 	}
 	for i, tk := range st.Tickets {
-		if tk.RunID != req.runID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
+		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
 			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
 		}
 	}
@@ -615,16 +615,16 @@ func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	// even though the child had already written it before truncating the
 	// frame. The admission tickets are recovered by Gate.Reconcile, not by
 	// the starter, so their durable batch is still observable.
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	if _, statErr := os.Stat(runDir); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("run directory survived a non-accepted start: stat %s = %v", runDir, statErr)
 	}
 	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
+	if len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
 	}
 	for i, tk := range st.Tickets {
-		if tk.RunID != req.runID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
+		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
 			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
 		}
 	}
@@ -668,7 +668,7 @@ func TestStartSupervisorHandoffEarlyExitClosesChild(t *testing.T) {
 // in-flight send, and report the cancellation with accepted=false.
 func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	req.tasks[0].Prompt = strings.Repeat("π", 1<<20) // 1 MiB: beyond any pipe buffer
+	req.Tasks[0].Prompt = strings.Repeat("π", 1<<20) // 1 MiB: beyond any pipe buffer
 	exe := writeRoleProcessSleepScript(t)
 	var proc *roleproc.Process
 	var pid int
@@ -799,7 +799,7 @@ func TestStartSupervisorHandoffCanceledContextNeverStarts(t *testing.T) {
 // invalid request fails at encode time, before any process is created.
 func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
 	req := validStartRequest()
-	req.runID = "bogus"
+	req.RunID = "bogus"
 	calls := 0
 	start := func(string, roleproc.Role) (supervisorChild, error) {
 		calls++
@@ -868,7 +868,7 @@ func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testin
 		!strings.Contains(err.Error(), "detach accepted supervisor") {
 		t.Fatalf("error %q does not carry the detach diagnostic", err)
 	}
-	if result.snapshot.RunID != req.runID {
+	if result.snapshot.RunID != req.RunID {
 		t.Fatalf("accepted snapshot lost across the detach diagnostic: runId=%q", result.snapshot.RunID)
 	}
 
@@ -890,7 +890,7 @@ func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testin
 // context check and the process start.
 func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
 	req := validStartRequest()
-	req.tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit) // encoded JSON exceeds the limit
+	req.Tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit) // encoded JSON exceeds the limit
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized request: %v", err)
@@ -916,7 +916,7 @@ func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
 	if errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v reports the cancellation instead of the oversize rejection: the size check must precede the context check", err)
 	}
-	if !errors.Is(err, ErrStartRequestTooLarge) {
+	if !errors.Is(err, ErrRequestTooLarge) {
 		t.Fatalf("error %v does not carry ErrStartRequestTooLarge", err)
 	}
 	if !strings.Contains(err.Error(), fmt.Sprintf("encode to %d bytes", len(payload))) {
@@ -943,14 +943,14 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 	// and every three added content bytes add exactly four base64 bytes:
 	// the deficit plus a small margin, floored to whole groups, is enough
 	// to land the encoded request just over the limit.
-	req.tasks[0].Data = []run.DataFile{{Path: "in/blob.bin", Content: []byte("x")}}
+	req.Tasks[0].Data = []run.DataFile{{Path: "in/blob.bin", Content: []byte("x")}}
 	base, err := encodeSupervisorStartRequest(req)
 	if err != nil {
 		t.Fatalf("encode probe request: %v", err)
 	}
 	deficit := roleproc.FrameLimit + 16 - len(base)
 	contentLen := 1 + (deficit/4)*3
-	req.tasks[0].Data[0].Content = bytes.Repeat([]byte("d"), contentLen)
+	req.Tasks[0].Data[0].Content = bytes.Repeat([]byte("d"), contentLen)
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized data request: %v", err)
@@ -970,7 +970,7 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 	if result.accepted {
 		t.Fatal("oversized data request reported acceptance")
 	}
-	if !errors.Is(err, ErrStartRequestTooLarge) {
+	if !errors.Is(err, ErrRequestTooLarge) {
 		t.Fatalf("error %v does not carry ErrStartRequestTooLarge", err)
 	}
 	if errors.Is(err, context.Canceled) {
@@ -1024,7 +1024,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *
 	if !strings.Contains(err.Error(), "detach accepted supervisor") {
 		t.Fatalf("error %q does not carry the joined detach diagnostic", err)
 	}
-	if result.snapshot.RunID != req.runID || result.snapshot.Supervisor.PID != pid {
+	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
 		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
 			result.snapshot.RunID, result.snapshot.Supervisor.PID)
 	}
@@ -1048,7 +1048,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *
 func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	marker := []byte("occupied run directory entry")
 	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
 		t.Fatalf("write occupied run dir entry: %v", err)
@@ -1079,8 +1079,8 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T
 	// The child rolled back before rejecting: the occupied entry is the
 	// only content under the background root, and no durable ticket
 	// remains.
-	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.runID {
-		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.runID)
+	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.RunID {
+		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.RunID)
 	}
 	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("durable tickets left after the rejection: %+v", st.Tickets)
@@ -1183,13 +1183,13 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *test
 	if !strings.Contains(err.Error(), "close request writer") {
 		t.Fatalf("error %q does not join the close request diagnostic", err)
 	}
-	if result.snapshot.RunID != req.runID || result.snapshot.Supervisor.PID != pid {
+	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
 		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
 			result.snapshot.RunID, result.snapshot.Supervisor.PID)
 	}
 
 	// The accepted snapshot is kept: this cancellation never rolled it back.
-	snapPath := filepath.Join(backgroundRoot, req.runID, "snapshot.json")
+	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
 	if _, statErr := os.Stat(snapPath); statErr != nil {
 		t.Fatalf("accepted snapshot missing: stat %s = %v", snapPath, statErr)
 	}
@@ -1212,13 +1212,13 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 	const supervisorPID = 4242
 	req := validStartRequest()
 	base, err := snapshot.New(snapshot.Acceptance{
-		RunID:            req.runID,
-		AcceptedAt:       req.acceptedAt,
-		Workspace:        req.workspace,
+		RunID:            req.RunID,
+		AcceptedAt:       req.AcceptedAt,
+		Workspace:        req.Workspace,
 		Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-		Tasks:            req.tasks,
-		ExecutionTimeout: req.executionTimeout,
-		Worktree:         req.worktree,
+		Tasks:            req.Tasks,
+		ExecutionTimeout: req.ExecutionTimeout,
+		Worktree:         req.Worktree,
 	})
 	if err != nil {
 		t.Fatalf("build baseline snapshot: %v", err)
@@ -1273,15 +1273,15 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		// binding compares the same normalized instant, so a request whose
 		// acceptedAt carries sub-second precision still binds.
 		sub := validStartRequest()
-		sub.acceptedAt = time.Date(2025, 1, 2, 10, 11, 12, 500_000_000, time.UTC)
+		sub.AcceptedAt = time.Date(2025, 1, 2, 10, 11, 12, 500_000_000, time.UTC)
 		snap, err := snapshot.New(snapshot.Acceptance{
-			RunID:            sub.runID,
-			AcceptedAt:       sub.acceptedAt,
-			Workspace:        sub.workspace,
+			RunID:            sub.RunID,
+			AcceptedAt:       sub.AcceptedAt,
+			Workspace:        sub.Workspace,
 			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-			Tasks:            sub.tasks,
-			ExecutionTimeout: sub.executionTimeout,
-			Worktree:         sub.worktree,
+			Tasks:            sub.Tasks,
+			ExecutionTimeout: sub.ExecutionTimeout,
+			Worktree:         sub.Worktree,
 		})
 		if err != nil {
 			t.Fatalf("build sub-second snapshot: %v", err)
@@ -1294,12 +1294,12 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 	t.Run("request without worktree", func(t *testing.T) {
 		plain := minimalStartRequest()
 		snap, err := snapshot.New(snapshot.Acceptance{
-			RunID:            plain.runID,
-			AcceptedAt:       plain.acceptedAt,
-			Workspace:        plain.workspace,
+			RunID:            plain.RunID,
+			AcceptedAt:       plain.AcceptedAt,
+			Workspace:        plain.Workspace,
 			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-			Tasks:            plain.tasks,
-			ExecutionTimeout: plain.executionTimeout,
+			Tasks:            plain.Tasks,
+			ExecutionTimeout: plain.ExecutionTimeout,
 		})
 		if err != nil {
 			t.Fatalf("build worktree-less snapshot: %v", err)

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"fmt"
@@ -32,6 +32,5 @@ func runSupervisorDispatchSignalChild() {
 		time.Sleep(200 * time.Millisecond)
 		return supervisorStartResult{}, nil
 	}
-	_, code := dispatchSupervisorRole(os.Stderr)
-	os.Exit(code)
+	os.Exit(Serve(os.Stderr))
 }

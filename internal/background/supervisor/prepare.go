@@ -1,4 +1,4 @@
-package background
+package supervisor
 
 import (
 	"errors"
@@ -72,22 +72,22 @@ type supervisorPreparation struct {
 // returns before anything is persisted, so nothing needs cleanup. On
 // success the returned preparation is the caller's to confirm as an
 // accepted reply or to roll back.
-func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation, error) {
+func prepareSupervisorStart(req Request) (*supervisorPreparation, error) {
 	// Phase 1 — validate the request before touching any state.
 	if err := validateSupervisorStartRequest(req); err != nil {
-		return nil, fmt.Errorf("prepare supervisor start (run %s): validate request: %w", req.runID, err)
+		return nil, fmt.Errorf("prepare supervisor start (run %s): validate request: %w", req.RunID, err)
 	}
 
 	// Phase 2 — construct the snapshot store.
-	store, err := snapshot.NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.BackgroundRoot)
 	if err != nil {
-		return nil, fmt.Errorf("prepare supervisor start (run %s): construct store: %w", req.runID, err)
+		return nil, fmt.Errorf("prepare supervisor start (run %s): construct store: %w", req.RunID, err)
 	}
 
 	// Phase 3 — open the admission gate.
-	gate, err := admission.Open(req.admissionRoot, req.maxModelWorkers)
+	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers)
 	if err != nil {
-		return nil, fmt.Errorf("prepare supervisor start (run %s): open admission gate: %w", req.runID, err)
+		return nil, fmt.Errorf("prepare supervisor start (run %s): open admission gate: %w", req.RunID, err)
 	}
 
 	// Phase 4 — read the gate's stored owner identity. Open already
@@ -98,27 +98,27 @@ func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation,
 
 	// Phase 5 — build the accepted snapshot using exactly that identity.
 	snapshot, err := snapshot.New(snapshot.Acceptance{
-		RunID:            req.runID,
-		AcceptedAt:       req.acceptedAt,
-		Workspace:        req.workspace,
+		RunID:            req.RunID,
+		AcceptedAt:       req.AcceptedAt,
+		Workspace:        req.Workspace,
 		Supervisor:       snapshot.ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime},
-		Tasks:            req.tasks,
-		ExecutionTimeout: req.executionTimeout,
-		Worktree:         req.worktree,
+		Tasks:            req.Tasks,
+		ExecutionTimeout: req.ExecutionTimeout,
+		Worktree:         req.Worktree,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("prepare supervisor start (run %s): build accepted snapshot: %w", req.runID, err)
+		return nil, fmt.Errorf("prepare supervisor start (run %s): build accepted snapshot: %w", req.RunID, err)
 	}
 
 	// Phase 6 — build worker IDs 1..N and prepare the whole batch in one
 	// atomic admission transition. Tickets come back in task order.
-	requests := make([]admission.Request, len(req.tasks))
-	for i := range req.tasks {
-		requests[i] = admission.Request{RunID: req.runID, WorkerID: i + 1}
+	requests := make([]admission.Request, len(req.Tasks))
+	for i := range req.Tasks {
+		requests[i] = admission.Request{RunID: req.RunID, WorkerID: i + 1}
 	}
 	tickets, err := gate.Prepare(requests)
 	if err != nil {
-		return nil, fmt.Errorf("prepare supervisor start (run %s): prepare admission tickets: %w", req.runID, err)
+		return nil, fmt.Errorf("prepare supervisor start (run %s): prepare admission tickets: %w", req.RunID, err)
 	}
 
 	// Phase 7 — persist the accepted snapshot after the tickets. If Create
@@ -132,8 +132,8 @@ func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation,
 	prep := &supervisorPreparation{snapshot: snapshot, store: store, tickets: tickets}
 	lock, err := store.Create(snapshot)
 	if err != nil {
-		createErr := fmt.Errorf("prepare supervisor start (run %s): create snapshot: %w", req.runID, err)
-		if cancelErr := cancelPreparedTickets(req.runID, tickets); cancelErr != nil {
+		createErr := fmt.Errorf("prepare supervisor start (run %s): create snapshot: %w", req.RunID, err)
+		if cancelErr := cancelPreparedTickets(req.RunID, tickets); cancelErr != nil {
 			return prep, errors.Join(createErr, cancelErr)
 		}
 		return nil, createErr

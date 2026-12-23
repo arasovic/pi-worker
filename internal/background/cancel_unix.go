@@ -49,11 +49,11 @@ func (m *Manager) Cancel(runID string) (snapshot.Snapshot, error) {
 	case runlog.LockUnknown:
 		return snap, &SupervisorUnavailableError{PID: snap.Supervisor.PID, Reason: errors.New("owner lock cannot be probed")}
 	}
-	created, err := supervisorPidCreateTime(snap.Supervisor.PID)
+	identity, err := m.identify(snap.Supervisor.PID)
 	if err != nil {
 		return snap, &SupervisorUnavailableError{PID: snap.Supervisor.PID, Reason: err}
 	}
-	if created != snap.Supervisor.CreateTime {
+	if created := identity.CreateTime; created != snap.Supervisor.CreateTime {
 		return snap, &SupervisorUnavailableError{
 			PID:    snap.Supervisor.PID,
 			Reason: fmt.Errorf("creation time %d does not match recorded %d", created, snap.Supervisor.CreateTime),

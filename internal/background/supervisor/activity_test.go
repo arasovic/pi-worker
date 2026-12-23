@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"os"
@@ -26,7 +26,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	// Promote worker 1 with this live process's identity so the durable
 	// snapshot has a running worker to report activity against.
 	observer.observer()(1, os.Getpid())
-	before, err := prep.store.Load(req.runID)
+	before, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("load running snapshot: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	activityAt := time.Now().UTC().Truncate(time.Second)
 	observer.activity()(1, pi.Activity{LastEventAt: activityAt, LastTool: "bash", ToolCalls: 3})
 
-	got, err := prep.store.Load(req.runID)
+	got, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("load snapshot after activity: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestSupervisorRunObserverActivityReplaceFailureIsSilent(t *testing.T) {
 	}
 
 	// Remove the run directory so the next Replace cannot succeed.
-	if err := os.RemoveAll(filepath.Join(req.backgroundRoot, string(req.runID))); err != nil {
+	if err := os.RemoveAll(filepath.Join(req.BackgroundRoot, string(req.RunID))); err != nil {
 		t.Fatalf("remove run directory: %v", err)
 	}
 	observer.activity()(1, pi.Activity{LastEventAt: time.Now().UTC(), ToolCalls: 1})

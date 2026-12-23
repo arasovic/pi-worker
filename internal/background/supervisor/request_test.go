@@ -1,4 +1,4 @@
-package background
+package supervisor
 
 import (
 	"bytes"
@@ -18,12 +18,12 @@ import (
 // ordered tasks, declared and declared-empty writes, ordered binary data,
 // a verify argv, a prepared worktree, and every scalar filled in. Each
 // call returns fresh memory so tests may mutate freely.
-func validStartRequest() supervisorStartRequest {
-	return supervisorStartRequest{
-		runID:      "20250102T101112Z-4242",
-		acceptedAt: time.Date(2025, 1, 2, 10, 11, 12, 0, time.UTC),
-		workspace:  "ws",
-		tasks: []run.Task{
+func validStartRequest() Request {
+	return Request{
+		RunID:      "20250102T101112Z-4242",
+		AcceptedAt: time.Date(2025, 1, 2, 10, 11, 12, 0, time.UTC),
+		Workspace:  "ws",
+		Tasks: []run.Task{
 			{
 				Prompt:        "first task",
 				Model:         "acme/m-1",
@@ -42,29 +42,29 @@ func validStartRequest() supervisorStartRequest {
 				Writes: run.WriteDeclaration{Declared: true},
 			},
 		},
-		verify:           []string{"go", "test", "./..."},
-		executionTimeout: 90 * time.Minute,
-		backgroundRoot:   "/bg",
-		admissionRoot:    "/adm",
-		maxModelWorkers:  2,
-		worktree:         &worktree.Prepared{Name: "issue-204", Path: "/wt/issue-204", Branch: "run/issue-204", Head: "cafe1234"},
-		piExecutable:     "/usr/bin/pi",
-		debug:            true,
-		noTranscript:     true,
+		Verify:           []string{"go", "test", "./..."},
+		ExecutionTimeout: 90 * time.Minute,
+		BackgroundRoot:   "/bg",
+		AdmissionRoot:    "/adm",
+		MaxModelWorkers:  2,
+		Worktree:         &worktree.Prepared{Name: "issue-204", Path: "/wt/issue-204", Branch: "run/issue-204", Head: "cafe1234"},
+		PiExecutable:     "/usr/bin/pi",
+		Debug:            true,
+		NoTranscript:     true,
 	}
 }
 
 // minimalStartRequest strips a valid request down to the smallest shape
 // that still encodes: no verify, no worktree, no writes, no data, debug off,
 // transcript kept.
-func minimalStartRequest() supervisorStartRequest {
+func minimalStartRequest() Request {
 	req := validStartRequest()
-	req.tasks = []run.Task{{Prompt: "p", Model: "acme/m-1"}}
-	req.verify = nil
-	req.executionTimeout = time.Hour
-	req.worktree = nil
-	req.debug = false
-	req.noTranscript = false
+	req.Tasks = []run.Task{{Prompt: "p", Model: "acme/m-1"}}
+	req.Verify = nil
+	req.ExecutionTimeout = time.Hour
+	req.Worktree = nil
+	req.Debug = false
+	req.NoTranscript = false
 	return req
 }
 
@@ -123,7 +123,7 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 	if len(big) <= 4096 {
 		t.Fatalf("test prompt too small: %d bytes", len(big))
 	}
-	req.tasks[0].Prompt = big
+	req.Tasks[0].Prompt = big
 
 	encoded, err := encodeSupervisorStartRequest(req)
 	if err != nil {
@@ -134,30 +134,30 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 
-	if back.runID != req.runID || back.workspace != req.workspace {
-		t.Fatalf("identity mismatch: runID=%q workspace=%q", back.runID, back.workspace)
+	if back.RunID != req.RunID || back.Workspace != req.Workspace {
+		t.Fatalf("identity mismatch: runID=%q workspace=%q", back.RunID, back.Workspace)
 	}
-	if !back.acceptedAt.Equal(req.acceptedAt) || back.acceptedAt.Location() != time.UTC {
-		t.Fatalf("acceptedAt mismatch: %v", back.acceptedAt)
+	if !back.AcceptedAt.Equal(req.AcceptedAt) || back.AcceptedAt.Location() != time.UTC {
+		t.Fatalf("acceptedAt mismatch: %v", back.AcceptedAt)
 	}
-	if back.executionTimeout != req.executionTimeout {
-		t.Fatalf("executionTimeout mismatch: %s", back.executionTimeout)
+	if back.ExecutionTimeout != req.ExecutionTimeout {
+		t.Fatalf("executionTimeout mismatch: %s", back.ExecutionTimeout)
 	}
-	if back.backgroundRoot != req.backgroundRoot || back.admissionRoot != req.admissionRoot {
-		t.Fatalf("roots mismatch: %q %q", back.backgroundRoot, back.admissionRoot)
+	if back.BackgroundRoot != req.BackgroundRoot || back.AdmissionRoot != req.AdmissionRoot {
+		t.Fatalf("roots mismatch: %q %q", back.BackgroundRoot, back.AdmissionRoot)
 	}
-	if back.maxModelWorkers != req.maxModelWorkers || back.piExecutable != req.piExecutable || back.debug != req.debug || back.noTranscript != req.noTranscript {
+	if back.MaxModelWorkers != req.MaxModelWorkers || back.PiExecutable != req.PiExecutable || back.Debug != req.Debug || back.NoTranscript != req.NoTranscript {
 		t.Fatalf("scalars mismatch: %+v", back)
 	}
-	if !slices.Equal(back.verify, []string{"go", "test", "./..."}) {
-		t.Fatalf("verify argv mismatch: %q", back.verify)
+	if !slices.Equal(back.Verify, []string{"go", "test", "./..."}) {
+		t.Fatalf("verify argv mismatch: %q", back.Verify)
 	}
 
 	// Task order and content survive, including the big prompt.
-	if len(back.tasks) != 2 {
-		t.Fatalf("task count mismatch: %d", len(back.tasks))
+	if len(back.Tasks) != 2 {
+		t.Fatalf("task count mismatch: %d", len(back.Tasks))
 	}
-	first, second := back.tasks[0], back.tasks[1]
+	first, second := back.Tasks[0], back.Tasks[1]
 	if first.Prompt != big || second.Prompt != "second task" {
 		t.Fatalf("task prompts not preserved in order")
 	}
@@ -188,11 +188,11 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 	}
 
 	// The optional worktree survives.
-	if back.worktree == nil {
+	if back.Worktree == nil {
 		t.Fatalf("worktree lost in round trip")
 	}
-	if *back.worktree != (worktree.Prepared{Name: "issue-204", Path: "/wt/issue-204", Branch: "run/issue-204", Head: "cafe1234"}) {
-		t.Fatalf("worktree mismatch: %+v", *back.worktree)
+	if *back.Worktree != (worktree.Prepared{Name: "issue-204", Path: "/wt/issue-204", Branch: "run/issue-204", Head: "cafe1234"}) {
+		t.Fatalf("worktree mismatch: %+v", *back.Worktree)
 	}
 
 	// Re-encoding the decoded request reproduces the same bytes.
@@ -284,41 +284,41 @@ func TestSupervisorStartRequestDecodeRejects(t *testing.T) {
 func TestSupervisorStartRequestEncodeValidation(t *testing.T) {
 	tests := []struct {
 		name    string
-		mutate  func(*supervisorStartRequest)
+		mutate  func(*Request)
 		wantErr string
 	}{
-		{"run id", func(r *supervisorStartRequest) { r.runID = "bogus" }, "runId"},
-		{"zero acceptedAt", func(r *supervisorStartRequest) { r.acceptedAt = time.Time{} }, "acceptedAt is required"},
-		{"non-UTC acceptedAt", func(r *supervisorStartRequest) {
-			r.acceptedAt = r.acceptedAt.In(time.FixedZone("CET", 3600))
+		{"run id", func(r *Request) { r.RunID = "bogus" }, "runId"},
+		{"zero acceptedAt", func(r *Request) { r.AcceptedAt = time.Time{} }, "acceptedAt is required"},
+		{"non-UTC acceptedAt", func(r *Request) {
+			r.AcceptedAt = r.AcceptedAt.In(time.FixedZone("CET", 3600))
 		}, "acceptedAt must be in UTC"},
-		{"empty workspace", func(r *supervisorStartRequest) { r.workspace = "" }, "workspace is required"},
-		{"no tasks", func(r *supervisorStartRequest) { r.tasks = nil }, "at least one task is required"},
-		{"too many tasks", func(r *supervisorStartRequest) {
+		{"empty workspace", func(r *Request) { r.Workspace = "" }, "workspace is required"},
+		{"no tasks", func(r *Request) { r.Tasks = nil }, "at least one task is required"},
+		{"too many tasks", func(r *Request) {
 			tasks := make([]run.Task, run.MaxTasks+1)
 			for i := range tasks {
 				tasks[i] = run.Task{Prompt: "p", Model: "acme/m-1"}
 			}
-			r.tasks = tasks
+			r.Tasks = tasks
 		}, "at most 3 tasks are supported"},
-		{"empty model", func(r *supervisorStartRequest) { r.tasks[0].Model = "" }, "model is required"},
-		{"malformed model", func(r *supervisorStartRequest) { r.tasks[0].Model = "claude" }, "provider/id"},
-		{"invalid thinking level", func(r *supervisorStartRequest) { r.tasks[0].ThinkingLevel = pi.ThinkingLevel("bogus") }, "thinkingLevel"},
-		{"blank prompt", func(r *supervisorStartRequest) { r.tasks[0].Prompt = " \t\n " }, "prompt must not be blank"},
-		{"write paths without declaration", func(r *supervisorStartRequest) {
-			r.tasks[0].Writes.Declared = false
+		{"empty model", func(r *Request) { r.Tasks[0].Model = "" }, "model is required"},
+		{"malformed model", func(r *Request) { r.Tasks[0].Model = "claude" }, "provider/id"},
+		{"invalid thinking level", func(r *Request) { r.Tasks[0].ThinkingLevel = pi.ThinkingLevel("bogus") }, "thinkingLevel"},
+		{"blank prompt", func(r *Request) { r.Tasks[0].Prompt = " \t\n " }, "prompt must not be blank"},
+		{"write paths without declaration", func(r *Request) {
+			r.Tasks[0].Writes.Declared = false
 		}, "write paths require writesDeclared"},
-		{"mixed declaration", func(r *supervisorStartRequest) {
-			r.tasks[1].Writes.Declared = false
+		{"mixed declaration", func(r *Request) {
+			r.Tasks[1].Writes.Declared = false
 		}, "all-or-none"},
-		{"empty data path", func(r *supervisorStartRequest) { r.tasks[0].Data[0].Path = "" }, "data path is required"},
-		{"zero timeout", func(r *supervisorStartRequest) { r.executionTimeout = 0 }, "executionTimeout must be positive"},
-		{"empty backgroundRoot", func(r *supervisorStartRequest) { r.backgroundRoot = "" }, "backgroundRoot is required"},
-		{"empty admissionRoot", func(r *supervisorStartRequest) { r.admissionRoot = "" }, "admissionRoot is required"},
-		{"zero limit", func(r *supervisorStartRequest) { r.maxModelWorkers = 0 }, "maxModelWorkers must be positive"},
-		{"worktree invalid name", func(r *supervisorStartRequest) { r.worktree.Name = "Bad!" }, "invalid name"},
-		{"worktree branch mismatch", func(r *supervisorStartRequest) { r.worktree.Branch = "main" }, "branch must be run/"},
-		{"empty pi executable", func(r *supervisorStartRequest) { r.piExecutable = "" }, "piExecutable is required"},
+		{"empty data path", func(r *Request) { r.Tasks[0].Data[0].Path = "" }, "data path is required"},
+		{"zero timeout", func(r *Request) { r.ExecutionTimeout = 0 }, "executionTimeout must be positive"},
+		{"empty backgroundRoot", func(r *Request) { r.BackgroundRoot = "" }, "backgroundRoot is required"},
+		{"empty admissionRoot", func(r *Request) { r.AdmissionRoot = "" }, "admissionRoot is required"},
+		{"zero limit", func(r *Request) { r.MaxModelWorkers = 0 }, "maxModelWorkers must be positive"},
+		{"worktree invalid name", func(r *Request) { r.Worktree.Name = "Bad!" }, "invalid name"},
+		{"worktree branch mismatch", func(r *Request) { r.Worktree.Branch = "main" }, "branch must be run/"},
+		{"empty pi executable", func(r *Request) { r.PiExecutable = "" }, "piExecutable is required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -350,17 +350,17 @@ func TestSupervisorStartRequestDecodedOwnsMemory(t *testing.T) {
 	wire.Tasks[0].Data[0].Content[0] = 0xEE
 	wire.Worktree.Name = "changed"
 
-	if decoded.verify[0] != "go" {
-		t.Fatalf("decoded verify aliased wire: %q", decoded.verify[0])
+	if decoded.Verify[0] != "go" {
+		t.Fatalf("decoded verify aliased wire: %q", decoded.Verify[0])
 	}
-	if decoded.tasks[0].Writes.Paths[0] != "a.txt" {
-		t.Fatalf("decoded writes aliased wire: %q", decoded.tasks[0].Writes.Paths[0])
+	if decoded.Tasks[0].Writes.Paths[0] != "a.txt" {
+		t.Fatalf("decoded writes aliased wire: %q", decoded.Tasks[0].Writes.Paths[0])
 	}
-	if decoded.tasks[0].Data[0].Content[0] != 0x00 {
-		t.Fatalf("decoded data aliased wire: %#x", decoded.tasks[0].Data[0].Content[0])
+	if decoded.Tasks[0].Data[0].Content[0] != 0x00 {
+		t.Fatalf("decoded data aliased wire: %#x", decoded.Tasks[0].Data[0].Content[0])
 	}
-	if decoded.worktree.Name != "issue-204" {
-		t.Fatalf("decoded worktree aliased wire: %q", decoded.worktree.Name)
+	if decoded.Worktree.Name != "issue-204" {
+		t.Fatalf("decoded worktree aliased wire: %q", decoded.Worktree.Name)
 	}
 }
 
@@ -375,25 +375,25 @@ func TestSupervisorStartRequestEncodedBytesStableAfterMutation(t *testing.T) {
 		t.Fatalf("encode: %v", err)
 	}
 
-	req.verify[0] = "changed"
-	req.tasks[0].Writes.Paths[0] = "changed"
-	req.tasks[0].Data[0].Content[0] = 0xEE
-	req.worktree.Name = "changed"
+	req.Verify[0] = "changed"
+	req.Tasks[0].Writes.Paths[0] = "changed"
+	req.Tasks[0].Data[0].Content[0] = 0xEE
+	req.Worktree.Name = "changed"
 
 	back, err := decodeSupervisorStartRequest(encoded)
 	if err != nil {
 		t.Fatalf("decode previously encoded bytes: %v", err)
 	}
-	if back.verify[0] != "go" {
-		t.Fatalf("encoded bytes changed with source: verify %q", back.verify[0])
+	if back.Verify[0] != "go" {
+		t.Fatalf("encoded bytes changed with source: verify %q", back.Verify[0])
 	}
-	if back.tasks[0].Writes.Paths[0] != "a.txt" {
-		t.Fatalf("encoded bytes changed with source: writes %q", back.tasks[0].Writes.Paths[0])
+	if back.Tasks[0].Writes.Paths[0] != "a.txt" {
+		t.Fatalf("encoded bytes changed with source: writes %q", back.Tasks[0].Writes.Paths[0])
 	}
-	if back.tasks[0].Data[0].Content[0] != 0x00 {
-		t.Fatalf("encoded bytes changed with source: data %#x", back.tasks[0].Data[0].Content[0])
+	if back.Tasks[0].Data[0].Content[0] != 0x00 {
+		t.Fatalf("encoded bytes changed with source: data %#x", back.Tasks[0].Data[0].Content[0])
 	}
-	if back.worktree.Name != "issue-204" {
-		t.Fatalf("encoded bytes changed with source: worktree %q", back.worktree.Name)
+	if back.Worktree.Name != "issue-204" {
+		t.Fatalf("encoded bytes changed with source: worktree %q", back.Worktree.Name)
 	}
 }

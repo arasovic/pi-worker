@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"errors"
@@ -93,7 +93,7 @@ func TestSupervisorStartExchangePrepareNilWithErrorRejectsCleanly(t *testing.T) 
 	injected := errors.New("injected prepare failure: nothing persisted")
 
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(supervisorStartRequest) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
 		return nil, injected
 	})
 
@@ -155,16 +155,16 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 	if err != nil {
 		t.Fatalf("prepare the real acceptance state: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before the exchange: %v", err)
 	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets before the exchange = %d, want %d", len(st.Tickets), len(req.tasks))
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets before the exchange = %d, want %d", len(st.Tickets), len(req.Tasks))
 	}
 
 	injected := errors.New("injected post-create prepare failure: roll back")
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(supervisorStartRequest) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
 		return prep, injected
 	})
 
@@ -236,7 +236,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 	// An extra entry in the run directory makes strict Store.Remove refuse
 	// before deleting anything: the handshake's one rollback attempt
 	// cannot remove the Snapshot.
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	obstacle := filepath.Join(runDir, "unexpected.txt")
 	if err := os.WriteFile(obstacle, []byte("unexpected"), 0o600); err != nil {
 		t.Fatalf("write unexpected run dir entry: %v", err)
@@ -244,7 +244,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 
 	injected := errors.New("injected post-create prepare failure: cleanup needed")
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(supervisorStartRequest) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
 		return prep, injected
 	})
 
@@ -374,7 +374,7 @@ func TestSupervisorStartExchangeRejectionWriteFailurePreservesOriginalCause(t *t
 			t.Fatalf("close starter response read end: %v", err)
 		}
 
-		done := startExchangeWithPrepare(fx, func(supervisorStartRequest) (*supervisorPreparation, error) {
+		done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
 			return nil, injected
 		})
 		out := waitExchange(t, done)

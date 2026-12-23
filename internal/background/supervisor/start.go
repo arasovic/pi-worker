@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package background
+package supervisor
 
 import (
 	"context"
@@ -56,8 +54,18 @@ func startSupervisorProcess(executable string, r roleproc.Role) (supervisorChild
 
 // startSupervisorHandoff runs the production starter-side half of the
 // one-shot supervisor acceptance handshake.
-func startSupervisorHandoff(ctx context.Context, executable string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
+func startSupervisorHandoff(ctx context.Context, executable string, req Request) (supervisorStartHandoffResult, error) {
 	return startSupervisorHandoffWithProcess(ctx, executable, req, startSupervisorProcess)
+}
+
+// Start starts a supervisor from executable and hands it req. A non-nil
+// snapshot means the run was accepted, whatever the error says.
+func Start(ctx context.Context, executable string, req Request) (*snapshot.Snapshot, error) {
+	result, err := startSupervisorHandoff(ctx, executable, req)
+	if result.accepted {
+		return &result.snapshot, err
+	}
+	return nil, err
 }
 
 // supervisorStartCancelPhase names one cancellation linearization point
@@ -177,7 +185,7 @@ func awaitSupervisorStartReply(ctx context.Context, done <-chan receiveOutcome) 
 // a detach diagnostic returns accepted=true with the accepted snapshot
 // and the diagnostic, and never rolls back or kills the accepted
 // supervisor.
-func startSupervisorHandoffWithProcess(ctx context.Context, executable string, req supervisorStartRequest, start supervisorStartProcessFunc) (result supervisorStartHandoffResult, err error) {
+func startSupervisorHandoffWithProcess(ctx context.Context, executable string, req Request, start supervisorStartProcessFunc) (result supervisorStartHandoffResult, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -200,7 +208,7 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 	if len(payload) > roleproc.FrameLimit {
 		return supervisorStartHandoffResult{}, fmt.Errorf(
 			"%w: the run's prompts and --data files encode to %d bytes, above the %d MiB limit for background runs; shrink the input or run without --background",
-			ErrStartRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
+			ErrRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
 	}
 
 	// Cancellation before process creation leaves nothing to clean up.
@@ -357,12 +365,12 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 // join it into the handoff error. The decided rejection branch and every
 // accepted return are never passed here: the child already rolled back its
 // own state before rejecting, and acceptance is never rolled back.
-func discardUnacceptedStartSnapshot(req supervisorStartRequest) error {
-	store, err := snapshot.NewStore(req.backgroundRoot)
+func discardUnacceptedStartSnapshot(req Request) error {
+	store, err := snapshot.NewStore(req.BackgroundRoot)
 	if err != nil {
 		return fmt.Errorf("start supervisor handoff: roll back unaccepted snapshot: %w", err)
 	}
-	if err := store.Remove(req.runID); err != nil {
+	if err := store.Remove(req.RunID); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -378,18 +386,18 @@ func discardUnacceptedStartSnapshot(req supervisorStartRequest) error {
 // execution timeout — and to the exact spawned supervisor PID. Every
 // mismatch is reported; any mismatch is a protocol failure and the
 // handoff must not accept the supervisor.
-func bindSupervisorStartAccepted(req supervisorStartRequest, snap snapshot.Snapshot, supervisorPID int) error {
+func bindSupervisorStartAccepted(req Request, snap snapshot.Snapshot, supervisorPID int) error {
 	var errs []error
 
-	if snap.RunID != req.runID {
-		errs = append(errs, fmt.Errorf("runId %q does not match request runId %q", snap.RunID, req.runID))
+	if snap.RunID != req.RunID {
+		errs = append(errs, fmt.Errorf("runId %q does not match request runId %q", snap.RunID, req.RunID))
 	}
 
 	// snapshot.New normalizes the accepted time to UTC truncated to whole
 	// seconds before building the snapshot and stamps the initial
 	// snapshot's UpdatedAt with that same instant, so binding compares
 	// the normalized whole-second UTC time on both stamps.
-	wantAcceptedAt := req.acceptedAt.UTC().Truncate(time.Second)
+	wantAcceptedAt := req.AcceptedAt.UTC().Truncate(time.Second)
 	if !snap.AcceptedAt.Equal(wantAcceptedAt) {
 		errs = append(errs, fmt.Errorf("acceptedAt %s does not match request acceptedAt %s",
 			snap.AcceptedAt.Format(time.RFC3339), wantAcceptedAt.Format(time.RFC3339)))
@@ -399,20 +407,20 @@ func bindSupervisorStartAccepted(req supervisorStartRequest, snap snapshot.Snaps
 			snap.UpdatedAt.Format(time.RFC3339), wantAcceptedAt.Format(time.RFC3339)))
 	}
 
-	if snap.Workspace != req.workspace {
-		errs = append(errs, fmt.Errorf("workspace %q does not match request workspace %q", snap.Workspace, req.workspace))
+	if snap.Workspace != req.Workspace {
+		errs = append(errs, fmt.Errorf("workspace %q does not match request workspace %q", snap.Workspace, req.Workspace))
 	}
 
-	if !equalWorktree(req.worktree, snap.Worktree) {
+	if !equalWorktree(req.Worktree, snap.Worktree) {
 		errs = append(errs, errors.New("worktree does not match the request worktree"))
 	}
 
-	projected := run.ProjectTasks(req.tasks)
-	if len(snap.Workers) != len(req.tasks) {
-		errs = append(errs, fmt.Errorf("snapshot carries %d workers for %d tasks", len(snap.Workers), len(req.tasks)))
+	projected := run.ProjectTasks(req.Tasks)
+	if len(snap.Workers) != len(req.Tasks) {
+		errs = append(errs, fmt.Errorf("snapshot carries %d workers for %d tasks", len(snap.Workers), len(req.Tasks)))
 	} else {
-		wantTimeout := req.executionTimeout.String()
-		for i := range req.tasks {
+		wantTimeout := req.ExecutionTimeout.String()
+		for i := range req.Tasks {
 			worker := snap.Workers[i]
 			// The snapshot crossed the wire, whose omitempty shape cannot
 			// express an empty non-nil Writes or Data slice, while

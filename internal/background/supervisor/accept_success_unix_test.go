@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"bytes"
@@ -92,23 +92,23 @@ func (fx *startExchangeFixture) close() {
 // preparation is durable and observable, a task prompt well over 4 KB, and
 // the fixed ordered binary data of validStartRequest on the first task.
 // The roots are returned for direct disk assertions.
-func exchangeStartRequest(t *testing.T) (req supervisorStartRequest, backgroundRoot, admissionRoot string) {
+func exchangeStartRequest(t *testing.T) (req Request, backgroundRoot, admissionRoot string) {
 	t.Helper()
 	req = validStartRequest()
 	big := bigUnicodePrompt()
 	if len(big) <= 4096 {
 		t.Fatalf("test prompt must exceed 4 KB, got %d bytes", len(big))
 	}
-	req.tasks[0].Prompt = big
-	req.backgroundRoot = t.TempDir()
-	req.admissionRoot = t.TempDir()
-	return req, req.backgroundRoot, req.admissionRoot
+	req.Tasks[0].Prompt = big
+	req.BackgroundRoot = t.TempDir()
+	req.AdmissionRoot = t.TempDir()
+	return req, req.BackgroundRoot, req.AdmissionRoot
 }
 
 // sendStartRequest encodes req and writes exactly one request frame to the
 // starter request writer, which stays open: a correct child answers
 // without ever seeing starter EOF.
-func sendStartRequest(t *testing.T, fx *startExchangeFixture, req supervisorStartRequest) {
+func sendStartRequest(t *testing.T, fx *startExchangeFixture, req Request) {
 	t.Helper()
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
@@ -259,7 +259,7 @@ func TestSupervisorStartExchangeAcceptedCompletesBeforeRequestWriterClose(t *tes
 func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	fx := newStartExchangeFixture(t)
 	req, _, _ := exchangeStartRequest(t)
-	big := req.tasks[0].Prompt
+	big := req.Tasks[0].Prompt
 
 	sendStartRequest(t, fx, req)
 	done := startExchange(fx)
@@ -269,7 +269,7 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	if !reply.accepted() {
 		t.Fatalf("reply rejected the accepted exchange: %q", reply.reason)
 	}
-	if reply.snapshot.RunID != req.runID || reply.snapshot.State != snapshot.RunAccepted {
+	if reply.snapshot.RunID != req.RunID || reply.snapshot.State != snapshot.RunAccepted {
 		t.Fatalf("reply snapshot identity mismatch: runId=%q state=%q", reply.snapshot.RunID, reply.snapshot.State)
 	}
 
@@ -298,26 +298,26 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	// Spot checks make the completeness visible: the full >4 KB prompt and
 	// the ordered binary data survived, and the request settings decoded.
 	decoded := out.result.request
-	if decoded.tasks[0].Prompt != big {
+	if decoded.Tasks[0].Prompt != big {
 		t.Fatalf("decoded prompt differs from the sent >4 KB prompt")
 	}
-	if len(decoded.tasks[0].Prompt) <= 4096 {
-		t.Fatalf("decoded prompt lost bytes: %d", len(decoded.tasks[0].Prompt))
+	if len(decoded.Tasks[0].Prompt) <= 4096 {
+		t.Fatalf("decoded prompt lost bytes: %d", len(decoded.Tasks[0].Prompt))
 	}
-	if !bytes.Equal(decoded.tasks[0].Data[0].Content, []byte{0x00, 0x01, 0xff, 0xfe}) ||
-		!bytes.Equal(decoded.tasks[0].Data[1].Content, []byte{0xde, 0xad, 0xbe, 0xef}) {
-		t.Fatalf("decoded binary data differs from the sent content: %+v", decoded.tasks[0].Data)
+	if !bytes.Equal(decoded.Tasks[0].Data[0].Content, []byte{0x00, 0x01, 0xff, 0xfe}) ||
+		!bytes.Equal(decoded.Tasks[0].Data[1].Content, []byte{0xde, 0xad, 0xbe, 0xef}) {
+		t.Fatalf("decoded binary data differs from the sent content: %+v", decoded.Tasks[0].Data)
 	}
-	if !reflect.DeepEqual(decoded.verify, []string{"go", "test", "./..."}) {
-		t.Fatalf("decoded verify argv mismatch: %q", decoded.verify)
+	if !reflect.DeepEqual(decoded.Verify, []string{"go", "test", "./..."}) {
+		t.Fatalf("decoded verify argv mismatch: %q", decoded.Verify)
 	}
-	if decoded.executionTimeout != req.executionTimeout ||
-		decoded.backgroundRoot != req.backgroundRoot ||
-		decoded.admissionRoot != req.admissionRoot ||
-		decoded.maxModelWorkers != req.maxModelWorkers ||
-		decoded.worktree == nil || *decoded.worktree != *req.worktree ||
-		decoded.piExecutable != req.piExecutable ||
-		!decoded.debug {
+	if decoded.ExecutionTimeout != req.ExecutionTimeout ||
+		decoded.BackgroundRoot != req.BackgroundRoot ||
+		decoded.AdmissionRoot != req.AdmissionRoot ||
+		decoded.MaxModelWorkers != req.MaxModelWorkers ||
+		decoded.Worktree == nil || *decoded.Worktree != *req.Worktree ||
+		decoded.PiExecutable != req.PiExecutable ||
+		!decoded.Debug {
 		t.Fatalf("decoded request settings mismatch: %+v", decoded)
 	}
 
@@ -344,8 +344,8 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *testing.T) {
 	fx := newStartExchangeFixture(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	big := req.tasks[0].Prompt
-	data := req.tasks[0].Data[0]
+	big := req.Tasks[0].Prompt
+	data := req.Tasks[0].Data[0]
 
 	sendStartRequest(t, fx, req)
 	done := startExchange(fx)
@@ -357,16 +357,16 @@ func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *test
 	if !reply.accepted() {
 		t.Fatalf("reply rejected the accepted exchange: %q", reply.reason)
 	}
-	snapPath := filepath.Join(backgroundRoot, req.runID, "snapshot.json")
+	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
 	if _, err := os.Stat(snapPath); err != nil {
 		t.Fatalf("accepted snapshot not durable by the time the reply frame was complete: %v", err)
 	}
 	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d at reply-frame completion: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
+	if len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d at reply-frame completion: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
 	}
 	for i, tk := range st.Tickets {
-		if tk.RunID != req.runID || tk.WorkerID != i+1 || tk.State != "queued" {
+		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" {
 			t.Errorf("ticket[%d] mismatch at reply-frame completion: %+v", i, tk)
 		}
 	}
@@ -382,17 +382,17 @@ func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *test
 
 	// The in-memory request is untouched by the projection: the full
 	// >4 KB prompt and the raw data bytes arrived over the wire.
-	if out.result.request.tasks[0].Prompt != big {
+	if out.result.request.Tasks[0].Prompt != big {
 		t.Fatal("decoded request lost the full >4 KB prompt")
 	}
-	if !bytes.Equal(out.result.request.tasks[0].Data[0].Content, data.Content) {
+	if !bytes.Equal(out.result.request.Tasks[0].Data[0].Content, data.Content) {
 		t.Fatal("decoded request lost the raw data bytes")
 	}
 
 	// Every worker task in the prepared snapshot is exactly the bounded
 	// projection: prompt capped at 4096 bytes with the truncated flag, and
 	// data reduced to path/byteCount/sha256 metadata.
-	wantProjection := run.ProjectTasks(req.tasks)
+	wantProjection := run.ProjectTasks(req.Tasks)
 	for i, worker := range prep.snapshot.Workers {
 		if !reflect.DeepEqual(worker.Task, wantProjection[i]) {
 			t.Fatalf("snapshot worker %d task is not the bounded projection:\n got: %+v\nwant: %+v", i+1, worker.Task, wantProjection[i])
@@ -415,7 +415,7 @@ func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *test
 		t.Fatalf("read persisted snapshot: %v", err)
 	}
 	requireNoDataBytesLeak(t, replyPayload, disk)
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload accepted snapshot from disk: %v", err)
 	}
@@ -445,11 +445,11 @@ func TestSupervisorStartExchangeResultRollbackRemovesArtifacts(t *testing.T) {
 	}
 
 	// Artifacts exist before the explicit rollback.
-	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before rollback: %v", err)
 	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("tickets before rollback = %d, want %d", len(st.Tickets), len(req.tasks))
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("tickets before rollback = %d, want %d", len(st.Tickets), len(req.Tasks))
 	}
 
 	if err := out.result.preparation.rollback(); err != nil {

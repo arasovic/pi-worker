@@ -40,7 +40,7 @@ func TestSupervisorRunsInItsOwnSession(t *testing.T) {
 		t.Fatalf("NewStore: %v", err)
 	}
 	var snap snapshot.Snapshot
-	deadline := time.Now().Add(e2eTerminalDeadline)
+	deadline := time.Now().Add(managerTerminalWait)
 	for {
 		snap, err = store.Load(started.RunID)
 		if err != nil {

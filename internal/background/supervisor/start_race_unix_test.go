@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 	if err != nil {
 		t.Fatalf("cancellation after a complete reply frame must not disturb the acceptance: %v", err)
 	}
-	if result.snapshot.RunID != req.runID || result.snapshot.Supervisor.PID != pid {
+	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
 		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
 			result.snapshot.RunID, result.snapshot.Supervisor.PID)
 	}
@@ -55,7 +55,7 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 	// The child's acceptance was durable before the reply frame arrived:
 	// the accepted snapshot and its run directory are kept, and no rollback
 	// ran.
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	snapPath := filepath.Join(runDir, "snapshot.json")
 	if _, statErr := os.Stat(snapPath); statErr != nil {
 		t.Fatalf("accepted snapshot missing: stat %s = %v", snapPath, statErr)
@@ -63,8 +63,8 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 	if _, statErr := os.Stat(runDir); statErr != nil {
 		t.Fatalf("accepted run directory missing: stat %s = %v", runDir, statErr)
 	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d for an accepted run", len(st.Tickets), len(req.tasks))
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d for an accepted run", len(st.Tickets), len(req.Tasks))
 	}
 
 	// The accepted supervisor was detached, not killed: released handle,
@@ -155,7 +155,7 @@ func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 	if !result.accepted {
 		t.Fatal("cancellation after binding rolled back the acceptance")
 	}
-	if result.snapshot.RunID != req.runID || result.snapshot.Supervisor.PID != pid {
+	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
 		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
 			result.snapshot.RunID, result.snapshot.Supervisor.PID)
 	}

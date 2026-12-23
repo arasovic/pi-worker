@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -52,6 +53,9 @@ type Manager struct {
 	legacyRoot      string
 	admissionRoot   string
 	maxModelWorkers int
+
+	handoff  func(ctx context.Context, executable string, req supervisor.Request) (*snapshot.Snapshot, error)
+	identify func(pid int) (snapshot.ProcessIdentity, error)
 }
 
 // NewManager returns the Manager that writes run state under root, reads it
@@ -65,7 +69,14 @@ func NewManager(root, legacyRoot, admissionRoot string, maxModelWorkers int) (*M
 	if maxModelWorkers <= 0 {
 		return nil, fmt.Errorf("maxModelWorkers must be positive, got %d", maxModelWorkers)
 	}
-	return &Manager{root: root, legacyRoot: legacyRoot, admissionRoot: admissionRoot, maxModelWorkers: maxModelWorkers}, nil
+	return &Manager{
+		root:            root,
+		legacyRoot:      legacyRoot,
+		admissionRoot:   admissionRoot,
+		maxModelWorkers: maxModelWorkers,
+		handoff:         supervisor.Start,
+		identify:        snapshot.IdentifyProcess,
+	}, nil
 }
 
 // rootOf returns the root holding runID's run directory: the legacy root when
@@ -310,6 +321,9 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 		}
 	}
 }
+
+// ErrStartRequestTooLarge is supervisor.ErrRequestTooLarge.
+var ErrStartRequestTooLarge = supervisor.ErrRequestTooLarge
 
 // joinStartErrors joins the non-nil errors in order, returning the single
 // error itself when there is only one, so a start failure that needs no

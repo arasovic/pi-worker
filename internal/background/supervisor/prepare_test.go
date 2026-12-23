@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package supervisor
 
 import (
 	"math"
@@ -71,12 +71,12 @@ func normalizeEmptyWorkerSlices(snap snapshot.Snapshot) snapshot.Snapshot {
 // newStartRequestWithTempRoots returns a valid start request whose
 // backgroundRoot and admissionRoot are fresh temporary directories, plus
 // those roots for direct assertion.
-func newStartRequestWithTempRoots(t *testing.T) (req supervisorStartRequest, backgroundRoot, admissionRoot string) {
+func newStartRequestWithTempRoots(t *testing.T) (req Request, backgroundRoot, admissionRoot string) {
 	t.Helper()
 	req = validStartRequest()
-	req.backgroundRoot = t.TempDir()
-	req.admissionRoot = t.TempDir()
-	return req, req.backgroundRoot, req.admissionRoot
+	req.BackgroundRoot = t.TempDir()
+	req.AdmissionRoot = t.TempDir()
+	return req, req.BackgroundRoot, req.AdmissionRoot
 }
 
 // TestPrepareSupervisorStartSuccess runs the full happy path with two
@@ -88,8 +88,8 @@ func newStartRequestWithTempRoots(t *testing.T) (req supervisorStartRequest, bac
 // owner identity.
 func TestPrepareSupervisorStartSuccess(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
-	if len(req.tasks) != 2 {
-		t.Fatalf("test setup: validStartRequest must carry two tasks, got %d", len(req.tasks))
+	if len(req.Tasks) != 2 {
+		t.Fatalf("test setup: validStartRequest must carry two tasks, got %d", len(req.Tasks))
 	}
 
 	// Seed the admission sequence space ahead of the worker IDs so the
@@ -112,11 +112,11 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 
 	// The accepted Snapshot sits on disk at <root>/<runId>/snapshot.json
 	// and reloads from disk exactly as built.
-	snapPath := filepath.Join(backgroundRoot, req.runID, "snapshot.json")
+	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
 	if _, err := os.Stat(snapPath); err != nil {
 		t.Fatalf("snapshot on disk: %v", err)
 	}
-	loaded, err := prep.store.Load(req.runID)
+	loaded, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("reload accepted snapshot from disk: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 
 	// A newly opened Gate over the same admission root exposes the stored
 	// owner identity: positive, and equal to the snapshot supervisor.
-	gate, err := admission.Open(admissionRoot, req.maxModelWorkers)
+	gate, err := admission.Open(admissionRoot, req.MaxModelWorkers)
 	if err != nil {
 		t.Fatalf("open admission gate for assertion: %v", err)
 	}
@@ -142,16 +142,16 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 	// One queued durable ticket per worker in task order — ticket i
 	// belongs to worker ID i+1 — all under the same owner identity.
 	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
+	if len(st.Tickets) != len(req.Tasks) {
+		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
 	}
 	for i, tk := range st.Tickets {
 		wantWorker := i + 1
 		if tk.WorkerID != wantWorker {
 			t.Errorf("ticket[%d].WorkerID = %d, want %d", i, tk.WorkerID, wantWorker)
 		}
-		if tk.RunID != req.runID {
-			t.Errorf("ticket[%d].RunID = %q, want %q", i, tk.RunID, req.runID)
+		if tk.RunID != req.RunID {
+			t.Errorf("ticket[%d].RunID = %q, want %q", i, tk.RunID, req.RunID)
 		}
 		if i > 0 && tk.Sequence <= st.Tickets[i-1].Sequence {
 			t.Errorf("ticket[%d].Sequence = %d, want strictly increasing after ticket[%d] sequence %d", i, tk.Sequence, i-1, st.Tickets[i-1].Sequence)
@@ -173,7 +173,7 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 // snapshot store content and no admission state may appear.
 func TestPrepareSupervisorStartInvalidRequestCreatesNoState(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
-	req.runID = "bogus"
+	req.RunID = "bogus"
 
 	prep, err := prepareSupervisorStart(req)
 	if err == nil {
@@ -287,7 +287,7 @@ func TestPrepareSupervisorStartAtomicPrepareFailureCreatesNothing(t *testing.T) 
 func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
 
-	runDirPath := filepath.Join(backgroundRoot, req.runID)
+	runDirPath := filepath.Join(backgroundRoot, req.RunID)
 	marker := []byte("incompatible run-directory entry")
 	if err := os.WriteFile(runDirPath, marker, 0o600); err != nil {
 		t.Fatalf("write incompatible run dir entry: %v", err)
@@ -315,8 +315,8 @@ func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing
 
 	// The incompatible entry is still the only content under the
 	// background root, byte-identical.
-	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.runID {
-		t.Fatalf("background root content = %v, want only the run dir entry %q", names, req.runID)
+	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.RunID {
+		t.Fatalf("background root content = %v, want only the run dir entry %q", names, req.RunID)
 	}
 	got, rerr := os.ReadFile(runDirPath)
 	if rerr != nil {
@@ -340,7 +340,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before rollback: %v", err)
 	}
 	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 2 {
@@ -385,7 +385,7 @@ func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testi
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	extra := filepath.Join(runDir, "unexpected.txt")
 	if err := os.WriteFile(extra, []byte("unexpected"), 0o600); err != nil {
 		t.Fatalf("write unexpected run dir entry: %v", err)
@@ -451,7 +451,7 @@ func TestSupervisorPreparationKeepsTheOwnerLockHeld(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	runDir := filepath.Join(backgroundRoot, req.runID)
+	runDir := filepath.Join(backgroundRoot, req.RunID)
 	// Finalizers run on their own goroutine after a collection, so the
 	// probe is repeated over a short window rather than asked once.
 	for i := 0; i < 10; i++ {

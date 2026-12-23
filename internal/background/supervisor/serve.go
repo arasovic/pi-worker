@@ -1,6 +1,4 @@
-//go:build darwin || linux
-
-package background
+package supervisor
 
 import (
 	"context"
@@ -19,17 +17,17 @@ import (
 // child path with an exchange result no concrete transport can produce.
 var receiveSupervisorStartFunc = receiveSupervisorStart
 
-// dispatchSupervisorRole runs one private supervisor child over the fixed
+// Serve runs one private supervisor child over the fixed
 // descriptors the starter handed it and reports the role exit code for how
 // far it got. receiveSupervisorStart closes both supervisor transport ends
 // on every return, including its own failures, so no path below leaves one
 // of them open. Nothing is written to stdout: a role child has no CLI
 // output, and its parent reads the response descriptor and the exit code.
-func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
+func Serve(stderr io.Writer) int {
 	pipes, err := roleproc.OpenChild(roleproc.Supervisor)
 	if err != nil {
 		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.Supervisor, err)
-		return true, roleproc.ExitPipesUnavailable
+		return roleproc.ExitPipesUnavailable
 	}
 	// The interception is installed before the exchange because a SIGTERM
 	// that arrives before or during the exchange must not take the default
@@ -58,7 +56,7 @@ func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
 				fmt.Fprintf(stderr, "pi-worker: roll back %s preparation: %v\n", roleproc.Supervisor, rollbackErr)
 			}
 		}
-		return true, roleproc.ExitExchangeFailed
+		return roleproc.ExitExchangeFailed
 	}
 	// The owner lock is held for as long as this supervisor owns the run
 	// and released only after runAcceptedRun wrote the terminal snapshot
@@ -67,13 +65,13 @@ func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
 	executable, err := os.Executable()
 	if err != nil {
 		fmt.Fprintf(stderr, "pi-worker: resolve own executable for %s: %v\n", roleproc.Supervisor, err)
-		return true, roleproc.ExitExecutableUnavailable
+		return roleproc.ExitExecutableUnavailable
 	}
 	// No deadline here: the queue deadline is the accepted one, and the
 	// execution timeout is applied per worker inside the run controller.
 	if err := runAcceptedRun(ctx, executable, result); err != nil {
 		fmt.Fprintf(stderr, "pi-worker: run accepted %s run: %v\n", roleproc.Supervisor, err)
-		return true, roleproc.ExitRunFailed
+		return roleproc.ExitRunFailed
 	}
-	return true, roleproc.ExitSucceeded
+	return roleproc.ExitSucceeded
 }

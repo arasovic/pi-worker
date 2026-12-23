@@ -19,16 +19,13 @@ import (
 // TestManagerCancelTerminalSnapshotDoesNotSignal proves that a terminal
 // snapshot is returned as-is without consulting or signalling its supervisor.
 func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
-	created, err := supervisorPidCreateTime(os.Getpid())
-	if err != nil {
-		t.Fatalf("observe test process: %v", err)
-	}
+	identity := liveIdentity(t)
 
 	snap, err := snapshot.New(snapshot.Acceptance{
 		RunID:            makeRunID(fixtureTime),
 		AcceptedAt:       fixtureTime,
 		Workspace:        t.TempDir(),
-		Supervisor:       snapshot.ProcessIdentity{PID: os.Getpid(), CreateTime: created},
+		Supervisor:       identity,
 		Tasks:            []run.Task{fixtureTask()},
 		ExecutionTimeout: time.Minute,
 	})

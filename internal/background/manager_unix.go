@@ -9,17 +9,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
 	"golang.org/x/sys/unix"
 )
-
-// startSupervisorHandoffFunc is the starter-side supervisor start handoff
-// startWithExecutable runs. Production always leaves it as
-// startSupervisorHandoff; the seam exists only so a test can
-// drive the Manager path with a handoff result that no concrete seam can
-// produce, mirroring the existing supervisorStartCancelProbe seam.
-var startSupervisorHandoffFunc = startSupervisorHandoff
 
 // roleExecutable names the program a detached supervisor is spawned from:
 // this program itself, because the supervisor is the same binary re-executed
@@ -97,19 +91,19 @@ func (m *Manager) startWithExecutable(ctx context.Context, executable string, op
 	}
 
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
-	req := supervisorStartRequest{
-		runID:            runlog.RunID(acceptedAt),
-		acceptedAt:       acceptedAt,
-		workspace:        opts.Workspace,
-		tasks:            opts.Tasks,
-		verify:           opts.Verify,
-		executionTimeout: opts.ExecutionTimeout,
-		backgroundRoot:   m.root,
-		admissionRoot:    m.admissionRoot,
-		maxModelWorkers:  m.maxModelWorkers,
-		piExecutable:     opts.PiExecutable,
-		debug:            opts.Debug,
-		noTranscript:     opts.NoTranscript,
+	req := supervisor.Request{
+		RunID:            runlog.RunID(acceptedAt),
+		AcceptedAt:       acceptedAt,
+		Workspace:        opts.Workspace,
+		Tasks:            opts.Tasks,
+		Verify:           opts.Verify,
+		ExecutionTimeout: opts.ExecutionTimeout,
+		BackgroundRoot:   m.root,
+		AdmissionRoot:    m.admissionRoot,
+		MaxModelWorkers:  m.maxModelWorkers,
+		PiExecutable:     opts.PiExecutable,
+		Debug:            opts.Debug,
+		NoTranscript:     opts.NoTranscript,
 	}
 
 	// The worktree is the one thing this call creates that the handoff
@@ -122,8 +116,8 @@ func (m *Manager) startWithExecutable(ctx context.Context, executable string, op
 		if err != nil {
 			return StartedRun{}, fmt.Errorf("start: prepare worktree %q: %w", opts.WorktreeName, err)
 		}
-		req.worktree = &prepared
-		req.workspace = prepared.Path
+		req.Worktree = &prepared
+		req.Workspace = prepared.Path
 		giveBackWorktree = func() error {
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), worktreeCleanupWait)
 			defer cancel()
@@ -136,7 +130,7 @@ func (m *Manager) startWithExecutable(ctx context.Context, executable string, op
 
 	handoffCtx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	result, err := startSupervisorHandoffFunc(handoffCtx, executable, req)
+	accepted, err := m.handoff(handoffCtx, executable, req)
 	// Acceptance is checked before the error: an accepted result may still
 	// carry a close-request or detach diagnostic, and that diagnostic does
 	// not turn the accepted run into a failure. The snapshot and the tickets
@@ -144,8 +138,8 @@ func (m *Manager) startWithExecutable(ctx context.Context, executable string, op
 	// run works, and the supervisor is already detached, so nothing below
 	// may unwind any of it — not even a cancellation arriving at this
 	// instant.
-	if result.accepted {
-		return StartedRun{RunID: req.runID, Snapshot: result.snapshot}, nil
+	if accepted != nil {
+		return StartedRun{RunID: req.RunID, Snapshot: *accepted}, nil
 	}
 	// A handoff without acceptance always returns an error. Its snapshot and
 	// tickets are already rolled back, so only the worktree is left to give
