@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 const (
@@ -159,7 +161,7 @@ func (t *exactTree) walk(path, relative string) targetState {
 	if !before.IsDir() {
 		return targetDrifted
 	}
-	dir, err := openNoFollow(path)
+	dir, err := durable.OpenNoFollow(path)
 	if err != nil {
 		return targetDrifted
 	}
@@ -236,7 +238,7 @@ func hashRegularFile(path string) (sum string, err error) {
 	if !before.Mode().IsRegular() {
 		return "", errors.New("managed path is not a regular file")
 	}
-	f, err := openNoFollow(path)
+	f, err := durable.OpenNoFollow(path)
 	if err != nil {
 		return "", err
 	}

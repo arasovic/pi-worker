@@ -242,9 +242,6 @@ func TestInterruptedTreatsAnUnusableMarkerAsAbsent(t *testing.T) {
 			lockAway(t, path)
 		},
 		"a named pipe": func(t *testing.T, path string) {
-			if openNonBlock == 0 {
-				t.Skip("the open of a pipe blocks on this platform")
-			}
 			if err := mkfifo(path); err != nil {
 				t.Skip(err)
 			}

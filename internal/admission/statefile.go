@@ -57,9 +57,9 @@ func (f stateFile) load() (state, error) {
 
 	f.beforeOpen()
 
-	file, err := openState(path)
+	file, err := durable.OpenNoFollow(path)
 	if err != nil {
-		return state{}, fmt.Errorf("load admission state %s: %w", path, err)
+		return state{}, fmt.Errorf("load admission state %s: open state: %w", path, err)
 	}
 	defer file.Close()
 

@@ -1,5 +1,5 @@
-// Package durable holds the rules the state files share: directory sync, atomic
-// file replacement and strict JSON decoding.
+// Package durable holds the rules the state files share: a safe open, atomic
+// replacement, directory sync and strict JSON decoding.
 package durable
 
 import (

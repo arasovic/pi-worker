@@ -36,7 +36,7 @@ func (s *Store) load(runID string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	s.beforeOpen()
-	f, err := openSnapshot(path)
+	f, err := durable.OpenNoFollow(path)
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("open snapshot %s: %w", path, err)
 	}

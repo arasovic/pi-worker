@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 // maxRecordBytes bounds a file a reader loads. A record is a few kilobytes.
@@ -25,9 +27,7 @@ func (r Reader) readFile(path string) (data []byte, err error) {
 
 	r.beforeOpen()
 
-	// O_NONBLOCK keeps the open of a named pipe that took the name from blocking
-	// for ever. The check of the open file then refuses the pipe.
-	f, err := os.OpenFile(path, os.O_RDONLY|openNonBlock, 0)
+	f, err := durable.OpenNoFollow(path)
 	if err != nil {
 		return nil, err
 	}

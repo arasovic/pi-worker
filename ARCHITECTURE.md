@@ -119,8 +119,8 @@ worker host   background/workerhost -> internal/pi -> Pi RPC
 | `internal/contracts` | Run status, outcome and exit code |
 
 `internal/gitexec` is the one place that starts git for these packages.
-`internal/durable` holds the shared rules for state files, which are directory
-sync, atomic replacement and strict decoding.
+`internal/durable` holds the shared rules for state files, which are a safe open,
+atomic replacement, directory sync and strict decoding.
 
 Three rules keep the parts separate:
 

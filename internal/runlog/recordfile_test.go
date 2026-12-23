@@ -62,9 +62,6 @@ func TestReadRecordRefusesAllButAPlainSmallFile(t *testing.T) {
 			return record, swap(t, record+".copy", record)
 		}},
 		{"replaced by a named pipe", changed, func(t *testing.T, record string) (string, func()) {
-			if openNonBlock == 0 {
-				t.Skip("the open of a pipe blocks on this platform")
-			}
 			if err := mkfifo(record + ".pipe"); err != nil {
 				t.Skip(err)
 			}

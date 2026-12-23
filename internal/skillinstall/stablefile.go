@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 // readStableRegularFile reads a regular file of at most maxBytes. It follows no
@@ -20,7 +22,7 @@ func readStableRegularFile(path string, maxBytes int64) (data []byte, err error)
 		return nil, errors.New("file is too large")
 	}
 
-	f, err := openNoFollow(path)
+	f, err := durable.OpenNoFollow(path)
 	if err != nil {
 		return nil, err
 	}

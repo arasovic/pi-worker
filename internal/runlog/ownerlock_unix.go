@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 // AcquireOwnerLock creates owner.lock in runDir and takes an exclusive lock on
@@ -32,7 +34,7 @@ func AcquireOwnerLock(runDir string) (*os.File, error) {
 // the file. It takes a shared lock, so two probes never see each other as the
 // owner.
 func ProbeOwnerLock(runDir string) LockState {
-	f, err := os.OpenFile(filepath.Join(runDir, OwnerLockName), os.O_RDONLY|syscall.O_NOFOLLOW|openNonBlock, 0)
+	f, err := durable.OpenNoFollow(filepath.Join(runDir, OwnerLockName))
 	if errors.Is(err, fs.ErrNotExist) {
 		return LockAbsent
 	}
