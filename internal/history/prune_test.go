@@ -15,9 +15,9 @@ import (
 // deleted, oldest first.
 func TestPruneKeepsNewestAndDeletesTheRest(t *testing.T) {
 	h := newHistory(t)
-	oldest := writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "completed")
-	middle := writeRecord(t, h.Records, "20260830T102000Z-2", deadPID, "error")
-	newest := writeRecord(t, h.Records, "20260830T103000Z-3", deadPID, "completed")
+	oldest := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
+	middle := writeRecord(t, h.records, "20260830T102000Z-2", deadPID, "error")
+	newest := writeRecord(t, h.records, "20260830T103000Z-3", deadPID, "completed")
 
 	outcome, results := prune(t, h, 1)
 	requireDeleted(t, outcome, results, "20260830T101500Z-1", "20260830T102000Z-2")
@@ -32,9 +32,9 @@ func TestPruneKeepsNewestAndDeletesTheRest(t *testing.T) {
 // not also reported as running.
 func TestPruneSparesARunningRunPastTheCutoff(t *testing.T) {
 	h := newHistory(t)
-	newestRunning := writeRecord(t, h.Records, "20260830T103000Z-3", os.Getpid(), "")
-	completed := writeRecord(t, h.Records, "20260830T102000Z-2", deadPID, "completed")
-	olderRunning := writeRecord(t, h.Records, "20260830T101500Z-1", os.Getpid(), "")
+	newestRunning := writeRecord(t, h.records, "20260830T103000Z-3", os.Getpid(), "")
+	completed := writeRecord(t, h.records, "20260830T102000Z-2", deadPID, "completed")
+	olderRunning := writeRecord(t, h.records, "20260830T101500Z-1", os.Getpid(), "")
 
 	outcome, results := prune(t, h, 1)
 	requireDeleted(t, outcome, results, "20260830T102000Z-2")
@@ -49,10 +49,10 @@ func TestPruneSparesARunningRunPastTheCutoff(t *testing.T) {
 // still spares the running one.
 func TestPruneKeepZeroDeletesEverythingExceptRunning(t *testing.T) {
 	h := newHistory(t)
-	running := writeRecord(t, h.Records, "20260830T103000Z-3", os.Getpid(), "")
-	completed := writeRecord(t, h.Records, "20260830T102000Z-2", deadPID, "completed")
-	interrupted := writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "")
-	unreadable := filepath.Join(h.Records, "20260830T101000Z-4.jsonl")
+	running := writeRecord(t, h.records, "20260830T103000Z-3", os.Getpid(), "")
+	completed := writeRecord(t, h.records, "20260830T102000Z-2", deadPID, "completed")
+	interrupted := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "")
+	unreadable := filepath.Join(h.records, "20260830T101000Z-4.jsonl")
 	writeFile(t, unreadable, "not json at all\n")
 	age(t, unreadable, 2*time.Hour)
 
@@ -70,7 +70,7 @@ func TestPruneKeepZeroDeletesEverythingExceptRunning(t *testing.T) {
 func TestPruneSparesAFreshUnreadableRecord(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260831T120000Z-1"
-	record := filepath.Join(h.Records, runID+".jsonl")
+	record := filepath.Join(h.records, runID+".jsonl")
 	writeFile(t, record, "")
 
 	plan := planAndPin(t, h, 0)
@@ -85,7 +85,7 @@ func TestPruneSparesAFreshUnreadableRecord(t *testing.T) {
 func TestPruneDeletesAStaleUnreadableRecord(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260831T120000Z-1"
-	record := filepath.Join(h.Records, runID+".jsonl")
+	record := filepath.Join(h.records, runID+".jsonl")
 	writeFile(t, record, "")
 	age(t, record, 2*time.Hour)
 
@@ -97,11 +97,11 @@ func TestPruneDeletesAStaleUnreadableRecord(t *testing.T) {
 // The report watermark and a stage it left behind are not records.
 func TestPruneLeavesTheMarkerAndItsStages(t *testing.T) {
 	h := newHistory(t)
-	record := writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "completed")
-	marker := filepath.Join(h.Records, "reported.json")
+	record := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
+	marker := filepath.Join(h.records, "reported.json")
 	const markerContent = "{\"schemaVersion\":1,\"watermark\":\"20260830T101500Z-1\"}\n"
 	writeFile(t, marker, markerContent)
-	stage := filepath.Join(h.Records, ".reported.json.tmp-77")
+	stage := filepath.Join(h.records, ".reported.json.tmp-77")
 	writeFile(t, stage, "stale stage")
 
 	outcome, results := prune(t, h, 0)
@@ -113,8 +113,8 @@ func TestPruneLeavesTheMarkerAndItsStages(t *testing.T) {
 
 func TestPruneLeavesOtherFilesUntouched(t *testing.T) {
 	h := newHistory(t)
-	record := writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "completed")
-	notes := filepath.Join(h.Records, "notes.txt")
+	record := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
+	notes := filepath.Join(h.records, "notes.txt")
 	writeFile(t, notes, "not a record\n")
 
 	outcome, results := prune(t, h, 0)
@@ -130,11 +130,11 @@ func TestDeleteRefusesAPathThatIsNotARecordOfThisDirectory(t *testing.T) {
 		"outside the records directory": func(*History) string {
 			return filepath.Join(t.TempDir(), "20260830T101500Z-0.jsonl")
 		},
-		"not a .jsonl file": func(h *History) string { return filepath.Join(h.Records, "notes.txt") },
+		"not a .jsonl file": func(h *History) string { return filepath.Join(h.records, "notes.txt") },
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHistory(t)
-			record := writeRecord(t, h.Records, "20260830T103000Z-1", deadPID, "completed")
+			record := writeRecord(t, h.records, "20260830T103000Z-1", deadPID, "completed")
 			other := place(h)
 			writeFile(t, other, "not a record\n")
 			h.listRecords = listing(
@@ -159,8 +159,8 @@ func TestDeleteRefusesAPathThatIsNotARecordOfThisDirectory(t *testing.T) {
 // for what it is. The readers never list one, so the listing is faked.
 func TestDeleteRefusesADirectoryInPlaceOfARecord(t *testing.T) {
 	h := newHistory(t)
-	record := writeRecord(t, h.Records, "20260830T103000Z-1", deadPID, "completed")
-	directory := filepath.Join(h.Records, "20260830T101500Z-0.jsonl")
+	record := writeRecord(t, h.records, "20260830T103000Z-1", deadPID, "completed")
+	directory := filepath.Join(h.records, "20260830T101500Z-0.jsonl")
 	mkdir(t, directory)
 	h.listRecords = listing(
 		runlog.Run{RunID: "20260830T101500Z-0", Outcome: "completed", Path: directory},
@@ -181,9 +181,9 @@ func TestDeleteRefusesADirectoryInPlaceOfARecord(t *testing.T) {
 // A record whose timestamp cannot be read counts as fresh.
 func TestPruneKeepsAnUnstatableUnreadableRecord(t *testing.T) {
 	h := newHistory(t)
-	record := writeRecord(t, h.Records, "20260830T103000Z-1", deadPID, "completed")
+	record := writeRecord(t, h.records, "20260830T103000Z-1", deadPID, "completed")
 	h.listRecords = listing(
-		runlog.Run{RunID: "20260830T101500Z-0", Outcome: "unknown", Path: filepath.Join(h.Records, "20260830T101500Z-0.jsonl")},
+		runlog.Run{RunID: "20260830T101500Z-0", Outcome: "unknown", Path: filepath.Join(h.records, "20260830T101500Z-0.jsonl")},
 		runlog.Run{RunID: "20260830T103000Z-1", Outcome: "completed", Path: record},
 	)
 

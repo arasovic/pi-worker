@@ -16,7 +16,7 @@ import (
 func TestDeleteSparesARunDirectoryLockedAfterThePlan(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	runDir := writeRunDir(t, h.Records, runID)
+	runDir := writeRunDir(t, h.records, runID)
 	lockPath := filepath.Join(runDir, runlog.OwnerLockName)
 	writeFile(t, lockPath, "")
 	plan := planAndPin(t, h, 0)

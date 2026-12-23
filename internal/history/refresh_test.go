@@ -18,13 +18,13 @@ import (
 func TestRefreshRejectsASwappedRecordsDirectory(t *testing.T) {
 	h := newHistory(t)
 	const name = "20260830T101500Z-1.jsonl"
-	writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "completed")
+	writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
 	other := t.TempDir()
 	decoy := filepath.Join(other, name)
 	writeFile(t, decoy, "not a record")
 	plan := planAndPin(t, h, 0)
 
-	aside := swapForLink(t, h.Records, other)
+	aside := swapForLink(t, h.records, other)
 	requireRefresh(t, plan, false)
 	requirePresent(t, decoy, filepath.Join(aside, name))
 }
@@ -34,12 +34,12 @@ func TestRefreshRejectsASwappedRecordsDirectory(t *testing.T) {
 func TestDeleteStaysInThePinnedRecordsDirectory(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	writeRecord(t, h.Records, runID, deadPID, "completed")
+	writeRecord(t, h.records, runID, deadPID, "completed")
 	other := t.TempDir()
 	replacement := writeRecord(t, other, runID, deadPID, "completed")
 	plan := planAndPin(t, h, 0)
 
-	aside := swapForLink(t, h.Records, other)
+	aside := swapForLink(t, h.records, other)
 	requireRefresh(t, plan, true)
 	results := deleteAll(plan)
 	requireDeleted(t, plan.Outcome, results, runID)
@@ -50,21 +50,21 @@ func TestDeleteStaysInThePinnedRecordsDirectory(t *testing.T) {
 func TestDeleteStaysInThePinnedLegacyDirectory(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	writeRunDir(t, h.Legacy, runID)
+	writeRunDir(t, h.legacy, runID)
 	plan := planAndPin(t, h, 0)
 
 	aside := vacantPath(t)
-	if err := os.Rename(h.Legacy, aside); err != nil {
+	if err := os.Rename(h.legacy, aside); err != nil {
 		t.Fatal(err)
 	}
-	mkdir(t, h.Legacy)
-	writeRunDir(t, h.Legacy, runID)
+	mkdir(t, h.legacy)
+	writeRunDir(t, h.legacy, runID)
 
 	requireRefresh(t, plan, true)
 	results := deleteAll(plan)
 	requireDeleted(t, plan.Outcome, results, runID)
 	requireGone(t, filepath.Join(aside, runID))
-	requirePresent(t, filepath.Join(h.Legacy, runID, "snapshot.json"))
+	requirePresent(t, filepath.Join(h.legacy, runID, "snapshot.json"))
 }
 
 // swapForLink renames dir aside, links target in its place and returns where
@@ -100,7 +100,7 @@ func TestRefreshRejectsAChangedRecord(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			h := newHistory(t)
 			const runID = "20260830T101500Z-1"
-			record := writeRecord(t, h.Records, runID, deadPID, "completed")
+			record := writeRecord(t, h.records, runID, deadPID, "completed")
 			if test.unreadable {
 				writeFile(t, record, "not json at all\n")
 				age(t, record, 2*time.Hour)
@@ -115,7 +115,7 @@ func TestRefreshRejectsAChangedRecord(t *testing.T) {
 
 func TestRefreshRejectsARecordReplacedByALink(t *testing.T) {
 	h := newHistory(t)
-	record := writeRecord(t, h.Records, "20260830T101500Z-1", deadPID, "completed")
+	record := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
 	target := filepath.Join(t.TempDir(), "precious.jsonl")
 	writeFile(t, target, "not a record\n")
 	plan := planAndPin(t, h, 0)
@@ -133,10 +133,10 @@ func TestRefreshRejectsARecordReplacedByALink(t *testing.T) {
 func TestRefreshRejectsANewPlaceForASelectedRun(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	runDir := writeRunDir(t, h.Records, runID)
+	runDir := writeRunDir(t, h.records, runID)
 	plan := planAndPin(t, h, 0)
 
-	flat := writeRecord(t, h.Records, runID, deadPID, "completed")
+	flat := writeRecord(t, h.records, runID, deadPID, "completed")
 	requireRefresh(t, plan, false)
 	requirePresent(t, filepath.Join(runDir, "snapshot.json"), flat)
 }
@@ -146,7 +146,7 @@ func TestRefreshRejectsANewPlaceForASelectedRun(t *testing.T) {
 func TestDeleteRefusesAFileThePlanNeverSaw(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	record := filepath.Join(h.Records, runID+".jsonl")
+	record := filepath.Join(h.records, runID+".jsonl")
 	h.listRecords = listing(runlog.Run{RunID: runID, Outcome: "completed", Path: record})
 	plan := planAndPin(t, h, 0)
 

@@ -15,7 +15,7 @@ import (
 func TestDeleteSparesAnUnknownDirectoryChangedSinceThePlan(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	runDir := emptyRunDir(t, h.Records, runID)
+	runDir := emptyRunDir(t, h.records, runID)
 	age(t, runDir, 2*time.Hour)
 	plan := planAndPin(t, h, 0)
 
@@ -28,10 +28,10 @@ func TestDeleteSparesAnUnknownDirectoryChangedSinceThePlan(t *testing.T) {
 }
 
 // A record that cannot be looked up counts as fresh, so it is spared.
-func TestRecordRecentlyModifiedUnstatablePathSpares(t *testing.T) {
+func TestRecentlyModifiedUnstatablePathSpares(t *testing.T) {
 	dir := t.TempDir()
-	if !recordRecentlyModified(filepath.Join(dir, "missing.jsonl")) {
-		t.Fatalf("recordRecentlyModified on an unstatable path = false, want true: a record that cannot be examined must be spared, not deleted")
+	if !recentlyModified(filepath.Join(dir, "missing.jsonl")) {
+		t.Fatalf("recentlyModified on an unstatable path = false, want true: a record that cannot be examined must be spared, not deleted")
 	}
 }
 
@@ -45,7 +45,7 @@ func TestPruneSymlinkRecordByTheLinkNotTheTarget(t *testing.T) {
 	}
 	age(t, targetPath, 2*time.Hour)
 	const runID = "20260831T120000Z-1"
-	linkPath := filepath.Join(h.Records, runID+".jsonl")
+	linkPath := filepath.Join(h.records, runID+".jsonl")
 	if err := os.Symlink(targetPath, linkPath); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}

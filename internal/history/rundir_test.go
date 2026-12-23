@@ -16,7 +16,7 @@ import (
 func TestPruneDeletesAnInterruptedLegacyRun(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260911T085209Z-50677"
-	runDir := writeRunDir(t, h.Legacy, runID)
+	runDir := writeRunDir(t, h.legacy, runID)
 	ageRunDir(t, runDir, 19*24*time.Hour)
 
 	outcome, results := prune(t, h, 0)
@@ -35,7 +35,7 @@ func TestPruneRefusesARunDirectoryWithAnUnexpectedEntry(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHistory(t)
-			runDir := writeRunDir(t, h.Records, "20260830T101500Z-1")
+			runDir := writeRunDir(t, h.records, "20260830T101500Z-1")
 			writeFile(t, filepath.Join(runDir, "record.jsonl"), "{}\n")
 			add(t, runDir)
 			entries, err := os.ReadDir(runDir)
@@ -58,7 +58,7 @@ func TestPruneRefusesARunDirectoryWithAnUnexpectedEntry(t *testing.T) {
 func TestPruneDeletesWorkerTranscriptDirectories(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	runDir := writeRunDir(t, h.Records, runID)
+	runDir := writeRunDir(t, h.records, runID)
 	writeTranscript(t, runDir, "worker-1", "2026-08-30T10-15-01-000Z_a.jsonl")
 	writeTranscript(t, runDir, "worker-2", "2026-08-30T10-15-02-000Z_b.jsonl")
 	mkdir(t, filepath.Join(runDir, "worker-3"))
@@ -109,7 +109,7 @@ func TestPruneRefusesAWorkerDirectoryItDoesNotRecognise(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHistory(t)
-			runDir := writeRunDir(t, h.Records, "20260830T101500Z-1")
+			runDir := writeRunDir(t, h.records, "20260830T101500Z-1")
 			writeFile(t, filepath.Join(runDir, "record.jsonl"), "{}\n")
 			// A good worker directory beside the bad one must survive too.
 			writeTranscript(t, runDir, "worker-2", "b.jsonl")
@@ -133,7 +133,7 @@ func TestPruneRefusesAWorkerDirectoryItDoesNotRecognise(t *testing.T) {
 func TestPruneDeletesOrphanedSnapshotStageAndDebugLog(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	runDir := writeRunDir(t, h.Records, runID)
+	runDir := writeRunDir(t, h.records, runID)
 	for _, name := range []string{"record.jsonl", "debug.log", ".snapshot.json.tmp-123456"} {
 		writeFile(t, filepath.Join(runDir, name), "x\n")
 	}
@@ -149,7 +149,7 @@ func TestPruneUnreadableRunDirectoryGrace(t *testing.T) {
 	const runID = "20260830T101500Z-1"
 	setup := func(t *testing.T) (*History, string) {
 		h := newHistory(t)
-		runDir := emptyRunDir(t, h.Records, runID)
+		runDir := emptyRunDir(t, h.records, runID)
 		writeFile(t, filepath.Join(runDir, "snapshot.json"), "not json")
 		return h, runDir
 	}
@@ -177,9 +177,9 @@ func TestPruneUnreadableRunDirectoryGrace(t *testing.T) {
 func TestPruneDeletesEveryArtifactOfARunOnce(t *testing.T) {
 	h := newHistory(t)
 	const runID = "20260830T101500Z-1"
-	legacyDir := writeRunDir(t, h.Legacy, runID)
-	runDir := writeRunDir(t, h.Records, runID)
-	flat := writeRecord(t, h.Records, runID, deadPID, "completed")
+	legacyDir := writeRunDir(t, h.legacy, runID)
+	runDir := writeRunDir(t, h.records, runID)
+	flat := writeRecord(t, h.records, runID, deadPID, "completed")
 
 	outcome, results := prune(t, h, 0)
 	requireDeleted(t, outcome, results, runID)
@@ -190,10 +190,10 @@ func TestPruneDeletesEveryArtifactOfARunOnce(t *testing.T) {
 func TestPruneKeepCountsRunsAcrossLayouts(t *testing.T) {
 	h := newHistory(t)
 	const newest, middle, oldest = "20260830T103000Z-3", "20260830T102000Z-2", "20260830T101500Z-1"
-	newestDir := writeRunDir(t, h.Legacy, newest)
-	newestFlat := writeRecord(t, h.Records, newest, deadPID, "completed")
-	middleDir := writeRunDir(t, h.Records, middle)
-	oldestFlat := writeRecord(t, h.Records, oldest, deadPID, "completed")
+	newestDir := writeRunDir(t, h.legacy, newest)
+	newestFlat := writeRecord(t, h.records, newest, deadPID, "completed")
+	middleDir := writeRunDir(t, h.records, middle)
+	oldestFlat := writeRecord(t, h.records, oldest, deadPID, "completed")
 
 	outcome, results := prune(t, h, 1)
 	requireDeleted(t, outcome, results, oldest, middle)
