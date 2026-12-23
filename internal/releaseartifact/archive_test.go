@@ -99,7 +99,7 @@ func TestCreateArchiveRefusesUnsafeSources(t *testing.T) {
 			}
 		}, "read archive source LICENSE"},
 		{"symlink", func(t *testing.T, _ *builder, license string) { moveAndLink(t, license) }, "source is a symlink"},
-		{"directory", func(t *testing.T, build *builder, license string) {
+		{"directory", func(t *testing.T, _ *builder, license string) {
 			if err := os.Remove(license); err != nil {
 				t.Fatal(err)
 			}
