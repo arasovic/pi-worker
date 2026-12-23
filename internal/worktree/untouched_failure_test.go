@@ -24,7 +24,7 @@ func TestRemoveUntouchedWorktreeRemoveFailure(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		mu.Lock()
 		calls = append(calls, cmd)
@@ -44,9 +44,9 @@ func TestRemoveUntouchedWorktreeRemoveFailure(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call after injected failure: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err = RemoveUntouched(context.Background(), root, prep)
+	err = repo.removeUntouched(context.Background(), root, prep)
 	if err == nil || !strings.Contains(err.Error(), "injected worktree remove failure") {
 		t.Fatalf("err = %v, want injected worktree remove failure", err)
 	}
@@ -94,7 +94,7 @@ func TestRemoveUntouchedUpdateRefFailureRestores(t *testing.T) {
 	var restoreCtxLive bool
 	var restoreCtxHasDeadline bool
 
-	withRunGitFunc(t, func(callCtx context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(callCtx context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		// Let real git handle validation: rev-parse, List(), checkout HEAD.
 		if strings.HasPrefix(cmd, "rev-parse") ||
@@ -128,9 +128,9 @@ func TestRemoveUntouchedUpdateRefFailureRestores(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err = RemoveUntouched(ctx, root, prep)
+	err = repo.removeUntouched(ctx, root, prep)
 	if err == nil {
 		t.Fatal("expected error for update-ref failure")
 	}
@@ -190,7 +190,7 @@ func TestRemoveUntouchedUpdateRefAndRestoreBothFail(t *testing.T) {
 	wantBranch := "run/alpha"
 	branchRef := "refs/heads/" + wantBranch
 
-	withRunGitFunc(t, func(_ context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		if strings.HasPrefix(cmd, "rev-parse") ||
 			strings.HasPrefix(cmd, "worktree list") ||
@@ -211,9 +211,9 @@ func TestRemoveUntouchedUpdateRefAndRestoreBothFail(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err = RemoveUntouched(context.Background(), root, prep)
+	err = repo.removeUntouched(context.Background(), root, prep)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -260,7 +260,7 @@ func TestRemoveUntouchedBranchHEADMismatchReturnsRetry(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		mu.Lock()
 		calls = append(calls, cmd)
@@ -284,9 +284,9 @@ func TestRemoveUntouchedBranchHEADMismatchReturnsRetry(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call after branch HEAD check: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err = RemoveUntouched(context.Background(), root, prep)
+	err = repo.removeUntouched(context.Background(), root, prep)
 	if err == nil || !strings.Contains(err.Error(), "retry") {
 		t.Fatalf("err = %v, want retry error", err)
 	}
