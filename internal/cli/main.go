@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/buildinfo"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/gitchange"
@@ -80,8 +81,8 @@ var runlogList = func(dir string) ([]runlog.Run, error) { return runlog.NewReade
 // root so no test reads the user's real directory; the production values
 // resolve the user's older background directory, read and never written,
 // and read snapshots into the same entry shape runlog.List produces.
-var backgroundRoot = background.LegacyRoot
-var backgroundListRuns = background.ListRuns
+var backgroundRoot = snapshot.LegacyRoot
+var backgroundListRuns = snapshot.ListRuns
 
 // stdinIsTerminal reports whether the command's stdin is an
 // interactive terminal — the one question a bare io.Reader cannot
@@ -649,7 +650,7 @@ func runCommand(parent context.Context, opts runOptions, tasks []run.Task, stdou
 // and returning the terminal snapshot. The wait uses a fresh context on
 // purpose: the caller's context is already spent, so waiting on it would
 // report the cancellation instead of the run's own end.
-func cancelAcceptedRun(manager *background.Manager, runID string, stderr io.Writer) (background.Snapshot, error) {
+func cancelAcceptedRun(manager *background.Manager, runID string, stderr io.Writer) (snapshot.Snapshot, error) {
 	if _, cancelErr := manager.Cancel(runID); cancelErr != nil {
 		fmt.Fprintf(stderr, "pi-worker: cancel run %s: %v\n", runID, cancelErr)
 	}
@@ -671,7 +672,7 @@ func reportRunWaitError(runID string, err error, stderr io.Writer) int {
 // printFinishedRun prints a finished run exactly as the waiting `run`
 // prints it — its error, if any, and its result document — and returns the
 // run's exit code.
-func printFinishedRun(snap background.Snapshot, jsonOutput bool, stdout, stderr io.Writer) int {
+func printFinishedRun(snap snapshot.Snapshot, jsonOutput bool, stdout, stderr io.Writer) int {
 	printRunError(snap, stderr)
 	if snap.Result != nil {
 		if err := printRunDocument(*snap.Result, jsonOutput, stdout, stderr); err != nil {

@@ -4,7 +4,6 @@ package background
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -14,6 +13,9 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -21,11 +23,6 @@ import (
 
 // managerTerminalWait bounds every wait for a started run to finish.
 const managerTerminalWait = 90 * time.Second
-
-// inFlightMS is how long the fake Pi holds one worker before it settles, so a
-// test that has to observe a run while it is still going has a window that
-// does not depend on machine speed.
-const inFlightMS = 2000
 
 // newTestManager returns a Manager over fresh roots and the roots themselves.
 func newTestManager(t *testing.T) (*Manager, string, string) {
@@ -46,35 +43,22 @@ func managerStartOptions(t *testing.T) StartOptions {
 		Tasks:            []run.Task{{Prompt: "run the managed task", Model: "acme/m-1"}},
 		Workspace:        t.TempDir(),
 		ExecutionTimeout: 5 * time.Minute,
-		PiExecutable:     fakePiBin(t),
+		PiExecutable:     bgtest.FakePi(t),
+		// The test binary runs no role, so the shipped one is named.
+		RoleExecutable: bgtest.PiWorker(t),
 	}
-}
-
-// inFlightScript is the happy path with the answer held back, so the run stays
-// in flight long enough to be observed before it settles on its own.
-func inFlightScript(finalText string) *script.Script {
-	s := happyPathScript(finalText)
-	prompt := s.Triggers["prompt"]
-	held := make([]script.Step, 0, len(prompt)+1)
-	held = append(held, prompt[0], prompt[1])
-	held = append(held, script.Step{SleepMS: inFlightMS, Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"held"}]}}`)})
-	held = append(held, prompt[3:]...)
-	s.Triggers["prompt"] = held
-	return s
 }
 
 // startManagedRun starts one run and returns the manager, its roots and the
 // started run. It fails the test when the start is not accepted.
 func startManagedRun(t *testing.T, scriptConfig *script.Script) (*Manager, string, string, StartedRun) {
 	t.Helper()
-	setupFakePiEnv(t, scriptConfig)
+	bgtest.UseFakePi(t, scriptConfig)
 	m, root, admissionRoot := newTestManager(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// The Manager spawns the role executable it resolves for itself, which
-	// under `go test` is the test binary rather than the shipped program.
-	started, err := m.startWithExecutable(ctx, piWorkerBin(t), managerStartOptions(t))
+	started, err := m.Start(ctx, managerStartOptions(t))
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -102,16 +86,16 @@ func waitForTerminal(t *testing.T, m *Manager, runID string) {
 // detached supervisor, and Wait returns exactly the terminal snapshot the
 // supervisor wrote.
 func TestManagerStartedRunReachesTerminalAndWaitReturnsIt(t *testing.T) {
-	m, _, admissionRoot, started := startManagedRun(t, happyPathScript("managed answer"))
+	m, _, admissionRoot, started := startManagedRun(t, bgtest.HappyPath("managed answer"))
 
 	snap, err := m.Wait(context.Background(), started.RunID, managerTerminalWait)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if !snap.Terminal || snap.State != RunCompleted {
+	if !snap.Terminal || snap.State != snapshot.RunCompleted {
 		t.Fatalf("waited snapshot: terminal=%v state=%q, want a completed terminal run", snap.Terminal, snap.State)
 	}
-	if len(snap.Workers) != 1 || snap.Workers[0].State != WorkerCompleted {
+	if len(snap.Workers) != 1 || snap.Workers[0].State != snapshot.WorkerCompleted {
 		t.Fatalf("workers = %+v, want one completed worker", snap.Workers)
 	}
 	if snap.Workers[0].Result == nil || snap.Workers[0].Result.Explanation != "managed answer" {
@@ -126,7 +110,7 @@ func TestManagerStartedRunReachesTerminalAndWaitReturnsIt(t *testing.T) {
 	if !equalSnapshots(stored, snap) {
 		t.Fatalf("Wait returned a snapshot the store does not hold:\n got: %+v\nwant: %+v", snap, stored)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Errorf("admission gate holds live leases after the run: %+v", st.Tickets)
 	}
 }
@@ -135,7 +119,7 @@ func TestManagerStartedRunReachesTerminalAndWaitReturnsIt(t *testing.T) {
 // wait which ran out reports the run as it stands rather than as a failure,
 // and that the run it gave up on keeps going and finishes on its own.
 func TestManagerWaitTimeoutReturnsTheLatestNonTerminalSnapshot(t *testing.T) {
-	m, _, _, started := startManagedRun(t, inFlightScript("held answer"))
+	m, _, _, started := startManagedRun(t, bgtest.InFlight("held answer"))
 
 	snap, err := m.Wait(context.Background(), started.RunID, 150*time.Millisecond)
 	if !errors.Is(err, context.DeadlineExceeded) {
@@ -153,7 +137,7 @@ func TestManagerWaitTimeoutReturnsTheLatestNonTerminalSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Wait: %v", err)
 	}
-	if !final.Terminal || final.State != RunCompleted {
+	if !final.Terminal || final.State != snapshot.RunCompleted {
 		t.Fatalf("run after an expired wait: terminal=%v state=%q, want it to have finished", final.Terminal, final.State)
 	}
 }
@@ -162,7 +146,7 @@ func TestManagerWaitTimeoutReturnsTheLatestNonTerminalSnapshot(t *testing.T) {
 // read and nothing else: it answers about a run that is still going, and it
 // answers immediately.
 func TestManagerStatusAnswersWhileTheRunIsInFlight(t *testing.T) {
-	m, _, _, started := startManagedRun(t, inFlightScript("held answer"))
+	m, _, _, started := startManagedRun(t, bgtest.InFlight("held answer"))
 
 	before := time.Now()
 	snap, err := m.Status(started.RunID)
@@ -184,7 +168,7 @@ func TestManagerStatusAnswersWhileTheRunIsInFlight(t *testing.T) {
 // after its tickets were prepared, and everything prepared for the run has to
 // be given back.
 func TestManagerUnacceptedStartLeavesNothing(t *testing.T) {
-	setupFakePiEnv(t, happyPathScript("never runs"))
+	bgtest.UseFakePi(t, bgtest.HappyPath("never runs"))
 	repo := newGitWorkspace(t)
 	admissionRoot := t.TempDir()
 
@@ -203,14 +187,14 @@ func TestManagerUnacceptedStartLeavesNothing(t *testing.T) {
 	opts := managerStartOptions(t)
 	opts.Workspace = repo
 	opts.WorktreeName = "manager-reject"
-	opts.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
+	m.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
 		removed = append(removed, expected)
 		return worktree.RemoveUntouched(ctx, cwd, expected)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	started, err := m.startWithExecutable(ctx, piWorkerBin(t), opts)
+	started, err := m.Start(ctx, opts)
 	if err == nil {
 		t.Fatalf("Start was accepted with an unusable snapshot root: %+v", started)
 	}
@@ -221,7 +205,7 @@ func TestManagerUnacceptedStartLeavesNothing(t *testing.T) {
 	if _, statErr := os.Stat(removed[0].Path); !os.IsNotExist(statErr) {
 		t.Fatalf("private checkout %q survives a start that was not accepted: %v", removed[0].Path, statErr)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("admission tickets survive a start that was not accepted: %+v", st.Tickets)
 	}
 	gate, err := admission.Open(admissionRoot, 2)
@@ -231,7 +215,7 @@ func TestManagerUnacceptedStartLeavesNothing(t *testing.T) {
 	if err := gate.Reconcile(); err != nil {
 		t.Fatalf("reconcile admission gate: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("admission gate holds leases after an unaccepted start: %+v", st.Tickets)
 	}
 }
@@ -250,7 +234,7 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	opts := managerStartOptions(t)
 	opts.Workspace = repo
 	opts.WorktreeName = "manager-accepted-diagnostic"
-	opts.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
+	m.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
 		removed = append(removed, expected)
 		return worktree.RemoveUntouched(ctx, cwd, expected)
 	}
@@ -259,21 +243,26 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	// a close-request or detach diagnostic produces after acceptance.
 	var acceptedPath string
 	diagnostic := errors.New("injected detach diagnostic")
-	original := startSupervisorHandoffFunc
-	startSupervisorHandoffFunc = func(_ context.Context, _ string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
-		acceptedPath = req.workspace
-		snap, err := NewSnapshot(req.runID, req.acceptedAt, req.workspace,
-			ProcessIdentity{PID: 1, CreateTime: 1}, req.tasks, req.executionTimeout, req.worktree)
+	m.handoff = func(_ context.Context, _ string, req supervisor.Request) (*snapshot.Snapshot, error) {
+		acceptedPath = req.Workspace
+		snap, err := snapshot.New(snapshot.Acceptance{
+			RunID:            req.RunID,
+			AcceptedAt:       req.AcceptedAt,
+			Workspace:        req.Workspace,
+			Supervisor:       snapshot.ProcessIdentity{PID: 1, CreateTime: 1},
+			Tasks:            req.Tasks,
+			ExecutionTimeout: req.ExecutionTimeout,
+			Worktree:         req.Worktree,
+		})
 		if err != nil {
 			t.Fatalf("build accepted snapshot: %v", err)
 		}
-		return supervisorStartHandoffResult{snapshot: snap, accepted: true}, diagnostic
+		return &snap, diagnostic
 	}
-	t.Cleanup(func() { startSupervisorHandoffFunc = original })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	started, err := m.startWithExecutable(ctx, "unused", opts)
+	started, err := m.Start(ctx, opts)
 	if err != nil {
 		t.Fatalf("accepted start with a diagnostic returned an error: %v", err)
 	}
@@ -320,28 +309,27 @@ func newGitWorkspace(t *testing.T) string {
 // supervisor is provably dead, for the liveness tests below. It is built
 // the way TestListRunsNonTerminalDeadSupervisorIsInterrupted builds its
 // own, so the dead-identity reading is the same one List already answers.
-func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want Snapshot) {
+func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want snapshot.Snapshot) {
 	t.Helper()
 	root = t.TempDir()
 	pid, createTime := startAndStopProcess(t)
 	acceptedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	snap, err := NewSnapshot(
-		"20260901T120000Z-2",
-		acceptedAt,
-		"/test-workspace",
-		ProcessIdentity{PID: pid, CreateTime: createTime},
-		[]run.Task{{Prompt: "task", Model: "acme/m-1"}},
-		time.Minute,
-		nil,
-	)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            "20260901T120000Z-2",
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/test-workspace",
+		Supervisor:       snapshot.ProcessIdentity{PID: pid, CreateTime: createTime},
+		Tasks:            []run.Task{{Prompt: "task", Model: "acme/m-1"}},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := createUnlockedSnapshot(store, snap); err != nil {
+	if err := createUnlockedSnapshot(store, root, snap); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	return root, snap.RunID, snap
@@ -416,7 +404,7 @@ func TestManagerWaitRereadsSnapshotWhenSupervisorExitsAfterWritingIt(t *testing.
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -424,14 +412,12 @@ func TestManagerWaitRereadsSnapshotWhenSupervisorExitsAfterWritingIt(t *testing.
 	// The write happens inside the liveness check, after Wait's first load,
 	// so removing the re-read makes Wait report the non-terminal snapshot
 	// with a SupervisorUnavailableError instead.
-	original := ownerAlive
-	ownerAlive = func(string, int, int64) bool {
+	manager.ownerAlive = func(string, int, int64) bool {
 		if err := store.Replace(completedSnapshot(t, want)); err != nil {
 			t.Fatalf("store terminal snapshot: %v", err)
 		}
 		return false
 	}
-	t.Cleanup(func() { ownerAlive = original })
 
 	snap, err := manager.Wait(context.Background(), runID, 10*time.Second)
 	if err != nil {

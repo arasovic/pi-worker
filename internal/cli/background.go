@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -56,27 +57,27 @@ type acceptedTask struct {
 // acceptedWorker is one worker in the acceptance document: the stored worker
 // with its task projected through acceptedTask.
 type acceptedWorker struct {
-	background.WorkerSnapshot
+	snapshot.Worker
 	Task acceptedTask `json:"task"`
 }
 
 // acceptedSnapshot is the acceptance document: the stored snapshot with every
 // worker's task prompt left out.
 type acceptedSnapshot struct {
-	background.Snapshot
+	snapshot.Snapshot
 	Workers []acceptedWorker `json:"workers"`
 }
 
 // acceptSnapshot projects s into the document `run --background --json` prints.
-func acceptSnapshot(s background.Snapshot) acceptedSnapshot {
+func acceptSnapshot(s snapshot.Snapshot) acceptedSnapshot {
 	accepted := acceptedSnapshot{
 		Snapshot: s,
 		Workers:  make([]acceptedWorker, 0, len(s.Workers)),
 	}
 	for _, worker := range s.Workers {
 		accepted.Workers = append(accepted.Workers, acceptedWorker{
-			WorkerSnapshot: worker,
-			Task:           acceptedTask{TaskProjection: worker.Task},
+			Worker: worker,
+			Task:   acceptedTask{TaskProjection: worker.Task},
 		})
 	}
 	return accepted
