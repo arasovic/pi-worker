@@ -279,7 +279,10 @@ func TestVerifyExcerptKeepsUTF8CharactersWhole(t *testing.T) {
 	if len(output) <= verifyHeadBytes+verifyTailBytes {
 		t.Fatalf("test output is not longer than the excerpt budget: %d bytes", len(output))
 	}
-	excerpt := formatVerifyExcerpt([]byte(output[:verifyHeadBytes+1]), []byte(output[len(output)-verifyTailBytes:]), int64(len(output)))
+	var collected verifyOutput
+	t.Cleanup(collected.discardLog)
+	collected.Write([]byte(output))
+	excerpt := collected.String()
 	if !utf8.ValidString(excerpt) {
 		t.Fatalf("excerpt is not valid UTF-8: %q", excerpt)
 	}
@@ -291,7 +294,7 @@ func TestVerifyExcerptKeepsUTF8CharactersWhole(t *testing.T) {
 	}
 }
 
-func TestVerifyCaptureRemovesLogWhenCloseFails(t *testing.T) {
+func TestVerifyOutputRemovesLogWhenCloseFails(t *testing.T) {
 	file, err := os.CreateTemp(t.TempDir(), "verify-close-failure-*.log")
 	if err != nil {
 		t.Fatalf("create temp log: %v", err)
@@ -301,10 +304,11 @@ func TestVerifyCaptureRemovesLogWhenCloseFails(t *testing.T) {
 		t.Fatalf("close temp log: %v", err)
 	}
 
-	capture := &verifyCapture{log: file, logPath: path}
-	if got := capture.finishLog(); got != "" {
-		t.Fatalf("finishLog returned %q after close failure", got)
+	output := &verifyOutput{log: file}
+	if got := output.keepLog(); got != "" {
+		t.Fatalf("keepLog returned %q after close failure", got)
 	}
+	output.discardLog()
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("partial log stat error = %v, want os.IsNotExist", err)
 	}
