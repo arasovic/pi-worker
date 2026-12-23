@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"path/filepath"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
@@ -35,13 +35,7 @@ func leftoverName(exe string, exeErr error, name string, nameErr error) string {
 
 // hasRunMarker matches the whole entry, so a longer run id does not count.
 func hasRunMarker(env []string, runID string) bool {
-	want := runMarkerEnv + "=" + runID
-	for _, entry := range env {
-		if entry == want {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(env, runMarkerEnv+"="+runID)
 }
 
 // procargsEnvironment returns the environment from a kern.procargs2 buffer. The
@@ -117,6 +111,6 @@ func findRunProcesses(runID string, since time.Time, environ func(pid int32) ([]
 		name, nameErr := p.Name()
 		found = append(found, LeftoverProcess{PID: int(p.Pid), Name: leftoverName(exe, exeErr, name, nameErr)})
 	}
-	sort.Slice(found, func(i, j int) bool { return found[i].PID < found[j].PID })
+	slices.SortFunc(found, func(a, b LeftoverProcess) int { return a.PID - b.PID })
 	return found
 }

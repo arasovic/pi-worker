@@ -1,11 +1,6 @@
 package run
 
-import (
-	"crypto/sha256"
-	"encoding/hex"
-
-	"github.com/arasovic/pi-worker/internal/pi"
-)
+import "github.com/arasovic/pi-worker/internal/pi"
 
 // PromptCap is the largest prompt a run record keeps, in bytes. A longer
 // prompt is cut and marked truncated there. The worker always receives the
@@ -32,8 +27,7 @@ func ProjectTasks(tasks []Task) []TaskProjection {
 		prompt, truncated := capPrompt(task.Prompt)
 		data := make([]pi.DataFile, 0, len(task.Data))
 		for _, file := range task.Data {
-			sum := sha256.Sum256(file.Content)
-			data = append(data, pi.DataFile{Path: file.Path, Bytes: len(file.Content), SHA256: hex.EncodeToString(sum[:])})
+			data = append(data, dataRecord(file))
 		}
 		projected[i] = TaskProjection{
 			Model:           task.Model,
