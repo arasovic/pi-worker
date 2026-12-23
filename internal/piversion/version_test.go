@@ -2,38 +2,29 @@ package piversion
 
 import "testing"
 
-func TestClassifyVersion(t *testing.T) {
+func TestClassify(t *testing.T) {
+	verified := Classification{Status: StatusVerified, Version: VerifiedVersion}
+	invalid := Classification{Status: StatusInvalid}
 	tests := []struct {
-		name   string
-		output string
-		status Status
+		name, output string
+		want         Classification
 	}{
-		{name: "verified", output: VerifiedVersion + "\n", status: StatusVerified},
-		{name: "unverified release", output: "0.99.0", status: StatusUnverified},
-		{name: "unverified prerelease", output: "1.2.3-alpha.1+build.5", status: StatusUnverified},
-		{name: "empty", output: "", status: StatusInvalid},
-		{name: "prefixed text", output: "pi 0.84.1", status: StatusInvalid},
-		{name: "missing patch", output: "1.2", status: StatusInvalid},
-		{name: "leading zero", output: "01.2.3", status: StatusInvalid},
-		{name: "empty prerelease identifier", output: "1.2.3-alpha..1", status: StatusInvalid},
+		{"verified", VerifiedVersion + "\n", verified},
+		{"outer white space", "\t" + VerifiedVersion + " \n", verified},
+		{"another release", "0.99.0", Classification{Status: StatusUnverified, Version: "0.99.0"}},
+		{"prerelease with build", "1.2.3-alpha.1+build.5", Classification{Status: StatusUnverified, Version: "1.2.3-alpha.1+build.5"}},
+		{"empty", "", invalid},
+		{"text before", "pi 0.84.1", invalid},
+		{"text after", "0.84.1\nextra", invalid},
+		{"missing patch", "1.2", invalid},
+		{"leading zero", "01.2.3", invalid},
+		{"empty prerelease identifier", "1.2.3-alpha..1", invalid},
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got := Classify(test.output)
-			if got.Status != test.status {
-				t.Fatalf("status = %q, want %q", got.Status, test.status)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Classify(tt.output); got != tt.want {
+				t.Errorf("Classify(%q) = %+v, want %+v", tt.output, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestClassifyTrimsOnlyOuterWhitespace(t *testing.T) {
-	got := Classify("\t" + VerifiedVersion + " \n")
-	if got.Status != StatusVerified || got.Version != VerifiedVersion {
-		t.Fatalf("classification = %#v, want verified %s", got, VerifiedVersion)
-	}
-
-	if got := Classify("0.84.1\nextra"); got.Status != StatusInvalid {
-		t.Fatalf("multi-line output status = %q, want invalid", got.Status)
 	}
 }

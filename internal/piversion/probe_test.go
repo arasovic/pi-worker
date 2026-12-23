@@ -7,81 +7,84 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestProbeTrimsBoundedStdoutAndDiscardsStderr(t *testing.T) {
-	command := writeVersionCommand(t, "1.2.3\n", "child-stderr-must-not-leak")
-	version, err := Probe(context.Background(), command)
-	if err != nil || version != "1.2.3" {
-		t.Fatalf("version = %q, err = %v", version, err)
-	}
-}
+// The test binary stands in for pi when fakeRole is set. No test then has to
+// launch a new executable, which macOS scans for seconds first.
+const fakeRole, fakeStdout, fakePIDFile = "FAKE_PI_ROLE", "FAKE_PI_STDOUT", "FAKE_PI_PIDFILE"
 
-func TestProbeRejectsOversizedStdout(t *testing.T) {
-	command := writeVersionCommand(t, strings.Repeat("x", maxOutputBytes*2), "")
-	if _, err := Probe(context.Background(), command); err == nil {
-		t.Fatal("Probe accepted oversized stdout")
-	}
-}
-
-func TestProbeDoesNotHangWhenDescendantKeepsStdoutOpen(t *testing.T) {
-
-	pidPath := filepath.Join(t.TempDir(), "descendant.pid")
-	command := writeVersionLifecycleCommand(t, pidPath)
-	t.Cleanup(func() {
-		pid, err := os.ReadFile(pidPath)
-		if err != nil {
-			return
+func TestMain(m *testing.M) {
+	switch os.Getenv(fakeRole) {
+	case "":
+		os.Exit(m.Run())
+	case "print":
+		if len(os.Args) != 2 || os.Args[1] != "--version" {
+			os.Exit(2)
 		}
-		process, err := os.FindProcess(parsePID(t, string(pid)))
-		if err == nil {
-			_ = process.Kill()
+		fmt.Print(os.Getenv(fakeStdout))
+		fmt.Fprint(os.Stderr, "stderr is not part of the version")
+	case "leave-holder":
+		// Exit at once, but leave a child that keeps stdout open.
+		child := exec.Command(os.Args[0])
+		child.Env = append(os.Environ(), fakeRole+"=hold")
+		child.Stdout = os.Stdout
+		if child.Start() != nil || os.WriteFile(os.Getenv(fakePIDFile), []byte(strconv.Itoa(child.Process.Pid)), 0o600) != nil {
+			os.Exit(2)
+		}
+	case "hold":
+		time.Sleep(30 * time.Second)
+	}
+	os.Exit(0)
+}
+
+func TestProbe(t *testing.T) {
+	tests := []struct {
+		name, stdout, want string
+		fails              bool
+	}{
+		{name: "trimmed standard output", stdout: " 1.2.3\n", want: "1.2.3"},
+		{name: "oversized output", stdout: strings.Repeat("x", maxOutputBytes*2), fails: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(fakeRole, "print")
+			t.Setenv(fakeStdout, tt.stdout)
+			got, err := Probe(context.Background(), os.Args[0])
+			if got != tt.want || (err != nil) != tt.fails {
+				t.Errorf("Probe = %q, %v, want %q, failure %v", got, err, tt.want, tt.fails)
+			}
+		})
+	}
+}
+
+func TestProbeDoesNotWaitForAChildHoldingStdout(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "holder.pid")
+	t.Setenv(fakeRole, "leave-holder")
+	t.Setenv(fakePIDFile, pidFile)
+	t.Cleanup(func() {
+		data, _ := os.ReadFile(pidFile)
+		if pid, err := strconv.Atoi(string(data)); err == nil {
+			if holder, err := os.FindProcess(pid); err == nil {
+				_ = holder.Kill()
+			}
 		}
 	})
 	result := make(chan error, 1)
 	go func() {
-		_, err := Probe(context.Background(), command)
+		_, err := Probe(context.Background(), os.Args[0])
 		result <- err
 	}()
 
 	select {
 	case err := <-result:
 		if !errors.Is(err, exec.ErrWaitDelay) {
-			t.Fatalf("Probe error = %v, want exec.ErrWaitDelay", err)
+			t.Errorf("Probe error = %v, want exec.ErrWaitDelay", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("Probe hung while descendant retained stdout")
+		t.Fatal("Probe waited for the child holding stdout")
 	}
-}
-
-func writeVersionCommand(t *testing.T, stdout, stderr string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "pi")
-	script := "#!/bin/sh\nprintf '%s' '" + stdout + "'\nprintf '%s' '" + stderr + "' >&2\n"
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatalf("write command: %v", err)
-	}
-	return path
-}
-
-func writeVersionLifecycleCommand(t *testing.T, pidPath string) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "pi")
-	script := "#!/bin/sh\nsleep 30 &\necho $! > '" + pidPath + "'\nexit 0\n"
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatalf("write command: %v", err)
-	}
-	return path
-}
-
-func parsePID(t *testing.T, text string) int {
-	t.Helper()
-	var pid int
-	if _, err := fmt.Sscan(text, &pid); err != nil || pid <= 0 {
-		t.Fatalf("parse descendant pid %q: %v", text, err)
-	}
-	return pid
 }
