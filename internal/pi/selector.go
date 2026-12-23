@@ -1,6 +1,9 @@
 package pi
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // ExactModelSelector returns the exact provider/model selector for a
 // catalog pair, or reports that the pair cannot be named. The selector rule
@@ -32,4 +35,12 @@ func SplitModelSelector(selector string) (provider, id string, ok bool) {
 		return "", "", false
 	}
 	return provider, id, true
+}
+
+// CatalogContains reports whether models offers the exact selector.
+func CatalogContains(models []ModelProjection, selector string) bool {
+	return slices.ContainsFunc(models, func(model ModelProjection) bool {
+		offered, ok := ExactModelSelector(model.Provider, model.ID)
+		return ok && offered == selector
+	})
 }

@@ -114,7 +114,7 @@ func configCommand(parent context.Context, args []string, stdout, stderr io.Writ
 	if err := ctx.Err(); err != nil {
 		return modelsErrorCode(ctx, err, stderr)
 	}
-	if !catalogContains(models, opts.model) {
+	if !pi.CatalogContains(models, opts.model) {
 		fmt.Fprintf(stderr, "pi-worker: model %q is not in the available catalog; no fallback attempted\n", opts.model)
 		return 3
 	}
@@ -238,19 +238,6 @@ func parseConfigArgs(args []string) (configOptions, error) {
 	default:
 		return opts, fmt.Errorf("unknown config subcommand %q", args[0])
 	}
-}
-
-func catalogContains(models []pi.ModelProjection, selector string) bool {
-	provider, id, ok := pi.SplitModelSelector(selector)
-	if !ok {
-		return false
-	}
-	for _, model := range models {
-		if model.Provider == provider && model.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 // runSettings holds the foreground-run settings resolved from the

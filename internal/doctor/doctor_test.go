@@ -27,8 +27,8 @@ func readyDependencies() Dependencies {
 		LoadConfig: func() (config.Config, error) {
 			return config.Config{SchemaVersion: 1, DefaultModel: "acme/model"}, nil
 		},
-		Catalog:   &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
-		Workspace: func() (string, error) { return ".", nil },
+		CatalogFactory: fixedCatalog(&catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}),
+		Workspace:      func() (string, error) { return ".", nil },
 		GitInspector: &gitInspectorFake{
 			state: &run.GitState{Head: "deadbeef", Branch: "main"},
 		},
@@ -67,7 +67,7 @@ func TestRunReportsMissingExecutableAsFailed(t *testing.T) {
 	deps := readyDependencies()
 	deps.Lookup = func(string) (string, error) { return "", errors.New("missing " + seededEnvironment) }
 	catalog := &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	deps.Catalog = catalog
+	deps.CatalogFactory = fixedCatalog(catalog)
 	result, err := Run(context.Background(), deps)
 	if err != nil || result.Ready || len(result.Checks) != 6 || result.Checks[0].Status != CheckFailed || result.Checks[3].Status != CheckFailed || result.Checks[4].Status != CheckFailed {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -191,7 +191,7 @@ func TestRunNeverFlattensMalformedConfigToWarning(t *testing.T) {
 
 func TestRunReportsEmptyCatalogAsFailed(t *testing.T) {
 	deps := readyDependencies()
-	deps.Catalog = &catalogFake{}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{})
 	result, err := Run(context.Background(), deps)
 	if err != nil || result.Ready || result.Checks[3].Status != CheckFailed {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -209,7 +209,7 @@ func TestRunChecksConfiguredDefaultAgainstCatalog(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			deps := readyDependencies()
-			deps.Catalog = &catalogFake{models: test.models}
+			deps.CatalogFactory = fixedCatalog(&catalogFake{models: test.models})
 			result, err := Run(context.Background(), deps)
 			if err != nil || result.Checks[4].Status != test.want {
 				t.Fatalf("result = %#v, err = %v", result, err)
@@ -230,7 +230,7 @@ func TestRunRejectsDefaultThatRunnableSelectorGrammarCannotAddress(t *testing.T)
 	deps.LoadConfig = func() (config.Config, error) {
 		return config.Config{SchemaVersion: 1, DefaultModel: selector}, nil
 	}
-	deps.Catalog = &catalogFake{models: []pi.ModelProjection{model}}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{models: []pi.ModelProjection{model}})
 	result, err := Run(context.Background(), deps)
 	if err != nil {
 		t.Fatalf("Run error = %v", err)
@@ -263,7 +263,7 @@ func TestRunReportsConfigStatusInDefaultModelCheck(t *testing.T) {
 
 func TestRunClassifiesCatalogProtocolAsInternal(t *testing.T) {
 	deps := readyDependencies()
-	deps.Catalog = &catalogFake{err: &pi.ProtocolError{Message: "bad " + seededSecret}}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{err: &pi.ProtocolError{Message: "bad " + seededSecret}})
 	_, err := Run(context.Background(), deps)
 	if FailureKindOf(err) != FailureInternal {
 		t.Fatalf("FailureKindOf(%v) = %q", err, FailureKindOf(err))
@@ -289,7 +289,7 @@ func TestRunCancellationAndTimeoutTakePrecedence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			deps := readyDependencies()
-			deps.Catalog = &catalogFake{err: &pi.ProtocolError{Message: "bad"}}
+			deps.CatalogFactory = fixedCatalog(&catalogFake{err: &pi.ProtocolError{Message: "bad"}})
 			_, err := Run(test.ctx, deps)
 			if FailureKindOf(err) != test.want {
 				t.Fatalf("FailureKindOf(%v) = %q, want %q", err, FailureKindOf(err), test.want)
@@ -301,7 +301,7 @@ func TestRunCancellationAndTimeoutTakePrecedence(t *testing.T) {
 func TestRunCatalogSendsNoPromptRequest(t *testing.T) {
 	catalog := &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
 	deps := readyDependencies()
-	deps.Catalog = catalog
+	deps.CatalogFactory = fixedCatalog(catalog)
 	if _, err := Run(context.Background(), deps); err != nil {
 		t.Fatal(err)
 	}
@@ -454,4 +454,8 @@ func cancelledContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
+}
+
+func fixedCatalog(catalog pi.ModelCatalog) func(string) pi.ModelCatalog {
+	return func(string) pi.ModelCatalog { return catalog }
 }

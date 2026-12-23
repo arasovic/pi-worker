@@ -1,4 +1,4 @@
-package doctor
+package piversion
 
 import (
 	"context"
@@ -10,26 +10,24 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/arasovic/pi-worker/internal/piversion"
 )
 
-func TestSystemVersionTrimsBoundedStdoutAndDiscardsStderr(t *testing.T) {
+func TestProbeTrimsBoundedStdoutAndDiscardsStderr(t *testing.T) {
 	command := writeVersionCommand(t, "1.2.3\n", "child-stderr-must-not-leak")
-	version, err := systemVersion(context.Background(), command)
+	version, err := Probe(context.Background(), command)
 	if err != nil || version != "1.2.3" {
 		t.Fatalf("version = %q, err = %v", version, err)
 	}
 }
 
-func TestSystemVersionRejectsOversizedStdout(t *testing.T) {
-	command := writeVersionCommand(t, strings.Repeat("x", piversion.MaxOutputBytes*2), "")
-	if _, err := systemVersion(context.Background(), command); err == nil {
-		t.Fatal("systemVersion accepted oversized stdout")
+func TestProbeRejectsOversizedStdout(t *testing.T) {
+	command := writeVersionCommand(t, strings.Repeat("x", MaxOutputBytes*2), "")
+	if _, err := Probe(context.Background(), command); err == nil {
+		t.Fatal("Probe accepted oversized stdout")
 	}
 }
 
-func TestSystemVersionDoesNotHangWhenDescendantKeepsStdoutOpen(t *testing.T) {
+func TestProbeDoesNotHangWhenDescendantKeepsStdoutOpen(t *testing.T) {
 
 	pidPath := filepath.Join(t.TempDir(), "descendant.pid")
 	command := writeVersionLifecycleCommand(t, pidPath)
@@ -45,17 +43,17 @@ func TestSystemVersionDoesNotHangWhenDescendantKeepsStdoutOpen(t *testing.T) {
 	})
 	result := make(chan error, 1)
 	go func() {
-		_, err := systemVersion(context.Background(), command)
+		_, err := Probe(context.Background(), command)
 		result <- err
 	}()
 
 	select {
 	case err := <-result:
 		if !errors.Is(err, exec.ErrWaitDelay) {
-			t.Fatalf("systemVersion error = %v, want exec.ErrWaitDelay", err)
+			t.Fatalf("Probe error = %v, want exec.ErrWaitDelay", err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("systemVersion hung while descendant retained stdout")
+		t.Fatal("Probe hung while descendant retained stdout")
 	}
 }
 

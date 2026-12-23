@@ -1,7 +1,6 @@
 package doctor
 
 import (
-	"context"
 	"os"
 	"os/exec"
 
@@ -11,10 +10,11 @@ import (
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
+// DefaultDependencies asks this machine.
 func DefaultDependencies(debug *pi.DebugSink) Dependencies {
 	return Dependencies{
 		Lookup:         exec.LookPath,
-		Version:        systemVersion,
+		Version:        piversion.Probe,
 		LoadConfig:     loadUserConfig,
 		CatalogFactory: pi.NewCatalog,
 		Workspace:      os.Getwd,
@@ -29,8 +29,4 @@ func loadUserConfig() (config.Config, error) {
 		return config.Config{}, err
 	}
 	return config.Load(path)
-}
-
-func systemVersion(ctx context.Context, executable string) (string, error) {
-	return piversion.Probe(ctx, executable)
 }
