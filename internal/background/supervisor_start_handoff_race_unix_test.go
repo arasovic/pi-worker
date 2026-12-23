@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 )
 
 // TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches fires
@@ -34,7 +36,7 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 		}
 	}
 	defer func() { supervisorStartCancelProbe = nil }()
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
@@ -60,7 +62,7 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 	if _, statErr := os.Stat(runDir); statErr != nil {
 		t.Fatalf("accepted run directory missing: stat %s = %v", runDir, statErr)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d for an accepted run", len(st.Tickets), len(req.tasks))
 	}
 
@@ -142,7 +144,7 @@ func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 		}
 	}
 	defer func() { supervisorStartCancelProbe = nil }()
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
@@ -181,7 +183,7 @@ func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 func TestStartSupervisorHandoffCancellationRaceNeverKillsAcceptedSupervisor(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "250ms")
 	exe := testExe(t)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	delays := []time.Duration{

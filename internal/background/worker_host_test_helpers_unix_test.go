@@ -3,23 +3,15 @@
 package background
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
-	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/shirou/gopsutil/v4/process"
+	"golang.org/x/sys/unix"
 )
 
 // Worker-host child-mode environment variables. TestMain reads them to
@@ -72,159 +64,6 @@ const (
 	supervisorDriverHoldEnv    = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HOLD"
 )
 
-// fakePi build state: the fakepi helper binary is built once per test
-// run, and TestMain removes its directory after the run.
-var (
-	fakePiBuildOnce sync.Once
-	fakePiBinPath   string
-	fakePiBinDir    string
-	fakePiBuildErr  error
-)
-
-// buildFakePiOnce builds the fakepi helper binary once per test run.
-func buildFakePiOnce() {
-	fakePiBuildOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "pi-worker-bg-fakepi-bin-*")
-		if err != nil {
-			fakePiBuildErr = fmt.Errorf("create fakepi build directory: %w", err)
-			return
-		}
-		fakePiBinDir = dir
-		fakePiBinPath = filepath.Join(dir, "fakepi")
-		build := exec.Command("go", "build", "-o", fakePiBinPath, "github.com/arasovic/pi-worker/internal/testutil/fakepi")
-		if out, err := build.CombinedOutput(); err != nil {
-			fakePiBuildErr = fmt.Errorf("build fakepi: %v\n%s", err, out)
-			_ = os.RemoveAll(dir)
-			fakePiBinDir = ""
-			return
-		}
-	})
-}
-
-// removeFakePiBuildDir removes the per-run fakepi build directory; it is
-// called by TestMain after the test run.
-func removeFakePiBuildDir() {
-	if fakePiBinDir != "" {
-		_ = os.RemoveAll(fakePiBinDir)
-	}
-}
-
-// fakePiBin returns the built fakepi helper binary path, building it on
-// first use.
-func fakePiBin(t *testing.T) string {
-	t.Helper()
-	buildFakePiOnce()
-	if fakePiBuildErr != nil {
-		t.Fatalf("build fakepi: %v", fakePiBuildErr)
-	}
-	return fakePiBinPath
-}
-
-// setupFakePiEnv points FAKEPI_SCRIPT and FAKEPI_LOG at a fresh script
-// and request log for one test and returns the log path, mirroring the
-// internal/pi test helpers.
-func setupFakePiEnv(t *testing.T, scriptConfig *script.Script) string {
-	t.Helper()
-	dir := t.TempDir()
-	scriptPath := filepath.Join(dir, "script.json")
-	if scriptConfig != nil {
-		if scriptConfig.Triggers == nil {
-			scriptConfig.Triggers = make(map[string][]script.Step)
-		}
-		if _, hasTrigger := scriptConfig.Triggers["get_state"]; !hasTrigger && len(scriptConfig.TriggerSequences["get_state"]) == 0 {
-			scriptConfig.Triggers["get_state"] = []script.Step{{Response: &script.Response{
-				Success: true,
-				Data:    json.RawMessage(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium","isStreaming":false}`),
-			}}}
-		}
-		data, err := json.Marshal(scriptConfig)
-		if err != nil {
-			t.Fatalf("marshal script: %v", err)
-		}
-		if err := os.WriteFile(scriptPath, data, 0o600); err != nil {
-			t.Fatalf("write script: %v", err)
-		}
-	}
-	logPath := filepath.Join(dir, "requests.log")
-	sequenceStatePath := filepath.Join(dir, "sequence-state.json")
-	t.Setenv("FAKEPI_SCRIPT", scriptPath)
-	t.Setenv("FAKEPI_LOG", logPath)
-	t.Setenv("FAKEPI_SEQUENCE_STATE", sequenceStatePath)
-	return logPath
-}
-
-// happyPathScript drives fakepi through the full worker lifecycle,
-// mirroring the internal/pi happy-path script.
-func happyPathScript(finalText string) *script.Script {
-	return &script.Script{Triggers: map[string][]script.Step{
-		"get_available_models": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
-		},
-		"set_model": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"provider":"acme","id":"m-1"}`)}},
-		},
-		"get_state": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium","isStreaming":false}`)}},
-		},
-		"prompt": {
-			{Response: &script.Response{Success: true}},
-			{Event: json.RawMessage(`{"type":"agent_start"}`)},
-			{Event: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The answer is 42."}]}}`)},
-			{Event: json.RawMessage(`{"type":"turn_end","message":{},"toolResults":[]}`)},
-			{Event: json.RawMessage(`{"type":"agent_end","messages":[],"willRetry":false}`)},
-			{Event: json.RawMessage(`{"type":"agent_settled"}`)},
-		},
-		"get_last_assistant_text": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"text":"` + finalText + `"}`)}},
-		},
-	}}
-}
-
-// stuckPathScript drives fakepi through the full startup handshake and
-// the prompt, then never settles: the run stays in flight until it is
-// cancelled or times out, while fakepi itself returns to reading stdin
-// (so it exits promptly on stdin EOF during cleanup).
-func stuckPathScript() *script.Script {
-	return &script.Script{Triggers: map[string][]script.Step{
-		"get_available_models": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
-		},
-		"set_model": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"provider":"acme","id":"m-1"}`)}},
-		},
-		"get_state": {
-			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium","isStreaming":false}`)}},
-		},
-		"prompt": {
-			{Response: &script.Response{Success: true}},
-			{Event: json.RawMessage(`{"type":"agent_start"}`)},
-		},
-	}}
-}
-
-// readRequestLog decodes the fakepi request log into request types in
-// order; a missing log yields nil.
-func readRequestLog(path string) []string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var types []string
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
-		if line == "" {
-			continue
-		}
-		var req struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			continue
-		}
-		types = append(types, req.Type)
-	}
-	return types
-}
-
 // countStrings counts occurrences of want in values.
 func countStrings(values []string, want string) int {
 	n := 0
@@ -234,73 +73,6 @@ func countStrings(values []string, want string) int {
 		}
 	}
 	return n
-}
-
-// waitRequestLog polls the fakepi request log until at least min entries
-// are recorded and returns their request types in order.
-func waitRequestLog(t *testing.T, path string, min int) []string {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		types := readRequestLog(path)
-		if len(types) >= min {
-			return types
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("request log %s has %d entries, want %d: %v", path, len(types), min, types)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// readPIDFile polls path until it holds a positive pid and returns it.
-func readPIDFile(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil && pid > 0 {
-				return pid
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pid file %s never became readable: %v", path, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// processAlive reports whether a Unix process with the given pid exists.
-func processAlive(pid int) bool {
-	err := unix.Kill(pid, 0)
-	return err == nil || err == unix.EPERM
-}
-
-// waitProcessGone polls until pid no longer exists. An orphaned process
-// is reparented and reaped by init, so the poll tolerates a short zombie
-// window.
-func waitProcessGone(t *testing.T, pid int) {
-	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for processAlive(pid) {
-		if time.Now().After(deadline) {
-			// Diagnose a lingering descendant before cleanup kills it:
-			// live vs zombie vs pid reuse, from /proc/<pid>/stat alone.
-			diag := "stat unavailable"
-			if runtime.GOOS == "linux" {
-				raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
-				if err != nil {
-					diag = err.Error()
-				} else if stat := strings.TrimSpace(string(raw)); stat != "" {
-					diag = stat[:min(len(stat), 300)]
-				}
-			}
-			t.Fatalf("process %d survived cleanup (/proc stat: %s)", pid, diag)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
 }
 
 // workerHostFixture is one real-pipe worker-host exchange viewed from
@@ -497,7 +269,7 @@ func requireNoWorkerHostLeak(t *testing.T, fdsBefore, gosBefore int) {
 		t.Fatalf("goroutine growth across worker host exchange: before %d, after %d", gosBefore, got)
 	}
 	if fdsBefore > 0 {
-		if after := countFDs(t); after > fdsBefore {
+		if after := bgtest.CountFDs(); after > fdsBefore {
 			t.Fatalf("fd growth across worker host exchange: before %d, after %d", fdsBefore, after)
 		}
 	}

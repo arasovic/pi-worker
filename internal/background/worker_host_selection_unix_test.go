@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
@@ -22,7 +23,7 @@ import (
 // Nothing of the request — prompt, model, thinking, or workspace — may
 // appear in the Pi process argv.
 func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
-	cfg := happyPathScript("selected answer")
+	cfg := bgtest.HappyPath("selected answer")
 	cfg.TriggerSequences = map[string][][]script.Step{
 		"get_state": {
 			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"medium"}`)}}},
@@ -32,7 +33,7 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	cfg.Triggers["get_available_thinking_levels"] = []script.Step{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"levels":["off","medium","max"]}`)}}}
 	cfg.Triggers["set_thinking_level"] = []script.Step{{Response: &script.Response{Success: true}}}
 	metaPath := filepath.Join(t.TempDir(), "fakepi-meta.json")
-	setupFakePiEnv(t, cfg)
+	bgtest.UseFakePi(t, cfg)
 	t.Setenv("FAKEPI_META", metaPath)
 
 	fx := newWorkerHostFixture(t)
@@ -41,7 +42,7 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	req.workspace = t.TempDir()
 	req.model = "acme/m-1"
 	req.thinkingLevel = pi.ThinkingMax
-	req.piExecutable = fakePiBin(t)
+	req.piExecutable = bgtest.FakePi(t)
 	sendWorkerHostRequest(t, fx, req)
 	done := startWorkerHostChild(fx)
 
@@ -66,7 +67,7 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	}
 
 	// The request log proves the run applied the selected thinking level.
-	types := waitRequestLog(t, os.Getenv("FAKEPI_LOG"), 7)
+	types := bgtest.WaitRequestLog(t, os.Getenv("FAKEPI_LOG"), 7)
 	foundSetThinking := false
 	for _, typ := range types {
 		if typ == "set_thinking_level" {

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 )
 
 // waitRoleProcessExit waits up to bound for the role process to exit on
@@ -69,7 +71,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	big := strings.Repeat("x", textSize)
 
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
-	setupFakePiEnv(t, happyPathScript(big))
+	bgtest.UseFakePi(t, bgtest.HappyPath(big))
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
 	p, err := startRoleProcess(testExe(t), roleWorkerHost)
@@ -80,7 +82,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 
 	req := validWorkerHostRequest()
 	req.workspace = t.TempDir()
-	req.piExecutable = fakePiBin(t)
+	req.piExecutable = bgtest.FakePi(t)
 	payload, err := encodeWorkerHostRequest(req)
 	if err != nil {
 		t.Fatalf("encode worker host request: %v", err)
@@ -95,8 +97,8 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	// Wait until the run completed and the host cleaned Pi up: the host
 	// is then blocked writing the oversized terminal frame into the
 	// unread response pipe.
-	piPID := readPIDFile(t, pidPath)
-	waitProcessGone(t, piPID)
+	piPID := bgtest.ReadPIDFile(t, pidPath)
+	bgtest.WaitProcessGone(t, piPID)
 
 	// Close only ownership. The response reader stays open and unread,
 	// and the host is never killed and never drained by the parent.
@@ -128,7 +130,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 // blocking inherited request descriptor, owner loss could not interrupt
 // the partial read and pinned the host until a parent kill.
 func TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits(t *testing.T) {
-	logPath := setupFakePiEnv(t, happyPathScript("never"))
+	logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 	t.Setenv(workerHostExecuteEnv, "1")

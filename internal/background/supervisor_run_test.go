@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -560,7 +561,7 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 			if err != nil {
 				t.Fatalf("prepareSupervisorStart: %v", err)
 			}
-			if prepared := readAdmissionState(t, admissionRoot); len(prepared.Tickets) != len(req.tasks) {
+			if prepared := bgtest.ReadAdmissionState(t, admissionRoot); len(prepared.Tickets) != len(req.tasks) {
 				t.Fatalf("prepared tickets = %d, want %d: %+v", len(prepared.Tickets), len(req.tasks), prepared.Tickets)
 			}
 			stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
@@ -583,7 +584,7 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 			if err := gate.Reconcile(); err != nil {
 				t.Fatalf("reconcile admission gate: %v", err)
 			}
-			if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+			if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 				t.Errorf("admission gate holds live leases after the run: %+v", st.Tickets)
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
@@ -21,14 +22,14 @@ import (
 func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 	// A startup retry gives the result a warning of its own, so the join
 	// with it is what is checked.
-	cfg := happyPathScript("debug answer")
+	cfg := bgtest.HappyPath("debug answer")
 	cfg.TriggerSequences = map[string][][]script.Step{
 		"get_available_models": {
 			{{Response: &script.Response{Success: false, Error: "temporary catalog outage"}}},
 			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}}},
 		},
 	}
-	setupFakePiEnv(t, cfg)
+	bgtest.UseFakePi(t, cfg)
 	// A directory where the debug file belongs cannot be opened for writing.
 	debugLog := filepath.Join(t.TempDir(), runlog.DebugLogFileName)
 	if err := os.Mkdir(debugLog, 0o700); err != nil {
@@ -38,7 +39,7 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 	fx := newWorkerHostFixture(t)
 	req := validWorkerHostRequest()
 	req.workspace = t.TempDir()
-	req.piExecutable = fakePiBin(t)
+	req.piExecutable = bgtest.FakePi(t)
 	req.debugLog = debugLog
 	req.debugStart = time.Now().UTC()
 	sendWorkerHostRequest(t, fx, req)
@@ -61,7 +62,7 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 // creates the worker's transcript directory, private, and that Pi's session
 // file in it is reported as the transcript.
 func TestWorkerHostKeepsTheTranscriptInItsDirectory(t *testing.T) {
-	setupFakePiEnv(t, happyPathScript("transcript answer"))
+	bgtest.UseFakePi(t, bgtest.HappyPath("transcript answer"))
 	dir := filepath.Join(t.TempDir(), "20260930T120000Z-1", "worker-1")
 	if err := os.Mkdir(filepath.Dir(dir), 0o700); err != nil {
 		t.Fatalf("create run directory: %v", err)
@@ -70,7 +71,7 @@ func TestWorkerHostKeepsTheTranscriptInItsDirectory(t *testing.T) {
 	fx := newWorkerHostFixture(t)
 	req := validWorkerHostRequest()
 	req.workspace = t.TempDir()
-	req.piExecutable = fakePiBin(t)
+	req.piExecutable = bgtest.FakePi(t)
 	req.transcriptDir = dir
 	sendWorkerHostRequest(t, fx, req)
 	done := startWorkerHostChild(fx)
@@ -99,7 +100,7 @@ func TestWorkerHostKeepsTheTranscriptInItsDirectory(t *testing.T) {
 // writes a session into something already at the transcript path: the
 // worker still runs, keeps no transcript, and says why in its warning.
 func TestWorkerHostRefusesAnExistingTranscriptDir(t *testing.T) {
-	setupFakePiEnv(t, happyPathScript("transcript answer"))
+	bgtest.UseFakePi(t, bgtest.HappyPath("transcript answer"))
 	dir := filepath.Join(t.TempDir(), "20260930T120000Z-1", "worker-1")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("create transcript directory first: %v", err)
@@ -108,7 +109,7 @@ func TestWorkerHostRefusesAnExistingTranscriptDir(t *testing.T) {
 	fx := newWorkerHostFixture(t)
 	req := validWorkerHostRequest()
 	req.workspace = t.TempDir()
-	req.piExecutable = fakePiBin(t)
+	req.piExecutable = bgtest.FakePi(t)
 	req.transcriptDir = dir
 	sendWorkerHostRequest(t, fx, req)
 	done := startWorkerHostChild(fx)

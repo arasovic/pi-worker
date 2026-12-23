@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/unix"
@@ -32,7 +33,7 @@ const (
 // a new session apart from the command that started it, and the worker host
 // it starts to stay in that session.
 func TestSupervisorRunsInItsOwnSession(t *testing.T) {
-	_, root, _, started := startManagedRun(t, inFlightScript("session answer"))
+	_, root, _, started := startManagedRun(t, bgtest.InFlight("session answer"))
 	store, err := NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
@@ -94,9 +95,9 @@ func TestSupervisorRunsInItsOwnSession(t *testing.T) {
 // SIGINT to that group after acceptance must leave the run to finish as
 // completed.
 func TestSupervisorIgnoresInterruptToStarterProcessGroup(t *testing.T) {
-	setupFakePiEnv(t, inFlightScript("interrupt answer"))
+	bgtest.UseFakePi(t, bgtest.InFlight("interrupt answer"))
 	m, root, admissionRoot := newTestManager(t)
-	fields := []string{root, admissionRoot, t.TempDir(), fakePiBin(t), piWorkerBin(t)}
+	fields := []string{root, admissionRoot, t.TempDir(), bgtest.FakePi(t), bgtest.PiWorker(t)}
 
 	starter := exec.Command(os.Args[0], "-test.run=^TestSessionStarterHelper$")
 	starter.Env = append(os.Environ(), sessionStarterEnv+"="+strings.Join(fields, sessionStarterSep))

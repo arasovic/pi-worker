@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -28,7 +29,7 @@ const e2eTerminalDeadline = 90 * time.Second
 // between the role dispatch, the run controller and the terminal snapshot
 // shows up as a run that never reaches terminal.
 func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
-	setupFakePiEnv(t, happyPathScript("end-to-end answer"))
+	bgtest.UseFakePi(t, bgtest.HappyPath("end-to-end answer"))
 
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
 	req := supervisorStartRequest{
@@ -40,7 +41,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 		backgroundRoot:   t.TempDir(),
 		admissionRoot:    t.TempDir(),
 		maxModelWorkers:  1,
-		piExecutable:     fakePiBin(t),
+		piExecutable:     bgtest.FakePi(t),
 	}
 
 	var proc *roleProcess
@@ -49,7 +50,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	result, err := startSupervisorHandoffWithProcess(ctx, piWorkerBin(t), req, start)
+	result, err := startSupervisorHandoffWithProcess(ctx, bgtest.PiWorker(t), req, start)
 	if err != nil {
 		t.Fatalf("accepted handoff against the production binary: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 	if err := gate.Reconcile(); err != nil {
 		t.Fatalf("reconcile admission gate: %v", err)
 	}
-	if st := readAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
 		t.Errorf("admission gate holds live leases after the run: %+v", st.Tickets)
 	}
 }

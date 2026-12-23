@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"golang.org/x/sys/unix"
@@ -34,7 +35,7 @@ func TestSupervisorRoleTwoSIGTERMsStillEndsAsCancelled(t *testing.T) {
 
 func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSignal bool) {
 	t.Helper()
-	setupFakePiEnv(t, inFlightScript("must not complete"))
+	bgtest.UseFakePi(t, bgtest.InFlight("must not complete"))
 	piPIDPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	descendantPIDPath := filepath.Join(t.TempDir(), "fakepi-descendant.pid")
 	t.Setenv("FAKEPI_PIDFILE", piPIDPath)
@@ -50,7 +51,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		backgroundRoot:   t.TempDir(),
 		admissionRoot:    t.TempDir(),
 		maxModelWorkers:  1,
-		piExecutable:     fakePiBin(t),
+		piExecutable:     bgtest.FakePi(t),
 	}
 
 	var proc *roleProcess
@@ -58,7 +59,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	result, err := startSupervisorHandoffWithProcess(ctx, piWorkerBin(t), req, start)
+	result, err := startSupervisorHandoffWithProcess(ctx, bgtest.PiWorker(t), req, start)
 	if err != nil {
 		t.Fatalf("accepted handoff against the production binary: %v", err)
 	}
@@ -85,21 +86,21 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	piPID := readPIDFile(t, piPIDPath)
-	descendantPID := readPIDFile(t, descendantPIDPath)
-	if !processAlive(piPID) || !processAlive(descendantPID) {
+	piPID := bgtest.ReadPIDFile(t, piPIDPath)
+	descendantPID := bgtest.ReadPIDFile(t, descendantPIDPath)
+	if !bgtest.ProcessAlive(piPID) || !bgtest.ProcessAlive(descendantPID) {
 		t.Fatalf("pi %d / descendant %d are not alive before SIGTERM", piPID, descendantPID)
 	}
 	// Defensive exact-pid cleanup on failure: no fakepi or descendant may
 	// outlive this test.
 	t.Cleanup(func() {
 		for _, childPID := range []int{descendantPID, piPID} {
-			if processAlive(childPID) {
+			if bgtest.ProcessAlive(childPID) {
 				_ = unix.Kill(childPID, unix.SIGKILL)
 			}
 		}
-		waitProcessGone(t, piPID)
-		waitProcessGone(t, descendantPID)
+		bgtest.WaitProcessGone(t, piPID)
+		bgtest.WaitProcessGone(t, descendantPID)
 	})
 
 	started := time.Now()
@@ -124,8 +125,8 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		if err != nil {
 			t.Fatalf("load terminal snapshot: %v", err)
 		}
-		piAlive := processAlive(piPID)
-		descendantAlive := processAlive(descendantPID)
+		piAlive := bgtest.ProcessAlive(piPID)
+		descendantAlive := bgtest.ProcessAlive(descendantPID)
 		if snap.Terminal && !piAlive && !descendantAlive {
 			break
 		}
@@ -160,7 +161,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 	if err := gate.Reconcile(); err != nil {
 		t.Fatalf("reconcile admission gate: %v", err)
 	}
-	if st := readAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, req.admissionRoot); len(st.Tickets) != 0 {
 		t.Errorf("admission gate holds live leases after cancellation: %+v", st.Tickets)
 	}
 }

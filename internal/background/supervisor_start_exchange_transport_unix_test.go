@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -111,7 +112,7 @@ func TestSupervisorStartExchangeAcceptedReplyZeroByteWriteFailureRollsBack(t *te
 		t.Fatalf("accepted snapshot survived zero-byte transport rollback: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets survived zero-byte transport rollback: %+v", st.Tickets)
 	}
 }
@@ -156,7 +157,7 @@ func TestSupervisorStartExchangeAcceptedReplyPartialWriteFailure(t *testing.T) {
 		t.Fatalf("partial accepted write attempted/appended a rejection: %v", out.err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets survived partial transport rollback: %+v", st.Tickets)
 	}
 }
@@ -202,14 +203,14 @@ func TestSupervisorStartExchangeAcceptedReplyCloseDiagnosticPreservesAccepted(t 
 	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
 		t.Fatalf("accepted snapshot disappeared before caller rollback: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("tickets disappeared before caller rollback: %+v", st.Tickets)
 	}
 	if err := out.result.preparation.rollback(); err != nil {
 		t.Fatalf("explicit rollback of accepted preparation: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after explicit rollback: %+v", st.Tickets)
 	}
 }

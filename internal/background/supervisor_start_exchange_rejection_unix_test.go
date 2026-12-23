@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 )
 
 // startExchangeWithPrepare runs receiveSupervisorStartWithPrepare over the
@@ -155,7 +157,7 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before the exchange: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets before the exchange = %d, want %d", len(st.Tickets), len(req.tasks))
 	}
 
@@ -180,7 +182,7 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 	// complete on the starter side, the Snapshot and its run directory
 	// are gone and every prepared ticket is cancelled.
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left behind after the rolled-back rejection: %+v", st.Tickets)
 	}
 
@@ -287,7 +289,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 	if _, err := os.Stat(obstacle); err != nil {
 		t.Fatalf("unexpected run dir entry missing after the refused removal: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left behind by the incomplete rollback: %+v", st.Tickets)
 	}
 
@@ -317,7 +319,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 		t.Fatalf("later rollback of the preserved preparation: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after the later rollback: %+v", st.Tickets)
 	}
 }

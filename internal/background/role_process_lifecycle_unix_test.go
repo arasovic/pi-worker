@@ -12,18 +12,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
-)
 
-// countFDs snapshots the number of entries in /dev/fd; on systems where
-// that directory is unreadable it returns 0 as a sentinel.
-func countFDs(t *testing.T) int {
-	t.Helper()
-	infos, err := os.ReadDir("/dev/fd")
-	if err != nil {
-		return 0
-	}
-	return len(infos)
-}
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+)
 
 // assertRoleProcessReaped requires p to be non-nil and verifies that its
 // cmd, Process, and ProcessState fields are all non-nil before confirming
@@ -59,7 +50,7 @@ func assertRoleProcessReaped(t *testing.T, p *roleProcess) {
 func TestRoleProcessMissingExecutablePath(t *testing.T) {
 	const rounds = 32
 
-	fdCountBefore := countFDs(t)
+	fdCountBefore := bgtest.CountFDs()
 
 	tmpDir := t.TempDir()
 	nonexistent := filepath.Join(tmpDir, "nonexistent-executable")
@@ -73,7 +64,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 			if err == nil {
 				t.Fatalf("round %d: expected non-nil error, got nil", i+1)
 			}
-			if fdCountBefore > 0 && countFDs(t) != fdCountBefore {
+			if fdCountBefore > 0 && bgtest.CountFDs() != fdCountBefore {
 				t.Errorf("round %d: fd leak detected", i+1)
 			}
 		}
@@ -88,7 +79,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 			if err == nil {
 				t.Fatalf("round %d: expected non-nil error, got nil", i+1)
 			}
-			if fdCountBefore > 0 && countFDs(t) != fdCountBefore {
+			if fdCountBefore > 0 && bgtest.CountFDs() != fdCountBefore {
 				t.Errorf("round %d: fd leak detected", i+1)
 			}
 		}

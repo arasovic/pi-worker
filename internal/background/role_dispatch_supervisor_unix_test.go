@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 )
 
 // supervisorDispatchSignalChildEnv is the environment variable that
@@ -34,7 +36,7 @@ func TestDispatchSupervisorRoleWithoutRolePipes(t *testing.T) {
 	var stderr strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, piWorkerBin(t), string(roleSupervisor))
+	cmd := exec.CommandContext(ctx, bgtest.PiWorker(t), string(roleSupervisor))
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 

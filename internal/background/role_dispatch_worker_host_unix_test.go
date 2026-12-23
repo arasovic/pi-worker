@@ -4,65 +4,12 @@ package background
 
 import (
 	"context"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
-	"sync"
 	"testing"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
-
-// pi-worker binary build state: the production binary is built once per
-// test run into a directory TestMain removes after the run, exactly like
-// the fakepi helper binary beside it.
-var (
-	piWorkerBuildOnce sync.Once
-	piWorkerBinPath   string
-	piWorkerBinDir    string
-	piWorkerBuildErr  error
-)
-
-// buildPiWorkerOnce builds ./cmd/pi-worker once per test run.
-func buildPiWorkerOnce() {
-	piWorkerBuildOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "pi-worker-bg-role-bin-*")
-		if err != nil {
-			piWorkerBuildErr = fmt.Errorf("create pi-worker build directory: %w", err)
-			return
-		}
-		piWorkerBinDir = dir
-		piWorkerBinPath = filepath.Join(dir, "pi-worker")
-		build := exec.Command("go", "build", "-o", piWorkerBinPath, "github.com/arasovic/pi-worker/cmd/pi-worker")
-		if out, err := build.CombinedOutput(); err != nil {
-			piWorkerBuildErr = fmt.Errorf("build pi-worker: %v\n%s", err, out)
-			_ = os.RemoveAll(dir)
-			piWorkerBinDir = ""
-			return
-		}
-	})
-}
-
-// removePiWorkerBuildDir removes the per-run production binary build
-// directory; it is called by TestMain after the test run.
-func removePiWorkerBuildDir() {
-	if piWorkerBinDir != "" {
-		_ = os.RemoveAll(piWorkerBinDir)
-	}
-}
-
-// piWorkerBin returns the built production pi-worker binary path,
-// building it on first use.
-func piWorkerBin(t *testing.T) string {
-	t.Helper()
-	buildPiWorkerOnce()
-	if piWorkerBuildErr != nil {
-		t.Fatalf("build pi-worker: %v", piWorkerBuildErr)
-	}
-	return piWorkerBinPath
-}
 
 // TestWorkerHostAdapterRunsProductionRoleBinary runs one task through
 // the adapter with the built production binary as its role executable and
@@ -73,10 +20,10 @@ func piWorkerBin(t *testing.T) string {
 // half is proven against the binary that ships rather than against the
 // test binary.
 func TestWorkerHostAdapterRunsProductionRoleBinary(t *testing.T) {
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
-	a := newWorkerHostAdapter(piWorkerBin(t), fakePiBin(t))
-	setupFakePiEnv(t, happyPathScript("production role answer"))
+	a := newWorkerHostAdapter(bgtest.PiWorker(t), bgtest.FakePi(t))
+	bgtest.UseFakePi(t, bgtest.HappyPath("production role answer"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
 	defer cancel()

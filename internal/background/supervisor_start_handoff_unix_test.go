@@ -13,13 +13,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/run"
+	"golang.org/x/sys/unix"
 )
 
 // supervisorHandoffChildEnv is the environment variable that switches a
@@ -196,7 +195,7 @@ func requireNoHandoffLeak(t *testing.T, fdsBefore, gosBefore int) {
 		t.Fatalf("goroutine growth across handoff: before %d, after %d", gosBefore, got)
 	}
 	if fdsBefore > 0 {
-		if after := countFDs(t); after > fdsBefore {
+		if after := bgtest.CountFDs(); after > fdsBefore {
 			t.Fatalf("fd growth across handoff: before %d, after %d", fdsBefore, after)
 		}
 	}
@@ -276,7 +275,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -336,7 +335,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 		t.Fatalf("read persisted snapshot: %v", err)
 	}
 	requireNoDataBytesLeak(t, disk)
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
 	}
@@ -404,7 +403,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -445,7 +444,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	if string(got) != string(marker) {
 		t.Fatalf("occupied run dir entry modified by the rejection: %q", got)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("durable tickets left after the rejection: %+v", st.Tickets)
 	}
 
@@ -463,7 +462,7 @@ func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -506,7 +505,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -559,7 +558,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	// The admission tickets are recovered by Gate.Reconcile, not by the
 	// starter: their owner is the reaped child, so the durable batch is
 	// still observable here.
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
 	}
@@ -592,7 +591,7 @@ func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -626,7 +625,7 @@ func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	if _, statErr := os.Stat(runDir); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("run directory survived a non-accepted start: stat %s = %v", runDir, statErr)
 	}
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
 	}
@@ -649,7 +648,7 @@ func TestStartSupervisorHandoffEarlyExitClosesChild(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -680,7 +679,7 @@ func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, spawned := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -719,7 +718,7 @@ func TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps(t *testing.T) 
 	var proc *roleProcess
 	var pid int
 	start, spawned := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -757,7 +756,7 @@ func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
 	var proc *roleProcess
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
@@ -1022,7 +1021,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	sabotageSupervisorStartCloseRequest(t, &proc)
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -1100,7 +1099,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T
 	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.runID {
 		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.runID)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("durable tickets left after the rejection: %+v", st.Tickets)
 	}
 }

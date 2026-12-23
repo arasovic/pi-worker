@@ -3,8 +3,6 @@
 package background
 
 import (
-	"encoding/json"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,56 +13,13 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// diskAdmissionState is the minimal wire shape of admission state.json,
-// decoded locally so the tests can assert durable admission state without
-// reaching into admission internals or duplicating its validation.
-type diskAdmissionState struct {
-	SchemaVersion int                   `json:"schemaVersion"`
-	NextSequence  int                   `json:"nextSequence"`
-	Tickets       []diskAdmissionTicket `json:"tickets"`
-}
-
-// diskAdmissionTicket is one ticket entry inside admission state.json.
-type diskAdmissionTicket struct {
-	ID              string `json:"id"`
-	Sequence        int    `json:"sequence"`
-	RunID           string `json:"runId"`
-	WorkerID        int    `json:"workerId"`
-	OwnerPID        int    `json:"ownerPid"`
-	OwnerCreateTime int64  `json:"ownerCreateTime"`
-	State           string `json:"state"`
-}
-
-// readAdmissionState decodes the durable admission document at
-// <root>/state.json. The file must exist. The decoder rejects unknown
-// fields and requires exactly one JSON document, mirroring the strict
-// decode admission itself performs on the same document.
-func readAdmissionState(t *testing.T, admissionRoot string) diskAdmissionState {
-	t.Helper()
-	f, err := os.Open(filepath.Join(admissionRoot, "state.json"))
-	if err != nil {
-		t.Fatalf("read admission state.json: %v", err)
-	}
-	defer f.Close()
-	dec := json.NewDecoder(f)
-	dec.DisallowUnknownFields()
-	var st diskAdmissionState
-	if err := dec.Decode(&st); err != nil {
-		t.Fatalf("decode admission state.json: %v", err)
-	}
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); err != io.EOF {
-		t.Fatalf("admission state.json must carry exactly one JSON document, got extra content: %v", err)
-	}
-	return st
-}
-
 // seedAdmissionState writes st as the admission state document at
 // <admissionRoot>/state.json before any Gate opens that root.
-func seedAdmissionState(t *testing.T, admissionRoot string, st diskAdmissionState) {
+func seedAdmissionState(t *testing.T, admissionRoot string, st bgtest.AdmissionState) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(admissionRoot, "state.json"), mustMarshalJSON(t, st), 0o600); err != nil {
 		t.Fatalf("seed admission state.json: %v", err)
@@ -140,10 +95,10 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 	// durable ticket sequences cannot accidentally coincide with worker
 	// order: tickets must carry sequences from the gate's own counter
 	// (100 and 101 here), not worker IDs 1 and 2.
-	seedAdmissionState(t, admissionRoot, diskAdmissionState{
+	seedAdmissionState(t, admissionRoot, bgtest.AdmissionState{
 		SchemaVersion: 1,
 		NextSequence:  100,
-		Tickets:       []diskAdmissionTicket{},
+		Tickets:       []bgtest.AdmissionTicket{},
 	})
 
 	prep, err := prepareSupervisorStart(req)
@@ -185,7 +140,7 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 
 	// One queued durable ticket per worker in task order — ticket i
 	// belongs to worker ID i+1 — all under the same owner identity.
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
 	}
@@ -283,10 +238,10 @@ func TestPrepareSupervisorStartAtomicPrepareFailureCreatesNothing(t *testing.T) 
 
 	// A valid empty ticket set with nextSequence at math.MaxInt: a
 	// multi-task batch overflows the sequence space.
-	seedAdmissionState(t, admissionRoot, diskAdmissionState{
+	seedAdmissionState(t, admissionRoot, bgtest.AdmissionState{
 		SchemaVersion: 1,
 		NextSequence:  math.MaxInt,
-		Tickets:       []diskAdmissionTicket{},
+		Tickets:       []bgtest.AdmissionTicket{},
 	})
 	statePath := filepath.Join(admissionRoot, "state.json")
 	before, err := os.ReadFile(statePath)
@@ -316,7 +271,7 @@ func TestPrepareSupervisorStartAtomicPrepareFailureCreatesNothing(t *testing.T) 
 	if string(after) != string(before) {
 		t.Fatalf("state.json changed by failed prepare:\nbefore: %q\nafter:  %q", before, after)
 	}
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if st.NextSequence != math.MaxInt || len(st.Tickets) != 0 {
 		t.Fatalf("state after failed prepare: nextSequence=%d tickets=%d, want %d and 0", st.NextSequence, len(st.Tickets), math.MaxInt)
 	}
@@ -352,7 +307,7 @@ func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing
 	}
 
 	// Every prepared ticket was cancelled: zero remain durably queued.
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != 0 {
 		t.Fatalf("tickets left behind by failed prepare: %+v", st.Tickets)
 	}
@@ -387,7 +342,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before rollback: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 2 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 2 {
 		t.Fatalf("tickets before rollback = %d, want 2", len(st.Tickets))
 	}
 
@@ -403,7 +358,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 	}
 
 	// Every ticket was cancelled.
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after rollback: %+v", st.Tickets)
 	}
 
@@ -412,7 +367,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 		t.Fatalf("second rollback after success returned error: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets appeared after second rollback: %+v", st.Tickets)
 	}
 }
@@ -453,7 +408,7 @@ func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testi
 	}
 
 	// Despite the removal failure, every ticket was cancelled.
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after rollback with removal failure: %+v", st.Tickets)
 	}
 
@@ -468,7 +423,7 @@ func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testi
 		t.Fatalf("second rollback after removal failure: %v", err)
 	}
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after second rollback: %+v", st.Tickets)
 	}
 }

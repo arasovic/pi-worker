@@ -11,8 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -26,36 +25,6 @@ var roleProcessExitCanary = []byte("__role_process_test_exit__")
 // that the starter's strict bind must report, while every other field of
 // the reply stays bound to the request and to the exact child PID.
 const supervisorHandoffTamperedWorkspace = "tampered-workspace"
-
-// checkChildRoleCloexec inspects the CLOEXEC flag on the available role
-// pipe handles (supervisor has two, worker-host three). It does not create additional os.File wrappers and never
-// closes any handle. Returns an error describing the first descriptor whose
-// O_CLOEXEC bit is not set.
-func checkChildRoleCloexec(pipes *childRolePipes) error {
-	type entry struct {
-		name string
-		fh   *os.File
-	}
-	// In order: request, response, ownership (may be nil for supervisors).
-	fdchecks := []entry{
-		{"request", pipes.requestReader},
-		{"response", pipes.responseWriter},
-		{"ownership", pipes.ownershipReader},
-	}
-	for _, e := range fdchecks {
-		if e.fh == nil {
-			continue
-		}
-		flags, err := unix.FcntlInt(e.fh.Fd(), unix.F_GETFD, 0)
-		if err != nil {
-			return fmt.Errorf("%s: FcntlInt(F_GETFD): %w", e.name, err)
-		}
-		if flags&unix.FD_CLOEXEC == 0 {
-			return fmt.Errorf("%s: FD_CLOEXEC not set", e.name)
-		}
-	}
-	return nil
-}
 
 // TestMain controls child role process testing lifecycle:
 // when invoked with an internal role argument it enters that child
@@ -83,8 +52,8 @@ func TestMain(m *testing.M) {
 			// The flag is set by openChildRolePipes after this exec,
 			// not inherited through exec. Verify CLOEXEC on the
 			// existing handles via F_GETFD.
-			if err := checkChildRoleCloexec(pipes); err != nil {
-				fmt.Fprintf(os.Stderr, "checkChildRoleCloexec: %v\n", err)
+			if err := bgtest.CheckCloexec(pipes.requestReader, pipes.responseWriter, pipes.ownershipReader); err != nil {
+				fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
 				os.Exit(96)
 			}
 
@@ -170,8 +139,8 @@ func TestMain(m *testing.M) {
 			// The flag is set by openChildRolePipes after this exec,
 			// not inherited through exec. Verify CLOEXEC on the
 			// existing handles via F_GETFD.
-			if err := checkChildRoleCloexec(pipes); err != nil {
-				fmt.Fprintf(os.Stderr, "checkChildRoleCloexec: %v\n", err)
+			if err := bgtest.CheckCloexec(pipes.requestReader, pipes.responseWriter, pipes.ownershipReader); err != nil {
+				fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
 				os.Exit(96)
 			}
 			// The opt-in stuck mode makes this worker-host child ignore
@@ -279,12 +248,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
-	// Remove the per-run fakepi and production pi-worker build
-	// directories (built lazily by the worker-host tests) after the run,
-	// mirroring the internal/pi test binary's own fakepi cleanup.
 	code := m.Run()
-	removeFakePiBuildDir()
-	removePiWorkerBuildDir()
+	bgtest.RemoveBuilds()
 	os.Exit(code)
 }
 

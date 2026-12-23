@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -358,7 +359,7 @@ func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *test
 	if _, err := os.Stat(snapPath); err != nil {
 		t.Fatalf("accepted snapshot not durable by the time the reply frame was complete: %v", err)
 	}
-	st := readAdmissionState(t, admissionRoot)
+	st := bgtest.ReadAdmissionState(t, admissionRoot)
 	if len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("durable tickets = %d, want %d at reply-frame completion: %+v", len(st.Tickets), len(req.tasks), st.Tickets)
 	}
@@ -445,7 +446,7 @@ func TestSupervisorStartExchangeResultRollbackRemovesArtifacts(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(backgroundRoot, req.runID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before rollback: %v", err)
 	}
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != len(req.tasks) {
 		t.Fatalf("tickets before rollback = %d, want %d", len(st.Tickets), len(req.tasks))
 	}
 
@@ -455,7 +456,7 @@ func TestSupervisorStartExchangeResultRollbackRemovesArtifacts(t *testing.T) {
 
 	// The run directory is gone and every ticket was cancelled.
 	requireDirEmpty(t, backgroundRoot)
-	if st := readAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
+	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
 		t.Fatalf("tickets left after rollback: %+v", st.Tickets)
 	}
 }

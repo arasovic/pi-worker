@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
-
 	"golang.org/x/sys/unix"
 )
 
@@ -24,7 +24,7 @@ import (
 func startHostExecutingAdapter(t *testing.T) *workerHostAdapter {
 	t.Helper()
 	t.Setenv(workerHostExecuteEnv, "1")
-	return newWorkerHostAdapter(testExe(t), fakePiBin(t))
+	return newWorkerHostAdapter(testExe(t), bgtest.FakePi(t))
 }
 
 // adapterWorkerRequest returns one runnable worker request for the
@@ -149,10 +149,10 @@ func TestWorkerHostAdapterOversizedRequestRejectedBeforeSpawn(t *testing.T) {
 // observer with the identity the caller assigned, and no goroutine or
 // file descriptor survives.
 func TestWorkerHostAdapterCompletedRunForwardsProcessIdentity(t *testing.T) {
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 	a := startHostExecutingAdapter(t)
-	setupFakePiEnv(t, happyPathScript("adapter answer"))
+	bgtest.UseFakePi(t, bgtest.HappyPath("adapter answer"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
 	defer cancel()
@@ -190,7 +190,7 @@ func TestWorkerHostAdapterCompletedRunForwardsProcessIdentity(t *testing.T) {
 // loop and be forwarded to the caller's observer with the projected tool.
 func TestWorkerHostAdapterForwardsActivity(t *testing.T) {
 	a := startHostExecutingAdapter(t)
-	cfg := happyPathScript("activity answer")
+	cfg := bgtest.HappyPath("activity answer")
 	cfg.Triggers["prompt"] = []script.Step{
 		{Response: &script.Response{Success: true}},
 		{Event: json.RawMessage(`{"type":"agent_start"}`)},
@@ -201,7 +201,7 @@ func TestWorkerHostAdapterForwardsActivity(t *testing.T) {
 		{Event: json.RawMessage(`{"type":"agent_end","messages":[],"willRetry":false}`)},
 		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
 	}
-	setupFakePiEnv(t, cfg)
+	bgtest.UseFakePi(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
 	defer cancel()
@@ -241,14 +241,14 @@ func TestWorkerHostAdapterForwardsActivity(t *testing.T) {
 // preserve the retry warning.
 func TestWorkerHostAdapterRetryNotificationsForwardAllPIDs(t *testing.T) {
 	a := startHostExecutingAdapter(t)
-	cfg := happyPathScript("retry answer")
+	cfg := bgtest.HappyPath("retry answer")
 	cfg.TriggerSequences = map[string][][]script.Step{
 		"get_available_models": {
 			{{Response: &script.Response{Success: false, Error: "temporary catalog outage"}}},
 			{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}}},
 		},
 	}
-	setupFakePiEnv(t, cfg)
+	bgtest.UseFakePi(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
 	defer cancel()
@@ -279,9 +279,9 @@ func TestWorkerHostAdapterRetryNotificationsForwardAllPIDs(t *testing.T) {
 // with its fields preserved and no fabricated success.
 func TestWorkerHostAdapterFailedRunPreservesResultFields(t *testing.T) {
 	a := startHostExecutingAdapter(t)
-	cfg := happyPathScript("never")
+	cfg := bgtest.HappyPath("never")
 	cfg.Triggers["prompt"] = []script.Step{{Response: &script.Response{Success: false, Error: "task rejected"}}}
-	setupFakePiEnv(t, cfg)
+	bgtest.UseFakePi(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
 	defer cancel()
@@ -304,11 +304,11 @@ func TestWorkerHostAdapterFailedRunPreservesResultFields(t *testing.T) {
 // cancelled terminal result, and return that result — never a
 // force-kill, and never a fabricated completion.
 func TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult(t *testing.T) {
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 	a := startHostExecutingAdapter(t)
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
-	setupFakePiEnv(t, stuckPathScript())
+	bgtest.UseFakePi(t, bgtest.StuckPath())
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
@@ -316,8 +316,8 @@ func TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult(t *test
 	go func() {
 		runDone <- a.Run(ctx, adapterWorkerRequest(t.TempDir()))
 	}()
-	piPID := readPIDFile(t, pidPath)
-	if !processAlive(piPID) {
+	piPID := bgtest.ReadPIDFile(t, pidPath)
+	if !bgtest.ProcessAlive(piPID) {
 		t.Fatalf("fakepi %d is not alive after start", piPID)
 	}
 	cancel()
@@ -333,7 +333,7 @@ func TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult(t *test
 	case <-time.After(15 * time.Second):
 		t.Fatal("adapter Run did not return after cancellation within the bounded wait")
 	}
-	waitProcessGone(t, piPID)
+	bgtest.WaitProcessGone(t, piPID)
 	requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
 }
 
@@ -345,7 +345,7 @@ func TestWorkerHostAdapterCancellationClosesOwnershipAndDrainsHostResult(t *test
 func TestWorkerHostAdapterTimeoutReportsHostTimedOutResult(t *testing.T) {
 	a := startHostExecutingAdapter(t)
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
-	setupFakePiEnv(t, stuckPathScript())
+	bgtest.UseFakePi(t, bgtest.StuckPath())
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -365,8 +365,8 @@ func TestWorkerHostAdapterTimeoutReportsHostTimedOutResult(t *testing.T) {
 		t.Fatalf("result %q claims a force-kill on a host that settled on its own", result.Error)
 	}
 	// The fake Pi was cleaned up by the host after its own timeout.
-	piPID := readPIDFile(t, pidPath)
-	waitProcessGone(t, piPID)
+	piPID := bgtest.ReadPIDFile(t, pidPath)
+	bgtest.WaitProcessGone(t, piPID)
 }
 
 // TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty runs a host
@@ -389,14 +389,14 @@ func TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty(t *testing.T) {
 	go func() {
 		runDone <- a.Run(ctx, adapterWorkerRequest(t.TempDir()))
 	}()
-	stuckPID := readPIDFile(t, stuckPIDPath)
-	if !processAlive(stuckPID) {
+	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
+	if !bgtest.ProcessAlive(stuckPID) {
 		t.Fatalf("stuck host %d is not alive after start", stuckPID)
 	}
 	t.Cleanup(func() {
-		if processAlive(stuckPID) {
+		if bgtest.ProcessAlive(stuckPID) {
 			_ = unix.Kill(stuckPID, unix.SIGKILL)
-			waitProcessGone(t, stuckPID)
+			bgtest.WaitProcessGone(t, stuckPID)
 		}
 	})
 	time.Sleep(150 * time.Millisecond)
@@ -413,7 +413,7 @@ func TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("adapter Run did not return after the bounded fallback within the wait")
 	}
-	waitProcessGone(t, stuckPID)
+	bgtest.WaitProcessGone(t, stuckPID)
 }
 
 // TestWorkerHostAdapterCancelDuringBlockedSendIsBounded runs a stuck
@@ -437,14 +437,14 @@ func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
 	req.Prompt = strings.Repeat("p", 2<<20)
 	runDone := make(chan pi.WorkerResult, 1)
 	go func() { runDone <- a.Run(ctx, req) }()
-	stuckPID := readPIDFile(t, stuckPIDPath)
-	if !processAlive(stuckPID) {
+	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
+	if !bgtest.ProcessAlive(stuckPID) {
 		t.Fatalf("stuck host %d is not alive after start", stuckPID)
 	}
 	t.Cleanup(func() {
-		if processAlive(stuckPID) {
+		if bgtest.ProcessAlive(stuckPID) {
 			_ = unix.Kill(stuckPID, unix.SIGKILL)
-			waitProcessGone(t, stuckPID)
+			bgtest.WaitProcessGone(t, stuckPID)
 		}
 	})
 	time.Sleep(100 * time.Millisecond)
@@ -461,7 +461,7 @@ func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("adapter Run did not return after the bounded send drain within the wait")
 	}
-	waitProcessGone(t, stuckPID)
+	bgtest.WaitProcessGone(t, stuckPID)
 }
 
 // TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal runs
@@ -474,7 +474,7 @@ func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
 // force-kill, no leaks). Before the fix the completed terminal frame
 // overrode the protocol failure and the adapter reported success.
 func TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal(t *testing.T) {
-	fdsBefore := countFDs(t)
+	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 	a := newWorkerHostAdapter(testExe(t), "/unused/pi")
 	t.Setenv(workerHostProtocolFailureEnv, "1")

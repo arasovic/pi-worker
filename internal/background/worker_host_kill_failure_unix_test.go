@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/pi"
+	"golang.org/x/sys/unix"
 )
 
 // errWorkerHostKillFailure is the error the adapter child's failing kill
@@ -83,7 +83,7 @@ func installFailingWorkerHostKill(t *testing.T) *failingWorkerHostKill {
 		if _, waitErr := unix.Wait4(pid, nil, 0, nil); waitErr != nil && !errors.Is(waitErr, unix.ECHILD) {
 			t.Errorf("cleanup reap worker host %d: %v", pid, waitErr)
 		}
-		waitProcessGone(t, pid)
+		bgtest.WaitProcessGone(t, pid)
 	})
 	return seam
 }
@@ -143,11 +143,11 @@ func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 		runDone <- a.Run(ctx, adapterWorkerRequest(t.TempDir()))
 	}()
 	waitWorkerHostSpawn(t, seam)
-	stuckPID := readPIDFile(t, stuckPIDPath)
+	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
 	if hostPID := int(seam.pid.Load()); stuckPID != hostPID {
 		t.Fatalf("stuck host pid = %d, want the adapter's own child %d", stuckPID, hostPID)
 	}
-	if !processAlive(stuckPID) {
+	if !bgtest.ProcessAlive(stuckPID) {
 		t.Fatalf("stuck host %d is not alive after start", stuckPID)
 	}
 	// No kill cleanup is registered here on purpose: the seam cleanup
@@ -199,10 +199,10 @@ func TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty(t *testing.T) {
 	}()
 	waitWorkerHostSpawn(t, seam)
 	hostPID := int(seam.pid.Load())
-	if pidFile := readPIDFile(t, hostPIDPath); pidFile != hostPID {
+	if pidFile := bgtest.ReadPIDFile(t, hostPIDPath); pidFile != hostPID {
 		t.Fatalf("recorded host pid = %d, want the adapter's own child %d", pidFile, hostPID)
 	}
-	if !processAlive(hostPID) {
+	if !bgtest.ProcessAlive(hostPID) {
 		t.Fatalf("live host %d is not alive after closing its response writer", hostPID)
 	}
 	// No kill cleanup is registered here on purpose: the seam cleanup
