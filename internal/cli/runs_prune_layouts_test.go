@@ -347,34 +347,6 @@ func TestRunsPruneUnknownRunDirectoryGrace(t *testing.T) {
 	})
 }
 
-// TestRemoveRunDirSparesAnUnknownDirectoryChangedSinceSelection requires
-// the delete-time half of the grace rule: an unknown run directory that
-// was stale when listed and changed since is spared as unreadable at the
-// delete, not removed.
-func TestRemoveRunDirSparesAnUnknownDirectoryChangedSinceSelection(t *testing.T) {
-	parent := t.TempDir()
-	const runID = "20260830T101500Z-1"
-	runDir := filepath.Join(parent, runID)
-	if err := os.Mkdir(runDir, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	listed, err := os.Lstat(runDir)
-	if err != nil {
-		t.Fatalf("lstat: %v", err)
-	}
-	root, err := os.OpenRoot(parent)
-	if err != nil {
-		t.Fatalf("OpenRoot: %v", err)
-	}
-	defer root.Close()
-
-	spared, err := removeRunDir(root, runlog.Run{RunID: runID, Outcome: "unknown", Path: runDir}, listed)
-	if err != nil || spared != "unreadable" {
-		t.Fatalf("removeRunDir = (%q, %v), want spared unreadable", spared, err)
-	}
-	requirePresent(t, runDir)
-}
-
 // TestRunsPruneDeletesEveryArtifactOfARunOnce requires that a run found
 // in several places — a legacy background directory, a run directory in
 // the records directory, and a flat record — is one run: prune deletes

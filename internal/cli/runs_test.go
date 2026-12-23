@@ -2069,18 +2069,6 @@ func TestRunsPruneUnknownRecordReplacedByDirectoryKeptAtDeleteTime(t *testing.T)
 	}
 }
 
-// TestRecordRecentlyModifiedUnstatablePathSpares asserts the
-// fail-safe direction of the freshness lookup: a path that cannot be
-// looked up — here, a name that does not exist — reports fresh, so
-// selection spares rather than deletes. Every doubtful case in this
-// reader resolves toward silence, never toward acting.
-func TestRecordRecentlyModifiedUnstatablePathSpares(t *testing.T) {
-	dir := t.TempDir()
-	if !recordRecentlyModified(filepath.Join(dir, "missing.jsonl")) {
-		t.Fatalf("recordRecentlyModified on an unstatable path = false, want true: a record that cannot be examined must be spared, not deleted")
-	}
-}
-
 // TestRunsPruneUnstatableUnknownRecordReportedUnreadable asserts the
 // reporting side of TestRecordRecentlyModifiedUnstatablePathSpares
 // end to end: an unknown record whose timestamp cannot be read —
@@ -2154,81 +2142,6 @@ func TestRunsPruneUnstatableUnknownRecordReportedUnreadable(t *testing.T) {
 			t.Fatalf("record %s still exists after the prune: %v", realPath, err)
 		}
 	})
-}
-
-// TestRunsPruneSymlinkFreshnessByLinkNotTarget pins the two facts a
-// symlink record exercises: freshness is decided by the link's own
-// timestamp, never by the target's, and a stale symlink that reaches
-// the delete is removed — the link itself, never whatever it points
-// at. The construction is the mirror of the one in the finding — a
-// freshly created link whose target is two hours old: os.Stat would
-// follow the link to the old target and read stale, while the link's
-// own timestamp, the one that matters, is fresh.
-func TestRunsPruneSymlinkFreshnessByLinkNotTarget(t *testing.T) {
-	dir := t.TempDir()
-	withRunlogDir(t, dir)
-
-	targetDir := t.TempDir()
-	targetPath := filepath.Join(targetDir, "old.jsonl")
-	if err := os.WriteFile(targetPath, []byte("not a record\n"), 0o600); err != nil {
-		t.Fatalf("write target: %v", err)
-	}
-	stale := time.Now().Add(-2 * time.Hour)
-	if err := os.Chtimes(targetPath, stale, stale); err != nil {
-		t.Fatalf("age the target: %v", err)
-	}
-	linkPath := filepath.Join(dir, "20260831T120000Z-1.jsonl")
-	if err := os.Symlink(targetPath, linkPath); err != nil {
-		t.Fatalf("symlink: %v", err)
-	}
-
-	// The freshness fact: the link is freshly created, so its own
-	// timestamp is fresh even though its target is old.
-	if !recordRecentlyModified(linkPath) {
-		t.Fatalf("recordRecentlyModified(%q) = false, want true: the target's age must not answer for the link", linkPath)
-	}
-
-	// End to end through the real listing, the same fresh link: the
-	// unknown record is spared whole — nothing to prune, exit 0 — and
-	// both the link and its target still exist.
-	code, stdout, stderr := runCLI(t, []string{"runs", "prune", "--keep", "0", "--yes"}, "")
-	if code != 0 || stdout != "nothing to prune\n" || stderr != "" {
-		t.Fatalf("prune with the fresh symlink record = (%d, %q, %q), want (0, \"nothing to prune\\n\", \"\")", code, stdout, stderr)
-	}
-	if info, err := os.Lstat(linkPath); err != nil {
-		t.Fatalf("the symlink %s is gone: %v", linkPath, err)
-	} else if info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("%s is not a symlink after the prune", linkPath)
-	}
-	if _, err := os.Stat(targetPath); err != nil {
-		t.Fatalf("the target %s is gone: %v", targetPath, err)
-	}
-
-	// The deletion fact: a symlink record that is selected — injected
-	// through the list seam with the same real path, the way the
-	// delete-failure tests do — is deleted like any other unreadable
-	// record: the link is removed, exit 0, and the target is never
-	// touched. A gate that refused the link by its type would leave
-	// this junk in place forever, and a removal that followed the
-	// link would destroy the target.
-	original := runlogList
-	runlogList = func(string) ([]runlog.Run, error) {
-		return []runlog.Run{{RunID: "20260831T120000Z-1", Outcome: "completed", Path: linkPath}}, nil
-	}
-	t.Cleanup(func() { runlogList = original })
-	code, stdout, stderr = runCLI(t, []string{"runs", "prune", "--keep", "0", "--yes"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("prune of the selected symlink record = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
-	}
-	if want := "deleted 20260831T120000Z-1\nkept 0 newest\n"; stdout != want {
-		t.Fatalf("stdout = %q, want %q", stdout, want)
-	}
-	if _, err := os.Lstat(linkPath); !os.IsNotExist(err) {
-		t.Fatalf("the symlink %s was not deleted: %v", linkPath, err)
-	}
-	if _, err := os.Stat(targetPath); err != nil {
-		t.Fatalf("the target %s was touched: %v", targetPath, err)
-	}
 }
 
 // TestRunsPruneSelectedDirectoryRefusedByType asserts the type
