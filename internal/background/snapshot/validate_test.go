@@ -50,6 +50,8 @@ func TestValidate(t *testing.T) {
 		{"accepted with a running worker", accepted, func(s *Snapshot) { s.Workers[0].State = WorkerRunning }, "must be queued in accepted"},
 		{"accepted with an error", accepted, func(s *Snapshot) { s.Error = "boom" }, "accepted: error must be empty"},
 		{"accepted marked terminal", accepted, func(s *Snapshot) { s.Terminal = true }, "accepted: terminal must be false"},
+		{"prompt at the cap", accepted, func(s *Snapshot) { s.Workers[0].Task.Prompt = strings.Repeat("p", run.PromptCap) }, ""},
+		{"prompt above the cap", accepted, func(s *Snapshot) { s.Workers[0].Task.Prompt = strings.Repeat("p", run.PromptCap+1) }, "prompt exceeds"},
 		{"running", started, func(*Snapshot) {}, ""},
 		{"running with nobody running", started, func(s *Snapshot) { s.Workers[0].State = WorkerQueued }, "at least one worker must be running or terminal"},
 		{"running with a result", started, func(s *Snapshot) { s.Result = &run.Result{} }, "running: result must be nil"},

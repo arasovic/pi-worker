@@ -19,6 +19,10 @@ func TestRequestWire(t *testing.T) {
 	}
 	full := validStartRequest()
 	full.Tasks[0].Prompt = bigUnicodePrompt()
+	// A request at the task limit is still accepted.
+	for len(full.Tasks) < run.MaxTasks {
+		full.Tasks = append(full.Tasks, run.Task{Prompt: "p", Model: "acme/m-1", Writes: run.WriteDeclaration{Declared: true}})
+	}
 	encoded, err = encodeRequest(full)
 	if err != nil {
 		t.Fatal(err)

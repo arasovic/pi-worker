@@ -18,9 +18,10 @@ import (
 
 var fixtureTime = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 
+// newManager allows one model worker, the smallest limit NewManager accepts.
 func newManager(t *testing.T, root, legacyRoot string) *Manager {
 	t.Helper()
-	m, err := NewManager(root, legacyRoot, t.TempDir(), 2)
+	m, err := NewManager(root, legacyRoot, t.TempDir(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
