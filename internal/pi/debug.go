@@ -9,14 +9,8 @@ import (
 	"unicode"
 )
 
-// Debug event vocabulary: the fixed lifecycle events one worker may emit.
-// Every worker line has the stable form
-//
-//	[pi-worker +<elapsed>] worker=<n> <event> key=value ...
-//
-// with <n> the id of the emitting worker. The event tokens below are the
-// only events the worker and client layers may emit, each carrying only
-// the explicitly safe key=value projections listed next to it.
+// The debug events a worker may emit, each with the key=value fields listed
+// beside it. A line reads "[pi-worker +<elapsed>] worker=<n> <event> ...".
 const (
 	debugStarting      = "phase=starting" // + provider= model= thinking-requested=
 	debugThinking      = "phase=thinking-confirmed"
@@ -33,11 +27,10 @@ const (
 )
 
 const (
-	// debugMaxLineBytes bounds one debug line in bytes. Truncation preserves
-	// valid UTF-8, so a hostile value cannot inflate a line or split a rune.
+	// debugMaxLineBytes bounds a line, cut on a UTF-8 boundary.
 	debugMaxLineBytes = 512
-	// The lane budgets sum to one less than the hard run-level bound; the
-	// remaining line is reserved for the single fixed exhaustion notice.
+	// The budgets of the three lanes and one line for the exhaustion notice
+	// add up to the bound of a run.
 	debugRegularLineBudget   = 315
 	debugHeartbeatLineBudget = 180
 	debugTerminalLineBudget  = 16
@@ -45,31 +38,14 @@ const (
 	debugLineBudget          = debugRegularLineBudget + debugHeartbeatLineBudget + debugTerminalLineBudget + debugBudgetNoticeLines
 )
 
-// debugBudgetExhausted is the fixed notice emitted once when the run-level
-// debug line budget is first exhausted. It carries the worker label of the
-// worker scope whose attempted line exhausted the shared budget, so every
-// emitted debug line, including the notice, has exactly one worker label.
+// debugBudgetExhausted is written once, when a lane first runs out.
 const debugBudgetExhausted = "debug budget exhausted"
 
-// DebugSink is the concurrency-safe run-level debug seam shared by the
-// worker and client layers of one run. Every emitted line has the stable
-// form
-//
-//	[pi-worker +<elapsed>] worker=<n> <event> key=value ...
-//
-// and is sanitized so CR, LF, and other control characters cannot forge or
-// split log lines, truncated to a fixed byte bound on a UTF-8 boundary, and
-// counted against a run-level line budget. Every line, including the single
-// budget-exhausted notice, carries exactly one worker label. A nil
-// DebugSink, or one created with a nil writer, is a no-op: disabled mode
-// emits nothing and preserves existing behavior.
-//
-// The CLI creates one sink per foreground run; workers obtain a worker-scoped
-// view with Worker. A scope binds the worker label and owns only its liveness
-// state; the writer, clock, serialization lock, and lane budgets remain
-// run-level, so workers 1..3 never interleave writes or multiply the hard
-// bound. A background run's worker hosts each create their own sink, so there
-// the bound is per worker.
+// DebugSink writes the debug lines of one run. It is safe for concurrent use,
+// strips control characters so that a hostile value cannot forge a line, and
+// bounds the number and length of lines. A nil sink or writer does nothing.
+// Worker hosts of a background run each have their own, so there the bound is
+// per worker.
 type DebugSink struct {
 	mu                sync.Mutex
 	w                 io.Writer
@@ -83,27 +59,22 @@ type DebugSink struct {
 	notified          bool
 }
 
-// NewDebugSink returns a run-level sink that writes sanitized lifecycle
-// lines to w on the wall clock.
+// NewDebugSink returns a sink on the wall clock.
 func NewDebugSink(w io.Writer) *DebugSink {
 	return newDebugSink(w, time.Now())
 }
 
-// NewDebugSinkAt returns a run-level sink whose elapsed clock starts at
-// start instead of now, so sinks created in different processes of one run
-// stamp their lines against the same origin.
+// NewDebugSinkAt counts elapsed time from start, so that the processes of one
+// run share an origin.
 func NewDebugSinkAt(w io.Writer, start time.Time) *DebugSink {
 	return newDebugSink(w, start)
 }
 
-// newDebugSink is the testable constructor; NewDebugSink uses time.Now().
 func newDebugSink(w io.Writer, start time.Time) *DebugSink {
 	return newDebugSinkWithClock(w, start, time.Now)
 }
 
-// newDebugSinkWithClock is the fully testable constructor: tests inject a
-// fixed clock and advance it explicitly, so elapsed time is deterministic
-// without sleeping.
+// newDebugSinkWithClock lets a test drive the clock.
 func newDebugSinkWithClock(w io.Writer, start time.Time, now func() time.Time) *DebugSink {
 	return &DebugSink{
 		w: w, start: start, now: now,
@@ -111,14 +82,12 @@ func newDebugSinkWithClock(w io.Writer, start time.Time, now func() time.Time) *
 	}
 }
 
-// Worker returns the worker-scoped view of the shared run-level sink for
-// the given worker id. A nil sink yields a no-op scope.
+// Worker returns the view of the sink for one worker.
 func (s *DebugSink) Worker(id int) *WorkerScope {
 	return &WorkerScope{sink: s, id: id, lastPhase: "starting"}
 }
 
-// Elapsed is the run elapsed time since the sink was created, on the sink
-// clock. It is nil-safe and safe for concurrent use.
+// Elapsed is the time since the sink's origin. It is nil-safe.
 func (s *DebugSink) Elapsed() time.Duration {
 	if s == nil || s.now == nil {
 		return 0
@@ -126,9 +95,8 @@ func (s *DebugSink) Elapsed() time.Duration {
 	return s.now().Sub(s.start)
 }
 
-// WorkerScope is one worker's view of the shared run-level DebugSink. It binds
-// the worker id and owns that worker's heartbeat state; the writer, clock,
-// serialization lock, and lane budgets remain shared by the whole run.
+// WorkerScope is one worker's view of a sink. It holds that worker's label and
+// heartbeat state.
 type WorkerScope struct {
 	sink *DebugSink
 	id   int
@@ -141,16 +109,8 @@ type WorkerScope struct {
 	lastPhase         string
 }
 
-// Log writes one sanitized lifecycle line for the scoped worker. event and
-// fields must be safe, caller-constructed key=value projections; Log adds
-// the worker label, replaces every control character so a hostile value
-// cannot forge extra lines, truncates the line to the fixed byte bound on
-// a UTF-8 boundary, and enforces the regular lane budget within the shared
-// run-level bound. The first exhausted lane makes the sink emit at most one
-// fixed notice for the whole run, labeled with the worker scope whose
-// attempted line exhausted it, and suppresses every later line of that lane.
-// Lanes are independent, so heartbeat and terminal lines can still be
-// emitted after the notice. A nil scope, or one over a nil sink, is a no-op.
+// Log writes one line in the regular lane. The fields must already be safe to
+// show. A nil scope does nothing.
 func (w *WorkerScope) Log(event string, fields ...string) {
 	if w == nil || w.sink == nil {
 		return
@@ -166,9 +126,8 @@ func (w *WorkerScope) Log(event string, fields ...string) {
 	}
 }
 
-// LogTerminal writes a settlement or final worker-status line in the
-// reserved terminal lane. Terminal lines cannot be displaced by regular or
-// heartbeat floods.
+// LogTerminal writes a settlement or final status line in its own lane, which
+// regular and heartbeat lines cannot fill.
 func (w *WorkerScope) LogTerminal(event string, fields ...string) {
 	if w == nil || w.sink == nil {
 		return

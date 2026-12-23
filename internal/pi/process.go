@@ -158,13 +158,13 @@ func (p *Process) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("process containment: %w", err)
 	}
-	cmd, stdin, stdout, err := p.spawn(cont)
+	child, err := p.spawn(cont)
 	if err != nil {
 		_ = cont.close()
 		return err
 	}
 	p.mu.Lock()
-	p.cmd, p.stdin, p.stdout, p.cont = cmd, stdin, stdout, cont
+	p.cmd, p.stdin, p.stdout, p.cont = child.cmd, child.stdin, child.stdout, cont
 	p.started = true
 	p.waitCh = make(chan struct{})
 	p.mu.Unlock()
@@ -172,9 +172,16 @@ func (p *Process) Start(ctx context.Context) error {
 	return nil
 }
 
-// spawn starts the child with pipes the caller owns. On failure it leaves no
-// child and no pipe behind.
-func (p *Process) spawn(cont *childContainment) (_ *exec.Cmd, _ io.WriteCloser, _ io.ReadCloser, failed error) {
+// startedChild is a running child and the caller's ends of its pipes.
+type startedChild struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	stdout io.ReadCloser
+}
+
+// spawn starts the child. On failure it leaves no child and no pipe behind.
+func (p *Process) spawn(cont *childContainment) (_ startedChild, failed error) {
+	var none startedChild
 	argv := p.argv()
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = p.workspace
@@ -182,11 +189,11 @@ func (p *Process) spawn(cont *childContainment) (_ *exec.Cmd, _ io.WriteCloser, 
 	// worker reading it. cmd.Stderr stays nil, which connects fd 2 to the null
 	// device. A writer there would add a pipe that descendants could hold open.
 	if err := cont.preStart(cmd); err != nil {
-		return nil, nil, nil, fmt.Errorf("process containment setup: %w", err)
+		return none, fmt.Errorf("process containment setup: %w", err)
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("create stdin pipe: %w", err)
+		return none, fmt.Errorf("create stdin pipe: %w", err)
 	}
 	defer func() {
 		if failed != nil {
@@ -197,7 +204,7 @@ func (p *Process) spawn(cont *childContainment) (_ *exec.Cmd, _ io.WriteCloser, 
 	// the child exits, which can cut off its last bytes.
 	stdout, childStdout, err := os.Pipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("create stdout pipe: %w", err)
+		return none, fmt.Errorf("create stdout pipe: %w", err)
 	}
 	defer func() {
 		if failed != nil {
@@ -209,14 +216,14 @@ func (p *Process) spawn(cont *childContainment) (_ *exec.Cmd, _ io.WriteCloser, 
 	// The reader only sees EOF once the parent's write end is closed too.
 	_ = childStdout.Close()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("start %s: %w", p.executable, err)
+		return none, fmt.Errorf("start %s: %w", p.executable, err)
 	}
 	if err := cont.assign(cmd.Process); err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil, nil, nil, fmt.Errorf("process containment assignment: %w", err)
+		return none, fmt.Errorf("process containment assignment: %w", err)
 	}
-	return cmd, stdin, stdout, nil
+	return startedChild{cmd: cmd, stdin: stdin, stdout: stdout}, nil
 }
 
 // watch reaps the child in the background and kills its tree if ctx ends first.

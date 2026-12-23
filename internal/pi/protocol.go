@@ -24,11 +24,8 @@ var ErrFrameTooLarge = errors.New("frame exceeds maximum record size")
 // as protocol violations instead of transport EOF.
 var errEmptyFrame = errors.New("empty frame")
 
-// transportError reports a transport-level RPC stream failure without exposing
-// the underlying stream detail in its public error text.
-//
-// The wrapped error is available through Unwrap for internal classification and
-// testing.
+// transportError is a failed RPC stream. Its text hides the cause, which Unwrap
+// gives.
 type transportError struct {
 	err error
 }
@@ -123,15 +120,13 @@ type request struct {
 	Message  string        `json:"message,omitempty"`
 }
 
-// ModelProjection is the projection of one available-model catalog entry.
-// Every other catalog field is ignored and never re-serialized.
+// ModelProjection is what is read of a catalog entry.
 type ModelProjection struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
 }
 
-// Event is a non-response frame from Pi. Type is the frame type; Raw carries
-// the full server frame verbatim for later projections.
+// Event is a frame from Pi that is not a response. Raw is the whole frame.
 type Event struct {
 	Type string
 	Raw  json.RawMessage
@@ -146,9 +141,8 @@ type wireResponse struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// FrameReader reads LF-delimited JSONL records from an RPC stream with a
-// bounded record size. Trailing carriage returns are tolerated per the
-// protocol documentation.
+// FrameReader reads LF-delimited JSONL records of bounded size. A trailing CR
+// is dropped.
 type FrameReader struct {
 	br  *bufio.Reader
 	max int

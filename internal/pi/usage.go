@@ -4,13 +4,8 @@ import (
 	"encoding/json"
 )
 
-// Usage mirrors Pi's per-message usage measurement field for field. It is
-// a named passthrough: the token counts and dollar figures are Pi's own
-// numbers, copied without conversion, and pi-worker derives no price of
-// its own. Cost is in US dollars as Pi computed it. Input, Output,
-// CacheRead, CacheWrite, TotalTokens, and Cost are always present;
-// CacheWrite1h and Reasoning are present only when some message reported
-// them.
+// Usage is Pi's own token and US dollar figures, passed through unchanged.
+// CacheWrite1h and Reasoning appear only when a message reported them.
 type Usage struct {
 	Input        int       `json:"input"`
 	Output       int       `json:"output"`
@@ -22,8 +17,7 @@ type Usage struct {
 	Cost         UsageCost `json:"cost"`
 }
 
-// UsageCost mirrors Pi's cost sub-object: the per-channel and total dollar
-// figures Pi computed, passed through unchanged.
+// UsageCost is Pi's cost object.
 type UsageCost struct {
 	Input      float64 `json:"input"`
 	Output     float64 `json:"output"`
@@ -32,44 +26,17 @@ type UsageCost struct {
 	Total      float64 `json:"total"`
 }
 
-// usageAccumulator is the worker's usage measurement. It implements
-// EventHandler, summing the usage of every assistant message. The
-// message_update subtypes observed on the wire against Pi 0.85.0 (and
-// earlier 0.84.4) are
-// thinking_start, thinking_delta, thinking_end, text_start, text_delta,
-// text_end, toolcall_start, toolcall_delta, and toolcall_end — that is
-// what has been observed, not a closed set — and no "done" or "error"
-// subtype is ever forwarded by the RPC transport. Against Pi 0.85.0 usage
-// may repeat as the same cumulative message figure on start/delta/end
-// frames (for example toolcall_start, toolcall_delta and toolcall_end
-// each carrying the identical tool-message total, and text_start and
-// text_delta carrying zero before text_end carries the final figure), so
-// the latest frame replaces earlier frames rather than adding to them and
-// each message is committed once on the message_start/message_end
-// boundaries. The accumulator therefore names no subtype, so a subtype not
-// yet observed cannot break it. It remembers each message's latest
-// reported usage and commits it once, on the message_start and
-// message_end boundaries, so a message is counted exactly once whether
-// its end frame arrives or not. The client calls OnEvent from its single
-// driving goroutine, matching the client's single-flight contract, so the
-// accumulator needs no locking.
+// usageAccumulator sums the usage of the assistant messages.
+//
+// Pi repeats a message's cumulative figure on several frames, so the latest one
+// replaces the earlier ones and is added once, at a message boundary. No
+// message_update subtype is named, so a new one cannot break the count.
 type usageAccumulator struct {
 	total   Usage
 	pending *Usage
 }
 
-// OnEvent tracks one message-boundary or usage frame. It never returns an
-// error: per the EventHandler contract an error is a protocol violation
-// that fails the whole client, and a measurement problem must never fail
-// a run that otherwise worked. On message_start and message_end the
-// message's latest reported usage is committed into the total and
-// forgotten, so a message whose end never arrives (a timed-out or
-// cancelled run) still contributes what it reported. A message_update
-// whose usage is missing, null, unparseable, negative, or an object
-// without the tracked counts is skipped silently — a malformed frame is
-// a reported omission, never a failure — and a well-formed frame replaces
-// whatever this message reported before: the last reported usage is the
-// message's final figure.
+// OnEvent never returns an error. A usage it cannot trust is skipped.
 func (a *usageAccumulator) OnEvent(event Event) error {
 	switch event.Type {
 	case "message_start", "message_end":
@@ -96,10 +63,8 @@ func (a *usageAccumulator) OnEvent(event Event) error {
 	return nil
 }
 
-// commit folds the pending message usage into the running total and
-// forgets it. The message boundary events call it on both sides of a
-// message, and snapshot calls it once more before returning, so a message
-// with no observed end still contributes exactly once.
+// commit adds the pending figure. A message whose end never arrives is added by
+// snapshot.
 func (a *usageAccumulator) commit() {
 	if a.pending == nil {
 		return
@@ -108,13 +73,8 @@ func (a *usageAccumulator) commit() {
 	a.pending = nil
 }
 
-// usageWellFormed reports whether the raw usage value is an object that
-// carries every tracked count. Pi always reports these keys; an object
-// without them — the empty object among them — carries no measurement,
-// so decoding it would silently turn the missing numbers into zeros and
-// either replace a valid figure or pad the total with invented ones. It
-// is therefore skipped exactly like an unparseable frame. A missing,
-// null, or non-object usage fails the check too.
+// usageWellFormed requires the counts Pi always sends, so that an empty object
+// cannot pass as zeros.
 func usageWellFormed(raw json.RawMessage) bool {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -128,8 +88,6 @@ func usageWellFormed(raw json.RawMessage) bool {
 	return true
 }
 
-// usageNegative reports whether any field of a reported usage is a
-// negative number. A negative count or cost is not a measurement.
 func usageNegative(usage Usage) bool {
 	if usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 || usage.TotalTokens < 0 {
 		return true
@@ -144,9 +102,7 @@ func usageNegative(usage Usage) bool {
 		usage.Cost.CacheWrite < 0 || usage.Cost.Total < 0
 }
 
-// add sums one message's reported usage into the running total. The
-// optional fields are summed only when a message reported them, so an
-// absent optional field stays absent — never a zero pi-worker invented.
+// add keeps an optional field absent until a message reports it.
 func (a *usageAccumulator) add(usage Usage) {
 	a.total.Input += usage.Input
 	a.total.Output += usage.Output
