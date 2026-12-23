@@ -13,9 +13,9 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/doctor"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
@@ -29,7 +29,7 @@ func readyDoctorDependencies() doctor.Dependencies {
 		Catalog:   &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
 		Workspace: func() (string, error) { return ".", nil },
 		InspectGit: (&doctorInspector{
-			state: &run.GitState{Head: "deadbeef", Branch: "main"},
+			state: &gitchange.State{Head: "deadbeef", Branch: "main"},
 		}).Inspect,
 	}
 }
@@ -38,11 +38,11 @@ func readyDoctorDependencies() doctor.Dependencies {
 // configured state without running git, so doctor's human output and JSON
 // stay deterministic.
 type doctorInspector struct {
-	state *run.GitState
+	state *gitchange.State
 	err   error
 }
 
-func (d *doctorInspector) Inspect(context.Context, string) (*run.GitState, error) {
+func (d *doctorInspector) Inspect(context.Context, string) (*gitchange.State, error) {
 	return d.state, d.err
 }
 

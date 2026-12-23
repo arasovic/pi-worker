@@ -18,6 +18,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/buildinfo"
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -337,7 +338,7 @@ func renderRun(t *testing.T, result run.Result, jsonOutput bool) (int, string, s
 // finishedRun is the result the controller returns for workers that ended
 // with the aggregate status given, measured on a clean workspace.
 func finishedRun(status contracts.RunStatus, workers ...pi.WorkerResult) run.Result {
-	return run.Result{SchemaVersion: contracts.SchemaVersion, Status: status, Workers: workers, Changes: &run.Changes{}}
+	return run.Result{SchemaVersion: contracts.SchemaVersion, Status: status, Workers: workers, Changes: &gitchange.Changes{}}
 }
 
 func installProcessVersionProbe(t *testing.T, output, childStderr string, exitCode int) string {
@@ -489,11 +490,11 @@ func waitForRequestLog(t *testing.T, logPath, wantType string) {
 }
 
 type runOutput struct {
-	SchemaVersion int               `json:"schemaVersion"`
-	Status        string            `json:"status"`
-	Outcome       contracts.Outcome `json:"outcome"`
-	Workers       []pi.WorkerResult `json:"workers"`
-	Changes       *run.Changes      `json:"changes"`
+	SchemaVersion int                `json:"schemaVersion"`
+	Status        string             `json:"status"`
+	Outcome       contracts.Outcome  `json:"outcome"`
+	Workers       []pi.WorkerResult  `json:"workers"`
+	Changes       *gitchange.Changes `json:"changes"`
 }
 
 // decodeRunOutput decodes the single --json result document from stdout.
@@ -2133,9 +2134,9 @@ func TestPrintGitChangeUnbornToCommittedHeadWarning(t *testing.T) {
 	// unborn-to-committed run reads "HEAD (none) -> 8b970ca" and not
 	// "HEAD  -> 8b970ca" with a doubled space.
 	var stderr bytes.Buffer
-	printGitChange(&run.GitChange{
-		Before: run.GitState{Head: ""},
-		After:  run.GitState{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d"},
+	printGitChange(&gitchange.StateChange{
+		Before: gitchange.State{Head: ""},
+		After:  gitchange.State{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d"},
 	}, &stderr)
 	want := "pi-worker: warning: the run changed git state: HEAD (none) -> 8b970ca\n"
 	if got := stderr.String(); got != want {
@@ -2149,10 +2150,10 @@ func TestPrintGitChangeStashRemovalWarning(t *testing.T) {
 	// render the entry at the seven-character abbreviation, not the full
 	// sha.
 	var stderr bytes.Buffer
-	printGitChange(&run.GitChange{
-		Before: run.GitState{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d", Branch: "main", Stashes: 2},
-		After:  run.GitState{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d", Branch: "main", Stashes: 2},
-		Stash: &run.GitStashChange{
+	printGitChange(&gitchange.StateChange{
+		Before: gitchange.State{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d", Branch: "main", Stashes: 2},
+		After:  gitchange.State{Head: "8b970ca6db30a27c713aca1f1ee2974c31cfde3d", Branch: "main", Stashes: 2},
+		Stash: &gitchange.StashChange{
 			Removed: []string{"e3a12fa54f8deacc23254771d8235abc1b5d9497 WIP on main: 4ae275a init"},
 		},
 	}, &stderr)
@@ -2164,10 +2165,10 @@ func TestPrintGitChangeStashRemovalWarning(t *testing.T) {
 
 func TestPrintGitChangeStashListCapsAtThreeEntries(t *testing.T) {
 	var stderr bytes.Buffer
-	printGitChange(&run.GitChange{
-		Before: run.GitState{Head: "same", Branch: "main", Stashes: 5},
-		After:  run.GitState{Head: "same", Branch: "main", Stashes: 0},
-		Stash: &run.GitStashChange{
+	printGitChange(&gitchange.StateChange{
+		Before: gitchange.State{Head: "same", Branch: "main", Stashes: 5},
+		After:  gitchange.State{Head: "same", Branch: "main", Stashes: 0},
+		Stash: &gitchange.StashChange{
 			Removed: []string{
 				"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa first",
 				"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb second",
@@ -2216,7 +2217,7 @@ func TestPrintRunLeftoversEmptyPrintsNothing(t *testing.T) {
 	}
 }
 
-// TestPrintChanges* build the run.Changes struct directly and pin the
+// TestPrintChanges* build the gitchange.Changes struct directly and pin the
 // exact human rendering: printChanges renders, it does not sort, so every
 // fixture is already in the order the manifest produces (most churn
 // first, then path).
@@ -2225,7 +2226,7 @@ func TestPrintChangesOmittedManifest(t *testing.T) {
 	// An omitted manifest prints the reason line alone, never a path
 	// list.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{Omitted: "measurement failed"}, &stdout)
+	printChanges(&gitchange.Changes{Omitted: "measurement failed"}, &stdout)
 	want := "changes: omitted: measurement failed\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -2235,7 +2236,7 @@ func TestPrintChangesOmittedManifest(t *testing.T) {
 func TestPrintChangesZeroFiles(t *testing.T) {
 	// A measured run that changed nothing prints the zero line alone.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{TotalFiles: 0}, &stdout)
+	printChanges(&gitchange.Changes{TotalFiles: 0}, &stdout)
 	want := "changes: 0 files, +0/-0\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -2245,9 +2246,9 @@ func TestPrintChangesZeroFiles(t *testing.T) {
 func TestPrintChangesOneFile(t *testing.T) {
 	// A single changed path reads "1 file", not "1 files".
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 1,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "src/a.go", Status: "modified", Added: 3, Deleted: 1},
 		},
 	}, &stdout)
@@ -2262,9 +2263,9 @@ func TestPrintChangesSeveralFiles(t *testing.T) {
 	// print in the manifest's order, most churn first, indented two
 	// spaces.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 3,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "docs/guide.md", Status: "modified", Added: 12, Deleted: 4},
 			{Path: "src/main.go", Status: "modified", Added: 5, Deleted: 2},
 			{Path: "README.md", Status: "added", Added: 8, Deleted: 0},
@@ -2280,9 +2281,9 @@ func TestPrintChangesBinaryFile(t *testing.T) {
 	// A binary entry renders as "binary" on its path line, never as
 	// "+0/-0", and still contributes zero to the summed counts.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 1,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "assets/logo.png", Status: "added", Binary: true},
 		},
 	}, &stdout)
@@ -2296,9 +2297,9 @@ func TestPrintChangesMoreThanFiveFiles(t *testing.T) {
 	// Exactly five paths print, most churn first; the rest collapse into
 	// the trailing line, one per entry the five-line limit dropped.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 7,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "a1.go", Status: "modified", Added: 9},
 			{Path: "a2.go", Status: "modified", Added: 8},
 			{Path: "a3.go", Status: "modified", Added: 7},
@@ -2322,10 +2323,10 @@ func TestPrintChangesTrailingCountIsRelativeToTotalFiles(t *testing.T) {
 	// six of them in the list, five printed, the human is told 115
 	// paths are not on screen.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 120,
 		Truncated:  true,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "c1.go", Status: "modified", Added: 1},
 			{Path: "c2.go", Status: "modified", Added: 1},
 			{Path: "c3.go", Status: "modified", Added: 1},
@@ -2348,9 +2349,9 @@ func TestPrintChangesDirtyBeforeClause(t *testing.T) {
 	// "1 already modified before the run"; the phrase is not pluralised,
 	// only the number changes.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 2,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "src/a.go", Status: "modified", Added: 3, Deleted: 1, DirtyBefore: true},
 			{Path: "README.md", Status: "added", Added: 8},
 		},
@@ -2361,9 +2362,9 @@ func TestPrintChangesDirtyBeforeClause(t *testing.T) {
 	}
 
 	var many bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 2,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "src/a.go", Status: "modified", Added: 3, Deleted: 1, DirtyBefore: true},
 			{Path: "src/b.go", Status: "modified", Added: 2, DirtyBefore: true},
 		},
@@ -2382,9 +2383,9 @@ func TestPrintChangesNoFinalNewlineClause(t *testing.T) {
 	// fault — and when both parentheticals apply they print separated by
 	// a space, the dirty-before one first.
 	var stdout bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 2,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "src/a.go", Status: "modified", Added: 3, Deleted: 1, NoFinalNewline: true},
 			{Path: "README.md", Status: "added", Added: 8},
 		},
@@ -2395,9 +2396,9 @@ func TestPrintChangesNoFinalNewlineClause(t *testing.T) {
 	}
 
 	var both bytes.Buffer
-	printChanges(&run.Changes{
+	printChanges(&gitchange.Changes{
 		TotalFiles: 2,
-		Files: []run.FileChange{
+		Files: []gitchange.FileChange{
 			{Path: "a.go", Status: "modified", Added: 1, DirtyBefore: true, NoFinalNewline: true},
 			{Path: "b.go", Status: "added", Added: 1, NoFinalNewline: true},
 		},
@@ -2408,7 +2409,7 @@ func TestPrintChangesNoFinalNewlineClause(t *testing.T) {
 	}
 }
 
-// TestPrintWrites* build the run.WriteCheck struct directly and pin the
+// TestPrintWrites* build the gitchange.WriteCheck struct directly and pin the
 // exact human rendering: printWrites renders, it does not sort, so every
 // fixture is already in the order the check produces (sorted by path).
 
@@ -2427,7 +2428,7 @@ func TestPrintWritesCleanVerdict(t *testing.T) {
 	// of the field: the caller must see that the check ran and passed,
 	// not merely that nothing was said.
 	var stdout bytes.Buffer
-	printWrites(&run.WriteCheck{UndeclaredCount: 0}, &stdout)
+	printWrites(&gitchange.WriteCheck{UndeclaredCount: 0}, &stdout)
 	want := "writes: ok\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -2436,7 +2437,7 @@ func TestPrintWritesCleanVerdict(t *testing.T) {
 
 func TestPrintWritesSkippedManifestUnavailable(t *testing.T) {
 	var stdout bytes.Buffer
-	printWrites(&run.WriteCheck{Skipped: "change manifest unavailable"}, &stdout)
+	printWrites(&gitchange.WriteCheck{Skipped: "change manifest unavailable"}, &stdout)
 	want := "writes: skipped: change manifest unavailable\n"
 	if got := stdout.String(); got != want {
 		t.Fatalf("output = %q, want %q", got, want)
@@ -2448,7 +2449,7 @@ func TestPrintWritesOneUndeclaredPath(t *testing.T) {
 	// 4 refers to. The count line names the count, singular for one
 	// path, and the path follows indented two spaces.
 	var stderr bytes.Buffer
-	printWrites(&run.WriteCheck{
+	printWrites(&gitchange.WriteCheck{
 		Undeclared:      []string{"src/stray.txt"},
 		UndeclaredCount: 1,
 	}, &stderr)
@@ -2462,7 +2463,7 @@ func TestPrintWritesSeveralUndeclaredPaths(t *testing.T) {
 	// Paths print in the check's order, sorted by path, one per line
 	// indented two spaces.
 	var stderr bytes.Buffer
-	printWrites(&run.WriteCheck{
+	printWrites(&gitchange.WriteCheck{
 		Undeclared:      []string{"docs/leak.md", "go.mod.bak", "src/stray.txt"},
 		UndeclaredCount: 3,
 	}, &stderr)
@@ -2478,7 +2479,7 @@ func TestPrintWritesMoreThanFiveUndeclaredPaths(t *testing.T) {
 	// line, one per path the five-line limit dropped.
 	var stderr bytes.Buffer
 	undeclared := []string{"a1.txt", "a2.txt", "a3.txt", "a4.txt", "a5.txt", "a6.txt", "a7.txt"}
-	printWrites(&run.WriteCheck{Undeclared: undeclared, UndeclaredCount: 7}, &stderr)
+	printWrites(&gitchange.WriteCheck{Undeclared: undeclared, UndeclaredCount: 7}, &stderr)
 	want := "pi-worker: write check failed: 7 undeclared paths\n" +
 		"  a1.txt\n  a2.txt\n  a3.txt\n  a4.txt\n  a5.txt\n  and 2 more\n"
 	if got := stderr.String(); got != want {
@@ -2494,7 +2495,7 @@ func TestPrintWritesTrailingCountIsRelativeToUndeclaredCount(t *testing.T) {
 	// dropped: with 120 undeclared paths, six of them in the list, five
 	// printed, the human is told 115 paths are not on screen.
 	var stderr bytes.Buffer
-	printWrites(&run.WriteCheck{
+	printWrites(&gitchange.WriteCheck{
 		Undeclared:      []string{"c1.txt", "c2.txt", "c3.txt", "c4.txt", "c5.txt", "c6.txt"},
 		UndeclaredCount: 120,
 		Truncated:       true,
@@ -2519,9 +2520,9 @@ func TestRunExitCodePolicyOnUndeclaredWrites(t *testing.T) {
 		wantOutcome contracts.Outcome
 	}{
 		{name: "no declaration", result: run.Result{Status: contracts.RunCompleted}, want: 0, wantOutcome: contracts.OutcomeCompleted},
-		{name: "clean verdict", result: run.Result{Status: contracts.RunCompleted, Writes: &run.WriteCheck{UndeclaredCount: 0}}, want: 0, wantOutcome: contracts.OutcomeCompleted},
-		{name: "skipped manifest unavailable", result: run.Result{Status: contracts.RunCompleted, Writes: &run.WriteCheck{Skipped: "change manifest unavailable"}}, want: 0, wantOutcome: contracts.OutcomeCompleted},
-		{name: "undeclared paths", result: run.Result{Status: contracts.RunCompleted, Writes: &run.WriteCheck{Undeclared: []string{"stray.txt"}, UndeclaredCount: 1}}, want: 4, wantOutcome: contracts.OutcomeUndeclaredWrites},
+		{name: "clean verdict", result: run.Result{Status: contracts.RunCompleted, Writes: &gitchange.WriteCheck{UndeclaredCount: 0}}, want: 0, wantOutcome: contracts.OutcomeCompleted},
+		{name: "skipped manifest unavailable", result: run.Result{Status: contracts.RunCompleted, Writes: &gitchange.WriteCheck{Skipped: "change manifest unavailable"}}, want: 0, wantOutcome: contracts.OutcomeCompleted},
+		{name: "undeclared paths", result: run.Result{Status: contracts.RunCompleted, Writes: &gitchange.WriteCheck{Undeclared: []string{"stray.txt"}, UndeclaredCount: 1}}, want: 4, wantOutcome: contracts.OutcomeUndeclaredWrites},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -2547,7 +2548,7 @@ func TestRunExitCodePrecedence(t *testing.T) {
 	// whether its tests pass is secondary information the result
 	// document carries either way. A completed run with a failing
 	// verification and no policy violation still exits 6.
-	violation := &run.WriteCheck{Undeclared: []string{"stray.txt"}, UndeclaredCount: 1}
+	violation := &gitchange.WriteCheck{Undeclared: []string{"stray.txt"}, UndeclaredCount: 1}
 	failingVerification := &run.Verification{Argv: []string{"go", "test"}, ExitCode: 3}
 	tests := []struct {
 		name        string

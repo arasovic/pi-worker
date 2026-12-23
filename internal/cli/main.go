@@ -17,6 +17,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/buildinfo"
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -928,7 +929,7 @@ func printVerification(verification *run.Verification, stdout, stderr io.Writer)
 // at git's default seven-character abbreviation; the full values ride
 // in the --json result. The run status stays unchanged: this is a
 // notification, not a restriction.
-func printGitChange(change *run.GitChange, stderr io.Writer) {
+func printGitChange(change *gitchange.StateChange, stderr io.Writer) {
 	var parts []string
 	before, after := change.Before, change.After
 	if before.Head != after.Head {
@@ -999,7 +1000,7 @@ func gitStashEntries(entries []string) string {
 // measured run that changed nothing prints the zero line alone; an omitted
 // manifest prints the reason instead, so a human never has to guess
 // whether "no changes" means measured-zero or not-measured.
-func printChanges(changes *run.Changes, stdout io.Writer) {
+func printChanges(changes *gitchange.Changes, stdout io.Writer) {
 	if changes.Omitted != "" {
 		fmt.Fprintf(stdout, "changes: omitted: %s\n", changes.Omitted)
 		return
@@ -1057,7 +1058,7 @@ func printChanges(changes *run.Changes, stdout io.Writer) {
 // the paths the entry cap dropped as well as the ones the five-line
 // limit dropped: it tells the human how many undeclared paths they have
 // not seen, which is the number they need.
-func printWrites(check *run.WriteCheck, w io.Writer) {
+func printWrites(check *gitchange.WriteCheck, w io.Writer) {
 	if check == nil {
 		return
 	}

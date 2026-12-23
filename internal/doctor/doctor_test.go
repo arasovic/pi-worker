@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
 )
 
 const seededSecret = "seeded-credential-value"
@@ -30,7 +30,7 @@ func readyDependencies() Dependencies {
 		Catalog:   &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
 		Workspace: func() (string, error) { return ".", nil },
 		InspectGit: (&gitInspectorFake{
-			state: &run.GitState{Head: "deadbeef", Branch: "main"},
+			state: &gitchange.State{Head: "deadbeef", Branch: "main"},
 		}).Inspect,
 	}
 }
@@ -326,13 +326,13 @@ func (f *catalogFake) List(context.Context, pi.CatalogRequest) ([]pi.ModelProjec
 // state and error, so the doctor workspace check can be pinned without
 // running git.
 type gitInspectorFake struct {
-	state *run.GitState
+	state *gitchange.State
 	err   error
 	dir   string
 	calls int
 }
 
-func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*run.GitState, error) {
+func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*gitchange.State, error) {
 	g.calls++
 	g.dir = dir
 	return g.state, g.err
@@ -340,7 +340,7 @@ func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*run.GitState
 
 func TestRunWorkspaceCheckConfirmsGitWorkTree(t *testing.T) {
 	deps := readyDependencies()
-	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
+	inspector := &gitInspectorFake{state: &gitchange.State{Head: "deadbeef"}}
 	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckOK || !strings.Contains(result.Checks[5].Message, "confirmed git work tree") {
@@ -373,7 +373,7 @@ func TestRunWorkspaceCheckErrorAfterGuardIsWarningAndReady(t *testing.T) {
 	// An error can only come from a command after the guard, so the work
 	// tree was confirmed; the message must never read as an unconfirmed
 	// work tree.
-	deps.InspectGit = (&gitInspectorFake{state: &run.GitState{}, err: errors.New("git status: exit status 1")}).Inspect
+	deps.InspectGit = (&gitInspectorFake{state: &gitchange.State{}, err: errors.New("git status: exit status 1")}).Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -395,7 +395,7 @@ func TestRunWorkspaceCheckWithoutInspectorIsWarningAndReady(t *testing.T) {
 func TestRunWorkspaceCheckDoesNotAskWithoutAWorkspace(t *testing.T) {
 	deps := readyDependencies()
 	deps.Workspace = nil
-	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
+	inspector := &gitInspectorFake{state: &gitchange.State{Head: "deadbeef"}}
 	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil {

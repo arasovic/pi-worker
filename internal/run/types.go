@@ -2,6 +2,7 @@ package run
 
 import (
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -71,13 +72,13 @@ type Result struct {
 	Workers      []pi.WorkerResult `json:"workers"`
 	Verification *Verification     `json:"verification,omitempty"`
 	// Git is set only when the run moved HEAD, the branch or the stash list.
-	Git *GitChange `json:"git,omitempty"`
+	Git *gitchange.StateChange `json:"git,omitempty"`
 	// Changes lists what the run changed, or states why it could not be
 	// measured. Run always sets it.
-	Changes *Changes `json:"changes,omitempty"`
+	Changes *gitchange.Changes `json:"changes,omitempty"`
 	// Writes is set exactly when the tasks declared their writes, so that a
 	// declared run cannot look checked by saying nothing.
-	Writes *WriteCheck `json:"writes,omitempty"`
+	Writes *gitchange.WriteCheck `json:"writes,omitempty"`
 	// LeftoverProcesses still carried the run marker when the run ended. An
 	// empty list does not prove that nothing was left behind.
 	LeftoverProcesses []LeftoverProcess `json:"leftoverProcesses,omitempty"`
