@@ -66,24 +66,27 @@ func TestRenderWritesTheDocument(t *testing.T) {
 }
 
 func TestRenderRefusesAnIncompleteDocument(t *testing.T) {
-	for _, test := range []struct{ name, remove, want string }{
-		{"first license file", "example.com/b@v2.0.0/LICENSE", "read example.com/b v2.0.0 LICENSE"},
-		{"further license file", "example.com/a@v1.0.0/PATENTS", "read example.com/a v1.0.0 PATENTS"},
-		{"no version from the go command", "", "exit status 1"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cache, run := twoModules(t)
-			if test.remove == "" {
-				run = func(context.Context, string, ...string) (goRun, error) { return goRun{}, errors.New("exit status 1") }
-			} else if err := os.Remove(filepath.Join(cache, filepath.FromSlash(test.remove))); err != nil {
-				t.Fatal(err)
-			}
-			got, err := render(cache, run)
-			if got != nil || err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("render() = %q, %v, want an error containing %q", got, err, test.want)
-			}
-		})
+	refused := func(t *testing.T, cache string, run goCommand, want string) {
+		t.Helper()
+		got, err := render(cache, run)
+		if got != nil || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("render() = %q, %v, want an error containing %q", got, err, want)
+		}
 	}
+	for file, want := range map[string]string{
+		"example.com/b@v2.0.0/LICENSE": "read example.com/b v2.0.0 LICENSE",
+		"example.com/a@v1.0.0/PATENTS": "read example.com/a v1.0.0 PATENTS",
+	} {
+		cache, run := twoModules(t)
+		if err := os.Remove(filepath.Join(cache, filepath.FromSlash(file))); err != nil {
+			t.Fatal(err)
+		}
+		refused(t, cache, run, want)
+	}
+	cache, _ := twoModules(t)
+	refused(t, cache, func(context.Context, string, ...string) (goRun, error) {
+		return goRun{}, errors.New("exit status 1")
+	}, "exit status 1")
 }
 
 func TestVerify(t *testing.T) {
