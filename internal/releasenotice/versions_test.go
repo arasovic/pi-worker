@@ -48,7 +48,7 @@ func TestSelectedVersionsResolvesEveryDeclaredModule(t *testing.T) {
 func TestSelectedVersionsFailsForAModuleTheBuildDoesNotSelect(t *testing.T) {
 	t.Helper()
 
-	_, err := selectedVersions(t.Context(), []string{unselectedModule})
+	_, err := selectedVersions(t.Context(), runGo, []string{unselectedModule})
 	if err == nil {
 		t.Fatalf("selectedVersions() succeeded for %q, which no build of this module selects", unselectedModule)
 	}
@@ -76,7 +76,7 @@ func TestVersionFormatAnswersTwoFieldsForAnUnreplacedModule(t *testing.T) {
 		t.Fatalf("moduleRoot() unexpected error: %v", err)
 	}
 
-	run, err := goList(context.Background(), root, "list", "-m", "-f", versionFormat, module)
+	run, err := runGo(context.Background(), root, "list", "-m", "-f", versionFormat, module)
 	if err != nil {
 		t.Fatalf("go list from %q failed: %v: %s", root, err, goComplaint(run.stderr))
 	}
@@ -136,13 +136,11 @@ func TestSelectedVersionsReadsReplaceDirectives(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Helper()
 
-			original := goList
-			t.Cleanup(func() { goList = original })
-			goList = func(context.Context, string, ...string) (goRun, error) {
+			answer := func(context.Context, string, ...string) (goRun, error) {
 				return goRun{stdout: tc.answer + "\n"}, nil
 			}
 
-			versions, err := selectedVersions(t.Context(), []string{module})
+			versions, err := selectedVersions(t.Context(), answer, []string{module})
 			if len(tc.mentions) > 0 {
 				if err == nil {
 					t.Fatalf("selectedVersions() resolved %q to %q, which the notice cannot describe honestly", module, versions[module])
@@ -187,9 +185,6 @@ func TestRenderFailsWhenTheBuildSelectsNoVersionForADependency(t *testing.T) {
 		}
 	}
 
-	original := goList
-	t.Cleanup(func() { goList = original })
-
 	for _, standIn := range []struct {
 		name string
 		run  func(context.Context, string, ...string) (goRun, error)
@@ -208,8 +203,7 @@ func TestRenderFailsWhenTheBuildSelectsNoVersionForADependency(t *testing.T) {
 	} {
 		t.Run(standIn.name, func(t *testing.T) {
 			t.Helper()
-			goList = standIn.run
-			_, err := Render(t.TempDir())
+			_, err := render(t.TempDir(), standIn.run)
 			if err == nil {
 				t.Fatalf("Render() produced a document without a version selected by the build")
 			}
@@ -286,7 +280,7 @@ func TestModuleRootFindsTheGoverningGoMod(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("moduleRoot() reported %q, which holds no go.mod: %v", root, err)
 	}
-	versions, err := selectedVersions(context.Background(), []string{Inventory()[0].Module})
+	versions, err := selectedVersions(context.Background(), runGo, []string{Inventory()[0].Module})
 	if err != nil {
 		t.Fatalf("selectedVersions() from %q unexpected error: %v", root, err)
 	}
