@@ -27,8 +27,8 @@ const stateBudget = 5 * time.Second
 // Baseline is the workspace as it was before the run, plus what each task left
 // behind while other tasks could still be working.
 type Baseline struct {
-	dir    string
-	claims [][]string // declared write paths per task, nil when undeclared
+	dir   string
+	tasks []taskClaim // in task order, nil when the run declared no writes
 
 	before      *State // nil when no work tree was confirmed
 	err         error  // why the capture could not finish
@@ -39,8 +39,13 @@ type Baseline struct {
 	trust     *trustInputs
 	dirty     map[string]fileStamp // paths already dirty before the run
 
-	settled []map[string]fileStamp // one slot per task, see watching
-	strays  []string               // paths that moved after their task settled
+	strays []string // paths that moved after their task settled
+}
+
+// taskClaim is what one task declared it writes and what it left there.
+type taskClaim struct {
+	paths   []string
+	settled map[string]fileStamp // set by Settle, see watching
 }
 
 // Report is what the run did to the workspace.
@@ -58,7 +63,13 @@ func Capture(ctx context.Context, dir string, claims [][]string) *Baseline {
 }
 
 func capture(ctx context.Context, dir string, claims [][]string, limit time.Duration) *Baseline {
-	b := &Baseline{dir: dir, claims: claims, workspace: dir}
+	b := &Baseline{dir: dir, workspace: dir}
+	if claims != nil {
+		b.tasks = make([]taskClaim, len(claims))
+		for i, paths := range claims {
+			b.tasks[i].paths = paths
+		}
+	}
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	b.before, b.err = Inspect(limited, dir)
@@ -66,9 +77,6 @@ func capture(ctx context.Context, dir string, claims [][]string, limit time.Dura
 	b.startedDone = ctx.Err() != nil
 	if b.err == nil && b.before != nil && b.before.Head != "" {
 		b.err = b.captureFiles(limited)
-	}
-	if b.watching() {
-		b.settled = make([]map[string]fileStamp, len(claims))
 	}
 	return b
 }
@@ -100,7 +108,7 @@ func (b *Baseline) captureFiles(ctx context.Context) error {
 // all declared their paths, a file that moves after its task finished was
 // written by a task that did not declare it.
 func (b *Baseline) watching() bool {
-	return len(b.claims) > 1 && b.err == nil && b.before != nil && b.before.Head != ""
+	return len(b.tasks) > 1 && b.err == nil && b.before != nil && b.before.Head != ""
 }
 
 // Settle records what task left behind. Call it before the task gives up its
@@ -114,7 +122,7 @@ func (b *Baseline) Settle(task int) error {
 	if err != nil {
 		return fmt.Errorf("settlement snapshot task %d: %w", task+1, err)
 	}
-	b.settled[task] = b.claimedBy(task, stamps)
+	b.tasks[task].settled = b.claimedBy(task, stamps)
 	return nil
 }
 
@@ -130,15 +138,15 @@ func (b *Baseline) Compare() error {
 	}
 	// A task that never started has no settled stamps, so every dirty path
 	// it claimed counts as moved.
-	for task, settled := range b.settled {
-		b.strays = append(b.strays, diffStamps(settled, b.claimedBy(task, stamps))...)
+	for i, task := range b.tasks {
+		b.strays = append(b.strays, diffStamps(task.settled, b.claimedBy(i, stamps))...)
 	}
 	return nil
 }
 
 // claimedBy keeps the stamps of the paths that task declared it writes.
 func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]fileStamp {
-	declared := reanchor(b.root, b.workspace, b.claims[task])
+	declared := reanchor(b.root, b.workspace, b.tasks[task].paths)
 	claimed := make(map[string]fileStamp, len(stamps))
 	for path, stamp := range stamps {
 		if pathDeclared(declared, path) {
@@ -160,8 +168,12 @@ func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 // because a run that was cancelled or timed out still has to be measured.
 func (b *Baseline) Report() Report {
 	report := Report{Git: b.stateChange(), Changes: b.changes()}
-	if b.claims != nil {
-		report.Writes = checkWrites(report.Changes, b.claims, b.workspace, b.strays)
+	if b.tasks != nil {
+		claims := make([][]string, len(b.tasks))
+		for i, task := range b.tasks {
+			claims[i] = task.paths
+		}
+		report.Writes = checkWrites(report.Changes, claims, b.workspace, b.strays)
 	}
 	return report
 }

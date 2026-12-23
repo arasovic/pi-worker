@@ -1359,7 +1359,7 @@ func TestClaimedByKeepsDeclaredPathsOfOneTask(t *testing.T) {
 		"src/a":      {size: 3, dir: true},
 		"other.txt":  {size: 4},
 	}
-	baseline := &Baseline{claims: [][]string{{"src/a/b.go"}, {"src/a"}, {}}}
+	baseline := &Baseline{tasks: []taskClaim{{paths: []string{"src/a/b.go"}}, {paths: []string{"src/a"}}, {}}}
 	for task, want := range [][]string{{"src/a/b.go"}, {"src/a", "src/a/b.go"}, {}} {
 		got := slices.Sorted(maps.Keys(baseline.claimedBy(task, stamps)))
 		if !slices.Equal(got, want) {
@@ -1375,7 +1375,7 @@ func TestClaimedByReanchorsFromASubdirectory(t *testing.T) {
 		t.Fatalf("mkdir workspace: %v", err)
 	}
 	stamps := map[string]fileStamp{"sub/file.txt": {size: 1}, "file.txt": {size: 2}}
-	baseline := &Baseline{root: root, workspace: workspace, claims: [][]string{{"file.txt"}}}
+	baseline := &Baseline{root: root, workspace: workspace, tasks: []taskClaim{{paths: []string{"file.txt"}}}}
 	got := slices.Sorted(maps.Keys(baseline.claimedBy(0, stamps)))
 	if !slices.Equal(got, []string{"sub/file.txt"}) {
 		t.Fatalf("claimed = %v, want only sub/file.txt", got)
