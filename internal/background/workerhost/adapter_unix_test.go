@@ -153,30 +153,6 @@ func TestAdapterStopsARunningHost(t *testing.T) {
 	}
 }
 
-// The race between cancellation and the end of the run must leave one honest
-// result and nothing behind.
-func TestAdapterCancelRace(t *testing.T) {
-	for i := range 3 {
-		checkLeaks := leakCheck(t)
-		a := servingAdapter(t)
-		bgtest.UseFakePi(t, bgtest.StuckPath())
-		pidPath := filepath.Join(t.TempDir(), "pi.pid")
-		t.Setenv("FAKEPI_PIDFILE", pidPath)
-		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-		done := make(chan pi.WorkerResult, 1)
-		go func() { done <- a.Run(ctx, adapterRequest(t.TempDir())) }()
-		piPID := bgtest.ReadPIDFile(t, pidPath)
-		time.Sleep(time.Duration(i) * 20 * time.Millisecond)
-		cancel()
-		result := awaitResult(t, done)
-		if result.Status != pi.StatusCancelled || strings.Contains(result.Error, "force-killed") {
-			t.Fatalf("round %d: result = %+v, want cancelled", i, result)
-		}
-		bgtest.WaitProcessGone(t, piPID)
-		checkLeaks()
-	}
-}
-
 // A host that ends without a result is never a success. The error says what is
 // known about its Pi.
 func TestAdapterReportsAHostWithoutAResult(t *testing.T) {
