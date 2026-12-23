@@ -46,8 +46,8 @@ func (s *Store) create(runID string, encoded []byte) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.writeSnapshot(encoded); err != nil {
-		return nil, err
+	if err := s.replaceFile(c.path, encoded); err != nil {
+		return nil, fmt.Errorf("write snapshot %s: %w", c.path, c.abort(err))
 	}
 	if err := s.syncDir(c.dir); err != nil {
 		return nil, fmt.Errorf("sync run dir %s: %w", c.dir, c.abort(err))
@@ -103,24 +103,13 @@ func (s *Store) claimRunDir(runID string) (*creation, error) {
 	return c, nil
 }
 
-func (c *creation) writeSnapshot(encoded []byte) error {
-	f, err := c.store.openNew(c.path)
-	if err != nil {
-		return fmt.Errorf("open snapshot %s: %w", c.path, c.abort(err))
-	}
-	if step, failure, closeErr := writeSyncClose(f, encoded); failure != nil {
-		return fmt.Errorf("%s snapshot %s: %w", step, c.path, c.abort(errors.Join(closeErr, failure)))
-	}
-	return nil
-}
-
 // abort removes exactly the entries this Create added, syncs the root and only
 // then releases the lock. It returns cause joined after whatever the removal
 // itself failed on, or nil when there is neither.
 func (c *creation) abort(cause error) error {
 	var errs []error
 	remove := func(path string) {
-		if err := c.store.remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

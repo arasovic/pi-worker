@@ -31,9 +31,6 @@ const (
 	// run holds while it lives. The kernel drops the lock however that process
 	// exits, so the lock tells whether the owner is there without a pid lookup.
 	OwnerLockName = "owner.lock"
-	// SnapshotTempPattern is the os.CreateTemp pattern of the file that
-	// replaces the snapshot. A killed supervisor can leave one behind.
-	SnapshotTempPattern = ".snapshot.json.tmp-*"
 	// TranscriptSuffix ends the name of every file in a worker directory. Pi
 	// chooses the rest of the name.
 	TranscriptSuffix = ".jsonl"
@@ -41,11 +38,6 @@ const (
 
 // workerDirPrefix starts the name of a worker's transcript directory.
 const workerDirPrefix = "worker-"
-
-// IsSnapshotTemp reports whether name is a file made from SnapshotTempPattern.
-func IsSnapshotTemp(name string) bool {
-	return strings.HasPrefix(name, strings.TrimSuffix(SnapshotTempPattern, "*"))
-}
 
 // WorkerDirName returns the name of the transcript directory of worker id.
 func WorkerDirName(id int) string {

@@ -2,9 +2,7 @@ package snapshot
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,22 +16,10 @@ import (
 type Store struct {
 	root string
 
-	// File operations, replaced by tests that fail one step.
-	openNew    func(path string) (writeFile, error)
-	createTemp func(dir, pattern string) (writeFile, error)
-	rename     func(oldPath, newPath string) error
-	remove     func(path string) error
-	syncDir    func(path string) error
-	beforeOpen func() // runs between Load's check of a path and its open
-}
-
-// writeFile is the part of *os.File the store writes through.
-type writeFile interface {
-	Write([]byte) (int, error)
-	Sync() error
-	Close() error
-	Chmod(fs.FileMode) error
-	Name() string
+	// Tests replace these to fail one step or to act between two.
+	replaceFile func(path string, data []byte) error
+	syncDir     func(path string) error
+	beforeOpen  func() // runs between Load's check of a path and its open
 }
 
 // NewStore returns the store rooted at root. It does not touch the filesystem.
@@ -42,17 +28,10 @@ func NewStore(root string) (*Store, error) {
 		return nil, fmt.Errorf("background: root must not be empty")
 	}
 	return &Store{
-		root: root,
-		openNew: func(path string) (writeFile, error) {
-			return os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		},
-		createTemp: func(dir, pattern string) (writeFile, error) {
-			return os.CreateTemp(dir, pattern)
-		},
-		rename:     os.Rename,
-		remove:     os.Remove,
-		syncDir:    durable.SyncDir,
-		beforeOpen: func() {},
+		root:        root,
+		replaceFile: durable.ReplaceFile,
+		syncDir:     durable.SyncDir,
+		beforeOpen:  func() {},
 	}, nil
 }
 
@@ -94,26 +73,6 @@ func encode(s Snapshot) ([]byte, error) {
 		return nil, &TooLargeError{Size: int64(len(data))}
 	}
 	return data, nil
-}
-
-// writeSyncClose puts data into f, makes it durable and closes f. It names the
-// step that failed. The close error of a failed write or sync is returned
-// apart, because Create and Replace report the two in different orders.
-func writeSyncClose(f writeFile, data []byte) (step string, failure, closeErr error) {
-	n, err := f.Write(data)
-	if n != len(data) {
-		err = errors.Join(err, io.ErrShortWrite)
-	}
-	if err != nil {
-		return "write", err, f.Close()
-	}
-	if err := f.Sync(); err != nil {
-		return "sync", err, f.Close()
-	}
-	if err := f.Close(); err != nil {
-		return "close", err, nil
-	}
-	return "", nil, nil
 }
 
 // inspectRunDir requires dir to be a real directory. verb names the operation

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ReplaceFile atomically puts data at path with owner-only permissions. It
@@ -14,7 +15,7 @@ import (
 // ReplaceFile does not sync the directory. Call SyncDir after it when the new
 // name must survive a power loss.
 func ReplaceFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix(filepath.Base(path))+"*")
 	if err != nil {
 		return fmt.Errorf("create temporary file: %w", err)
 	}
@@ -44,4 +45,14 @@ func ReplaceFile(path string, data []byte) error {
 		return fmt.Errorf("replace: %w", err)
 	}
 	return nil
+}
+
+// IsTemp reports whether entry is a temporary file that ReplaceFile made for a
+// file called name. A killed process can leave one behind.
+func IsTemp(entry, name string) bool {
+	return strings.HasPrefix(entry, tempPrefix(name))
+}
+
+func tempPrefix(name string) string {
+	return "." + name + ".tmp-"
 }

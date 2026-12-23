@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -164,7 +165,7 @@ func knownEntry(name string) bool {
 	case runlog.RecordFileName, runlog.SnapshotFileName, runlog.DebugLogFileName, runlog.OwnerLockName:
 		return true
 	}
-	return runlog.IsSnapshotTemp(name)
+	return durable.IsTemp(name, runlog.SnapshotFileName)
 }
 
 // openWorkerDir opens one transcript directory as its own root and checks that

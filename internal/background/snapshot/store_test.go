@@ -195,19 +195,19 @@ func TestCreateHoldsTheOwnerLock(t *testing.T) {
 	store := newStore(t, root)
 	snap := newSnapshot(t)
 	runDir := filepath.Join(root, snap.RunID)
-	open := store.openNew
-	var atOpen runlog.LockState
-	store.openNew = func(path string) (writeFile, error) {
-		atOpen = runlog.ProbeOwnerLock(runDir)
-		return open(path)
+	write := store.replaceFile
+	var atWrite runlog.LockState
+	store.replaceFile = func(path string, data []byte) error {
+		atWrite = runlog.ProbeOwnerLock(runDir)
+		return write(path, data)
 	}
 
 	lock, err := store.Create(snap)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if got := runlog.ProbeOwnerLock(runDir); atOpen != runlog.LockHeld || got != runlog.LockHeld {
-		t.Fatalf("owner lock at open = %v, after Create = %v, want held", atOpen, got)
+	if got := runlog.ProbeOwnerLock(runDir); atWrite != runlog.LockHeld || got != runlog.LockHeld {
+		t.Fatalf("owner lock at the write = %v, after Create = %v, want held", atWrite, got)
 	}
 	lock.Close()
 	if got := runlog.ProbeOwnerLock(runDir); got != runlog.LockFree {
