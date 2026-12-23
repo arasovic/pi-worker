@@ -21,7 +21,7 @@ func TestProbeTrimsBoundedStdoutAndDiscardsStderr(t *testing.T) {
 }
 
 func TestProbeRejectsOversizedStdout(t *testing.T) {
-	command := writeVersionCommand(t, strings.Repeat("x", MaxOutputBytes*2), "")
+	command := writeVersionCommand(t, strings.Repeat("x", maxOutputBytes*2), "")
 	if _, err := Probe(context.Background(), command); err == nil {
 		t.Fatal("Probe accepted oversized stdout")
 	}
