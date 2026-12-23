@@ -183,10 +183,11 @@ func TestSessionStarterHelper(t *testing.T) {
 		Workspace:        workspace,
 		ExecutionTimeout: 5 * time.Minute,
 		PiExecutable:     piBin,
+		RoleExecutable:   roleBin,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	started, err := m.startWithExecutable(ctx, roleBin, opts)
+	started, err := m.Start(ctx, opts)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}

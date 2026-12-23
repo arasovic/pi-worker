@@ -24,7 +24,7 @@ func DispatchRole(name string, stderr io.Writer) (handled bool, code int) {
 		return false, roleproc.ExitSucceeded
 	}
 	if !roleproc.Supported {
-		fmt.Fprintf(stderr, "pi-worker: %s role: %v\\n", role, roleproc.ErrUnsupported)
+		fmt.Fprintf(stderr, "pi-worker: %s role: %v\n", role, roleproc.ErrUnsupported)
 		return true, roleproc.ExitUnsupportedPlatform
 	}
 	return true, serve(stderr)

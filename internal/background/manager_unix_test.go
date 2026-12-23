@@ -44,6 +44,8 @@ func managerStartOptions(t *testing.T) StartOptions {
 		Workspace:        t.TempDir(),
 		ExecutionTimeout: 5 * time.Minute,
 		PiExecutable:     bgtest.FakePi(t),
+		// The test binary runs no role, so the shipped one is named.
+		RoleExecutable: bgtest.PiWorker(t),
 	}
 }
 
@@ -56,9 +58,7 @@ func startManagedRun(t *testing.T, scriptConfig *script.Script) (*Manager, strin
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// The Manager spawns the role executable it resolves for itself, which
-	// under `go test` is the test binary rather than the shipped program.
-	started, err := m.startWithExecutable(ctx, bgtest.PiWorker(t), managerStartOptions(t))
+	started, err := m.Start(ctx, managerStartOptions(t))
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -187,14 +187,14 @@ func TestManagerUnacceptedStartLeavesNothing(t *testing.T) {
 	opts := managerStartOptions(t)
 	opts.Workspace = repo
 	opts.WorktreeName = "manager-reject"
-	opts.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
+	m.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
 		removed = append(removed, expected)
 		return worktree.RemoveUntouched(ctx, cwd, expected)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	started, err := m.startWithExecutable(ctx, bgtest.PiWorker(t), opts)
+	started, err := m.Start(ctx, opts)
 	if err == nil {
 		t.Fatalf("Start was accepted with an unusable snapshot root: %+v", started)
 	}
@@ -234,7 +234,7 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	opts := managerStartOptions(t)
 	opts.Workspace = repo
 	opts.WorktreeName = "manager-accepted-diagnostic"
-	opts.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
+	m.removeWorktree = func(ctx context.Context, cwd string, expected worktree.Prepared) error {
 		removed = append(removed, expected)
 		return worktree.RemoveUntouched(ctx, cwd, expected)
 	}
@@ -262,7 +262,7 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	started, err := m.startWithExecutable(ctx, "unused", opts)
+	started, err := m.Start(ctx, opts)
 	if err != nil {
 		t.Fatalf("accepted start with a diagnostic returned an error: %v", err)
 	}
@@ -412,14 +412,12 @@ func TestManagerWaitRereadsSnapshotWhenSupervisorExitsAfterWritingIt(t *testing.
 	// The write happens inside the liveness check, after Wait's first load,
 	// so removing the re-read makes Wait report the non-terminal snapshot
 	// with a SupervisorUnavailableError instead.
-	original := ownerAlive
-	ownerAlive = func(string, int, int64) bool {
+	manager.ownerAlive = func(string, int, int64) bool {
 		if err := store.Replace(completedSnapshot(t, want)); err != nil {
 			t.Fatalf("store terminal snapshot: %v", err)
 		}
 		return false
 	}
-	t.Cleanup(func() { ownerAlive = original })
 
 	snap, err := manager.Wait(context.Background(), runID, 10*time.Second)
 	if err != nil {
