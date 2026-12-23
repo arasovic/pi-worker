@@ -41,7 +41,7 @@ func assertRoleProcessReaped(t *testing.T, p *Process) {
 }
 
 // TestRoleProcessMissingExecutablePath validates that calling
-// startRoleProcess with a nonexistent executable thirty-two times
+// Start with a nonexistent executable thirty-two times
 // always yields a nil process and a non-nil error, without leaking
 // file descriptors.  When /dev/fd is readable the entry count is
 // checked before and after every invocation for both roles:
@@ -94,7 +94,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 func TestRoleProcessOversized(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -130,7 +130,7 @@ func TestRoleProcessOversized(t *testing.T) {
 func TestRoleProcessEarlyExit(t *testing.T) {
 	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -171,7 +171,7 @@ func TestRoleProcessEarlyExit(t *testing.T) {
 func TestRoleProcessBlockedSendCleanup(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -226,7 +226,7 @@ func TestRoleProcessBlockedSendCleanup(t *testing.T) {
 func TestRoleProcessBlockedReceiveCleanup(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 

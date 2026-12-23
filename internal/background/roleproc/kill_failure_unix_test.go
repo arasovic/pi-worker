@@ -54,7 +54,7 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	pid := p.cmd.Process.Pid
 
@@ -131,8 +131,8 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 
 	// The request writer must have been marked closed, not merely closed
 	// behind the closed flag's back.
-	if err := p.Send([]byte("x")); !errors.Is(err, errRoleRequestClosed) {
-		t.Fatalf("follow-up Send: got %v, want errRoleRequestClosed", err)
+	if err := p.Send([]byte("x")); !errors.Is(err, errRequestClosed) {
+		t.Fatalf("follow-up Send: got %v, want errRequestClosed", err)
 	}
 
 	// The child is alive on purpose on the failing-kill path; asserting
@@ -153,7 +153,7 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 func TestRoleProcessKillAfterDetachReturnsReleasedError(t *testing.T) {
 	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	pid := p.cmd.Process.Pid
 
@@ -182,12 +182,10 @@ func TestRoleProcessKillAfterDetachReturnsReleasedError(t *testing.T) {
 		t.Fatalf("Kill on a released handle: got %v, which must not be os.ErrProcessDone", killErr)
 	}
 
-	// Kill must have returned before ever entering Wait: the wait
-	// lifecycle is still open, so done is unclosed.
-	select {
-	case <-p.done:
-		t.Fatal("Kill on a released handle entered Wait: done channel is closed")
-	default:
+	// Kill must have returned without entering Wait, which would have cached an
+	// error for the released handle.
+	if p.waitErr != nil {
+		t.Fatalf("Kill on a released handle entered Wait: %v", p.waitErr)
 	}
 }
 
@@ -205,7 +203,7 @@ func TestRoleProcessCloseFailedKillIsCachedAndNotRetried(t *testing.T) {
 
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	pid := p.cmd.Process.Pid
 
@@ -279,7 +277,7 @@ func TestRoleProcessExplicitKillRetryAfterFailedClose(t *testing.T) {
 
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	pid := p.cmd.Process.Pid
 

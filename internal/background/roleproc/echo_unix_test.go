@@ -36,7 +36,7 @@ func TestRoleProcessSupervisorEcho(t *testing.T) {
 
 	p, err := Start(exe, Supervisor)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -165,7 +165,7 @@ func TestRoleProcessRoundTripLargePayload(t *testing.T) {
 
 	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 

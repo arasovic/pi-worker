@@ -21,7 +21,7 @@ import (
 const roleDetachSleepSeconds = "120"
 
 // writeRoleProcessSleepScript writes a temporary executable shell script
-// that ignores its role argument (argv[1] passed by startRoleProcess)
+// that ignores its role argument (argv[1] passed by Start)
 // and execs a bounded sleep. Because the script execs, the spawned child
 // is exactly the sleep process and has no surviving descendant.
 func writeRoleProcessSleepScript(t *testing.T) string {
@@ -32,7 +32,7 @@ func writeRoleProcessSleepScript(t *testing.T) string {
 	}
 	script := filepath.Join(t.TempDir(), "role-process-sleep.sh")
 	body := "#!/bin/sh\n" +
-		"# Ignore the role argument passed by startRoleProcess.\n" +
+		"# Ignore the role argument passed by Start.\n" +
 		"exec " + sleepPath + " " + roleDetachSleepSeconds + "\n"
 	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
 		t.Fatalf("write role process sleep script: %v", err)
@@ -41,24 +41,14 @@ func writeRoleProcessSleepScript(t *testing.T) string {
 }
 
 // startRoleSleepProcess starts the bounded-sleep child under role r and
-// captures its exact PID before any Detach call can release the Go
-// handle. Cleanups run last-added first: the Close cleanup registered
-// last runs first, then the raw-PID fallback registered second, then
-// the verification registered first. The Close cleanup calls Close
-// only when closeDone is not already closed: a test body that already
-// completed the shared Close/Detach lifecycle asserted the cached
-// result, so Close is skipped and its expected error is not reported
-// again. When that cleanup Close runs, it closes every parent pipe end
-// and kills and reaps the child, so the raw-PID fallback then sees
-// cmd.ProcessState set and does nothing; otherwise the fallback kills
-// and reaps the still-unreaped exact child PID — a Detach never waits
-// and leaves one — and the final verification checks that the exact
-// PID is gone, so assertion-failure paths cannot leak the child.
+// records its pid before a Detach can release the handle. The cleanups run
+// last-registered first: close, then kill and reap by pid whatever a Detach
+// left behind, then check that the pid is gone.
 func startRoleSleepProcess(t *testing.T, r Role) (*Process, int) {
 	t.Helper()
 	p, err := Start(writeRoleProcessSleepScript(t), r)
 	if err != nil {
-		t.Fatalf("startRoleProcess(%q): %v", r, err)
+		t.Fatalf("Start(%q): %v", r, err)
 	}
 	pid := p.cmd.Process.Pid
 
@@ -69,7 +59,7 @@ func startRoleSleepProcess(t *testing.T, r Role) (*Process, int) {
 	})
 	t.Cleanup(func() {
 		if p.cmd.ProcessState != nil {
-			return // cmd.Wait may have reaped it in the test body or cleanup Close
+			return // already reaped
 		}
 		if err := unix.Kill(pid, unix.SIGKILL); err != nil && !errors.Is(err, unix.ESRCH) {
 			t.Errorf("cleanup kill role process %d: %v", pid, err)
@@ -79,18 +69,10 @@ func startRoleSleepProcess(t *testing.T, r Role) (*Process, int) {
 		}
 	})
 	t.Cleanup(func() {
-		// Registered last so it runs before the raw exact-PID fallback
-		// above. When the test body already completed the shared
-		// Close/Detach lifecycle, closeDone is closed, so this cleanup
-		// skips Close and therefore does not report the cached result
-		// again; a Detach never kills the child, so a detached child
-		// remains alive for the exact-PID fallback to kill and reap.
-		select {
-		case <-p.closeDone:
-		default:
-			if err := p.Close(); err != nil {
-				t.Errorf("cleanup close role process: %v", err)
-			}
+		// A test that already closed or detached asserted that result itself.
+		done := p.cmd.ProcessState != nil || p.PID() == -1
+		if err := p.Close(); err != nil && !done {
+			t.Errorf("cleanup close role process: %v", err)
 		}
 	})
 	return p, pid
@@ -106,8 +88,8 @@ func assertRoleFileOpen(t *testing.T, f *os.File, what string) {
 }
 
 // TestRoleProcessDetachStoredStartRole verifies that the role stored on
-// the roleProcess is exactly the validated role passed to
-// startRoleProcess, for both roles.
+// the Process is exactly the validated role passed to
+// Start, for both roles.
 func TestRoleProcessDetachStoredStartRole(t *testing.T) {
 	for _, r := range []Role{Supervisor, WorkerHost} {
 		t.Run(string(r), func(t *testing.T) {
@@ -115,7 +97,7 @@ func TestRoleProcessDetachStoredStartRole(t *testing.T) {
 			if p.role != r {
 				t.Fatalf("stored role = %q, want %q", p.role, r)
 			}
-			if !validRole(p.role) {
+			if !p.role.valid() {
 				t.Fatalf("stored role %q is not a validated role", p.role)
 			}
 		})
@@ -139,16 +121,16 @@ func TestRoleProcessSupervisorDetach(t *testing.T) {
 	assertRoleChildAlive(t, pid)
 
 	// Both parent pipe ends are closed...
-	assertRoleFileClosed(t, p.requestWriter, "request writer")
-	assertRoleFileClosed(t, p.responseReader, "response reader")
-	if !p.requestClosed || !p.respClosed {
+	assertRoleFileClosed(t, p.requests.file, "request writer")
+	assertRoleFileClosed(t, p.responses.file, "response reader")
+	if !p.requests.closed || !p.responses.closed {
 		t.Fatal("Detach did not mark the request writer and response reader closed")
 	}
-	if p.requestCloseErr != nil || p.respCloseErr != nil {
-		t.Fatalf("Detach close errors: request %v, response %v", p.requestCloseErr, p.respCloseErr)
+	if p.requests.err != nil || p.responses.err != nil {
+		t.Fatalf("Detach close errors: request %v, response %v", p.requests.err, p.responses.err)
 	}
-	if err := p.Send([]byte("post-detach")); !errors.Is(err, errRoleRequestClosed) {
-		t.Fatalf("Send after Detach: got %v, want errRoleRequestClosed", err)
+	if err := p.Send([]byte("post-detach")); !errors.Is(err, errRequestClosed) {
+		t.Fatalf("Send after Detach: got %v, want errRequestClosed", err)
 	}
 
 	// ...and the os.Process handle was released.
@@ -157,11 +139,6 @@ func TestRoleProcessSupervisorDetach(t *testing.T) {
 	// Detach never waits: no ProcessState, no completed wait, no error.
 	if p.cmd.ProcessState != nil {
 		t.Fatalf("cmd.ProcessState = %v, want nil: Detach must not call Wait", p.cmd.ProcessState)
-	}
-	select {
-	case <-p.done:
-		t.Fatal("wait done channel closed: Detach must not call Wait")
-	default:
 	}
 	if p.waitErr != nil {
 		t.Fatalf("waitErr = %v, want nil", p.waitErr)
@@ -224,7 +201,7 @@ func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
 	// Preclose the parent request writer behind Detach's back: the
 	// requestClosed flag stays false, so Detach attempts the close, gets
 	// os.ErrClosed, and must record the diagnostic.
-	if err := p.requestWriter.Close(); err != nil {
+	if err := p.requests.file.Close(); err != nil {
 		t.Fatalf("preclose request writer: %v", err)
 	}
 
@@ -236,17 +213,17 @@ func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
 		!strings.Contains(detachErr.Error(), "close role process request writer") {
 		t.Fatalf("Detach error %q lacks the request-writer close diagnostic", detachErr)
 	}
-	if !p.requestClosed {
+	if !p.requests.closed {
 		t.Fatal("requestClosed not set after the attempted close")
 	}
-	if p.requestCloseErr == nil {
+	if p.requests.err == nil {
 		t.Fatal("requestCloseErr is nil, want cached close error")
 	}
 
 	// The other close was still attempted and succeeded...
-	assertRoleFileClosed(t, p.responseReader, "response reader")
-	if p.respCloseErr != nil {
-		t.Fatalf("response close error: %v", p.respCloseErr)
+	assertRoleFileClosed(t, p.responses.file, "response reader")
+	if p.responses.err != nil {
+		t.Fatalf("response close error: %v", p.responses.err)
 	}
 
 	// ...Process.Release still ran, and the accepted child is alive.
@@ -284,19 +261,14 @@ func TestRoleProcessWorkerHostDetachRejected(t *testing.T) {
 	// The rejection happens before any lifecycle mutation: no completed
 	// close lifecycle, no closed pipe ends, no released process handle,
 	// and no Wait.
-	select {
-	case <-p.closeDone:
-		t.Fatal("close lifecycle completed: rejection must not mutate lifecycle state")
-	default:
-	}
 	if p.closeErr != nil {
 		t.Fatalf("closeErr = %v, want nil", p.closeErr)
 	}
-	if p.requestClosed || p.respClosed {
+	if p.requests.closed || p.responses.closed {
 		t.Fatal("pipe ends closed by rejected Detach")
 	}
-	assertRoleFileOpen(t, p.requestWriter, "request writer")
-	assertRoleFileOpen(t, p.responseReader, "response reader")
+	assertRoleFileOpen(t, p.requests.file, "request writer")
+	assertRoleFileOpen(t, p.responses.file, "response reader")
 	if p.cmd.Process.Pid != pid || p.cmd.ProcessState != nil {
 		t.Fatalf("rejected Detach mutated the process handle: pid %d, state %v", p.cmd.Process.Pid, p.cmd.ProcessState)
 	}
@@ -307,13 +279,4 @@ func TestRoleProcessWorkerHostDetachRejected(t *testing.T) {
 	}
 	assertRoleProcessReaped(t, p)
 	assertRoleChildGone(t, pid)
-}
-
-// TestRoleProcessDetachNilSafe verifies that Detach on a nil receiver is
-// safe and returns nil.
-func TestRoleProcessDetachNilSafe(t *testing.T) {
-	var p *Process
-	if err := p.Detach(); err != nil {
-		t.Fatalf("nil Detach: %v", err)
-	}
 }

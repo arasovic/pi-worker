@@ -1,12 +1,10 @@
-// Package roleproc runs this binary again in a private role, with private
-// pipes to it, and exchanges length-prefixed frames over them.
+// Package roleproc runs this binary again in a private role, with private pipes
+// to it, and exchanges length-prefixed frames over them.
 package roleproc
 
 import "errors"
 
-var ErrUnsupported = errors.New("process role communication unsupported")
-
-// Role identifies one side in the supervisor–worker process relationship.
+// Role is the private argument that makes the binary run as a role child.
 type Role string
 
 const (
@@ -14,37 +12,27 @@ const (
 	WorkerHost Role = "__pi-worker-background-worker-host"
 )
 
-// validRole reports whether r is one of the defined role constants.
-func validRole(r Role) bool {
-	return r == Supervisor || r == WorkerHost
-}
+func (r Role) valid() bool { return r == Supervisor || r == WorkerHost }
 
-// Role-child exit codes. A role child's observable result is its exit
-// code plus the diagnostics on its stderr, so each way a child can fail
-// gets its own code and no code is reused for a different failure. They
-// stay below 128: a signal death is reported as 128+signal, and a role
-// code must never be mistaken for one.
+// ErrUnsupported reports a platform where no role process can start.
+var ErrUnsupported = errors.New("process role communication unsupported")
+
+// Exit codes of a role child. Each failure has its own code, and all stay
+// below 128, where the codes for a death by signal start.
 const (
-	// roleExitSucceeded is the code of a child that completed its
-	// exchange and put its terminal result on the wire.
+	// ExitSucceeded means the child put its terminal result on the wire.
 	ExitSucceeded = 0
-	// roleExitPipesUnavailable reports that the inherited role transport
-	// descriptors could not be opened, so no exchange was ever possible.
-	ExitPipesUnavailable = 94
-	// roleExitExchangeFailed reports that the child opened its transport
-	// and then failed the exchange itself.
+	// ExitExchangeFailed means the child opened its pipes and then failed the
+	// exchange.
 	ExitExchangeFailed = 71
-	// roleExitExecutableUnavailable reports a child that accepted its
-	// exchange and then could not resolve its own program path, so it
-	// has no role executable to spawn its own children with.
-	ExitExecutableUnavailable = 79
-	// roleExitRunFailed reports a supervisor child whose accepted run did
-	// not reach a durable terminal snapshot.
-	ExitRunFailed = 83
-	// roleExitUnsupportedPlatform reports a private role token on a
-	// platform where no role process can start at all. It is outside
-	// every code any role child or CLI path already uses, so a parent
-	// can tell "this platform can never host a role" from a child that
-	// failed its own exchange.
+	// ExitUnsupportedPlatform means this platform can never host a role.
 	ExitUnsupportedPlatform = 78
+	// ExitExecutableUnavailable means the child could not resolve its own
+	// program path to start children of its own.
+	ExitExecutableUnavailable = 79
+	// ExitRunFailed means an accepted run did not reach a durable terminal
+	// snapshot.
+	ExitRunFailed = 83
+	// ExitPipesUnavailable means the inherited pipes could not be opened.
+	ExitPipesUnavailable = 94
 )

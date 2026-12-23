@@ -20,7 +20,7 @@ import (
 func TestRoleProcessWorkerHostOwnership(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -34,7 +34,7 @@ func TestRoleProcessWorkerHostOwnership(t *testing.T) {
 	if got := len(p.cmd.ExtraFiles); got != 3 {
 		t.Fatalf("ExtraFiles length = %d, want 3", got)
 	}
-	if p.ownershipWriter == nil {
+	if p.ownership.file == nil {
 		t.Fatal("ownershipWriter is nil, want non-nil")
 	}
 
@@ -82,7 +82,7 @@ func TestRoleProcessWorkerHostOwnership(t *testing.T) {
 func TestRoleProcessSupervisorLifecycle(t *testing.T) {
 	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -90,7 +90,7 @@ func TestRoleProcessSupervisorLifecycle(t *testing.T) {
 	if got := len(p.cmd.ExtraFiles); got != 2 {
 		t.Fatalf("ExtraFiles length = %d, want 2", got)
 	}
-	if p.ownershipWriter != nil {
+	if p.ownership.file != nil {
 		t.Fatal("ownershipWriter is non-nil, want nil for supervisor")
 	}
 
@@ -180,7 +180,7 @@ func TestRoleProcessSupervisorLifecycle(t *testing.T) {
 func TestRoleProcessParentClosesChildSideOwnershipReader(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -211,19 +211,19 @@ func TestRoleProcessParentClosesChildSideOwnershipReader(t *testing.T) {
 func TestRoleProcessWorkerHostOwnershipByteMismatch(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
 	if got := len(p.cmd.ExtraFiles); got != 3 {
 		t.Fatalf("ExtraFiles length = %d, want 3", got)
 	}
-	if p.ownershipWriter == nil {
+	if p.ownership.file == nil {
 		t.Fatal("ownershipWriter is nil, want non-nil")
 	}
 
 	// Write exactly one byte into the ownership pipe; child must abort.
-	if _, err := p.ownershipWriter.Write([]byte{0xab}); err != nil {
+	if _, err := p.ownership.file.Write([]byte{0xab}); err != nil {
 		t.Fatalf("ownership write: %v", err)
 	}
 
