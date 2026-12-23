@@ -64,7 +64,7 @@ func removableFiles(dir string) ([]string, error) {
 		return nil, fmt.Errorf("read run dir %s: %w", dir, err)
 	}
 	var files []string
-	// The names are sorted, and snapshot.json comes after owner.lock.
+	// The names are sorted, so snapshot.json comes before owner.lock backwards.
 	for _, entry := range slices.Backward(entries) {
 		name := entry.Name()
 		known := name == runlog.SnapshotFileName || name == runlog.OwnerLockName || durable.IsTemp(name, runlog.SnapshotFileName)
