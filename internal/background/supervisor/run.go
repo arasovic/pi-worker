@@ -68,17 +68,13 @@ func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResu
 // writes its own.
 func runTasks(ctx context.Context, worker pi.Worker, accepted startResult, live *liveRun, record *runlog.Recorder) (run.Result, error) {
 	req := accepted.request
-	var options []run.Option
-	if len(req.Verify) > 0 {
-		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
-	}
 	admitted := run.Admission{
 		RunID:            req.RunID,
 		AcceptedAt:       req.AcceptedAt,
 		ExecutionTimeout: req.ExecutionTimeout,
 		Tickets:          accepted.preparation.tickets,
 	}
-	return run.New(worker, admitted, options...).Run(ctx, run.Request{
+	return run.New(worker, admitted).Run(ctx, run.Request{
 		Tasks:     req.Tasks,
 		Workspace: req.Workspace,
 		Verify:    req.Verify,

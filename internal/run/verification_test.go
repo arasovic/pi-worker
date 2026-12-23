@@ -51,12 +51,12 @@ func TestVerifyHelperProcess(t *testing.T) {
 	os.Exit(code)
 }
 
-func TestDefaultVerifierShortOutput(t *testing.T) {
+func TestCheckShortOutput(t *testing.T) {
 	workspace := t.TempDir()
 	for _, code := range []int{0, 3} {
 		argv := helperCheck(t, code, 0)
 
-		got, err := NewDefaultVerifier().Verify(context.Background(), workspace, argv)
+		got, err := runCheck(context.Background(), workspace, argv)
 
 		want := Verification{Argv: argv, ExitCode: code}
 		if code != 0 {
@@ -70,7 +70,7 @@ func TestDefaultVerifierShortOutput(t *testing.T) {
 	if err != nil || string(passed) != `{"argv":["x"],"exitCode":0}` {
 		t.Errorf("passing check = %s, %v", passed, err)
 	}
-	if _, err := NewDefaultVerifier().Verify(context.Background(), workspace, []string{"pi-worker-no-such-command"}); err == nil {
+	if _, err := runCheck(context.Background(), workspace, []string{"pi-worker-no-such-command"}); err == nil {
 		t.Error("a command that cannot start gave no error")
 	}
 }
@@ -81,7 +81,7 @@ func excerpt(output string) string {
 		len(output)-verifyHeadBytes-verifyTailBytes, output[len(output)-verifyTailBytes:])
 }
 
-func TestDefaultVerifierLongOutputKeepsBothEndsAndLogsAll(t *testing.T) {
+func TestCheckLongOutputKeepsBothEndsAndLogsAll(t *testing.T) {
 	const lines = 200_000 // 2.4 MB
 	argv := helperCheck(t, 3, lines)
 	full := numberedLines(lines)
@@ -89,7 +89,7 @@ func TestDefaultVerifierLongOutputKeepsBothEndsAndLogsAll(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&before)
 
-	got, err := NewDefaultVerifier().Verify(context.Background(), t.TempDir(), argv)
+	got, err := runCheck(context.Background(), t.TempDir(), argv)
 
 	runtime.ReadMemStats(&after)
 	if err != nil {
@@ -110,13 +110,13 @@ func TestDefaultVerifierLongOutputKeepsBothEndsAndLogsAll(t *testing.T) {
 	}
 }
 
-func TestDefaultVerifierWithoutALogKeepsTheExcerpt(t *testing.T) {
+func TestCheckWithoutALogKeepsTheExcerpt(t *testing.T) {
 	const lines = 1000
 	argv := helperCheck(t, 3, lines)
 	workspace := t.TempDir()
 	t.Setenv("TMPDIR", filepath.Join(workspace, "missing"))
 
-	got, err := NewDefaultVerifier().Verify(context.Background(), workspace, argv)
+	got, err := runCheck(context.Background(), workspace, argv)
 
 	if err != nil || got.ExitCode != 3 || !got.Truncated || got.LogFile != "" || got.Output != excerpt(numberedLines(lines)) {
 		t.Errorf("verification = %+v, %v", got, err)
@@ -158,8 +158,7 @@ func TestVerifyExcerptKeepsCharactersWhole(t *testing.T) {
 }
 
 // A process the check leaves behind holds the output pipe open.
-func TestDefaultVerifierDoesNotWaitForLeftBehindProcesses(t *testing.T) {
-	verifier := &defaultVerifier{waitDelay: 100 * time.Millisecond}
+func TestCheckDoesNotWaitForLeftBehindProcesses(t *testing.T) {
 	for _, test := range []struct {
 		script string
 		want   error
@@ -171,7 +170,7 @@ func TestDefaultVerifierDoesNotWaitForLeftBehindProcesses(t *testing.T) {
 		defer cancel()
 		started := time.Now()
 
-		got, err := verifier.Verify(ctx, t.TempDir(), []string{"sh", "-c", test.script})
+		got, err := runCheckWithDelay(ctx, t.TempDir(), []string{"sh", "-c", test.script}, 100*time.Millisecond)
 
 		if !errors.Is(err, test.want) || got.ExitCode != 0 || time.Since(started) > 3*time.Second {
 			t.Errorf("%q: exit %d, %v after %v, want %v", test.script, got.ExitCode, err, time.Since(started), test.want)
@@ -192,16 +191,17 @@ func TestRunVerifiesACompletedRunOnce(t *testing.T) {
 	req := validRequest("a")
 	req.Verify = []string{"go", "test", "./..."}
 	want := Verification{Argv: req.Verify, ExitCode: 1, Output: "no"}
-	verifier := verifierFunc(func(ctx context.Context, dir string, argv []string) (Verification, error) {
+	controller := New(worker, admitted(t, 1))
+	controller.runCheck = func(ctx context.Context, dir string, argv []string) (Verification, error) {
 		calls++
 		verifyDeadline, _ = ctx.Deadline()
 		if dir != req.Workspace || !reflect.DeepEqual(argv, req.Verify) {
 			t.Errorf("verify(%q, %q), want the workspace and the command of the request", dir, argv)
 		}
 		return want, nil
-	})
+	}
 
-	result, err := runAdmitted(t, context.Background(), worker, req, WithVerifier(verifier))
+	result, err := controller.Run(context.Background(), req)
 
 	if err != nil || calls != 1 || result.Status != contracts.RunCompleted || !reflect.DeepEqual(result.Verification, &want) {
 		t.Errorf("%d calls, status %q, verification %+v, %v", calls, result.Status, result.Verification, err)
@@ -221,12 +221,10 @@ func TestRunSkipsVerification(t *testing.T) {
 		ctx    context.Context
 		second pi.Status
 		verify []string
-		none   bool // no verifier is configured
 	}{
 		{name: "partial run", second: pi.StatusFailed, verify: command},
 		{name: "cancelled run", ctx: cancelled, verify: command},
 		{name: "no command"},
-		{name: "no verifier", verify: command, none: true},
 	} {
 		worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
 			result := completed(req)
@@ -235,12 +233,10 @@ func TestRunSkipsVerification(t *testing.T) {
 			}
 			return result
 		})
-		var options []Option
-		if !test.none {
-			options = append(options, WithVerifier(verifierFunc(func(context.Context, string, []string) (Verification, error) {
-				t.Errorf("%s: verification ran", test.name)
-				return Verification{}, nil
-			})))
+		controller := New(worker, admitted(t, 2))
+		controller.runCheck = func(context.Context, string, []string) (Verification, error) {
+			t.Errorf("%s: verification ran", test.name)
+			return Verification{}, nil
 		}
 		ctx := test.ctx
 		if ctx == nil {
@@ -249,7 +245,7 @@ func TestRunSkipsVerification(t *testing.T) {
 		req := validRequest("a", "b")
 		req.Verify = test.verify
 
-		result, err := runAdmitted(t, ctx, worker, req, options...)
+		result, err := controller.Run(ctx, req)
 
 		data, marshalErr := json.Marshal(result)
 		if err != nil || marshalErr != nil || strings.Contains(string(data), `"verification"`) {
@@ -261,14 +257,15 @@ func TestRunSkipsVerification(t *testing.T) {
 func TestRunReportsAVerificationItCouldNotFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	verifier := verifierFunc(func(verifyCtx context.Context, _ string, _ []string) (Verification, error) {
+	controller := New(succeed, admitted(t, 1))
+	controller.runCheck = func(checkCtx context.Context, _ string, _ []string) (Verification, error) {
 		cancel() // the check must end with the run
-		return Verification{}, fmt.Errorf("interrupted: %w", verifyCtx.Err())
-	})
+		return Verification{}, fmt.Errorf("interrupted: %w", checkCtx.Err())
+	}
 	req := validRequest("a")
 	req.Verify = []string{"check"}
 
-	result, err := runAdmitted(t, ctx, succeed, req, WithVerifier(verifier))
+	result, err := controller.Run(ctx, req)
 
 	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "verification: ") {
 		t.Errorf("error = %v, want the cancelled verification", err)

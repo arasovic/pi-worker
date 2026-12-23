@@ -41,13 +41,6 @@ func (f workerFunc) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResu
 	return f(ctx, req)
 }
 
-// verifierFunc is a Verifier that runs a function.
-type verifierFunc func(ctx context.Context, dir string, argv []string) (Verification, error)
-
-func (f verifierFunc) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
-	return f(ctx, dir, argv)
-}
-
 func completed(req pi.WorkerRequest) pi.WorkerResult {
 	return pi.WorkerResult{Model: req.Model, Status: pi.StatusCompleted, Explanation: "done:" + req.Prompt}
 }
@@ -105,9 +98,9 @@ func admitted(t *testing.T, tasks int) Admission {
 	return preparedAdmission(t, openGate(t, MaxTasks), time.Now(), tasks)
 }
 
-func runAdmitted(t *testing.T, ctx context.Context, worker pi.Worker, req Request, opts ...Option) (Result, error) {
+func runAdmitted(t *testing.T, ctx context.Context, worker pi.Worker, req Request) (Result, error) {
 	t.Helper()
-	return New(worker, admitted(t, len(req.Tasks)), opts...).Run(ctx, req)
+	return New(worker, admitted(t, len(req.Tasks))).Run(ctx, req)
 }
 
 type outcome struct {

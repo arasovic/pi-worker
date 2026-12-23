@@ -1,7 +1,6 @@
 package run
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,43 +18,27 @@ type Verification struct {
 	LogFile   string   `json:"logFile,omitempty"`
 }
 
-// defaultVerifyWaitDelay bounds how long output is still collected from
-// processes a check left running, after it exits or its context ends.
-const defaultVerifyWaitDelay = 5 * time.Second
+// checkWaitDelay bounds how long output is still collected from processes a
+// check left running, after it exits or its context ends.
+const checkWaitDelay = 5 * time.Second
 
-// Verifier runs one command in a workspace directory and reports the
-// process outcome.
-type Verifier interface {
-	Verify(ctx context.Context, dir string, argv []string) (Verification, error)
+func runCheck(ctx context.Context, dir string, argv []string) (Verification, error) {
+	return runCheckWithDelay(ctx, dir, argv, checkWaitDelay)
 }
 
-// defaultVerifier executes commands directly with os/exec, with no shell and
-// no assembled command strings.
-type defaultVerifier struct {
-	waitDelay time.Duration // zero means defaultVerifyWaitDelay
-}
-
-// NewDefaultVerifier returns the os/exec-backed verifier.
-func NewDefaultVerifier() Verifier {
-	return &defaultVerifier{}
-}
-
-// Verify runs argv in dir, without a shell, and collects stdout and stderr in
-// order. A command that cannot start is an error. So is a context that ends while
-// it runs, wrapped so that the caller can tell an interrupted run from a failing
-// check. A long failing output is shortened and written whole to a
+// runCheckWithDelay runs argv in dir, without a shell, and collects stdout and
+// stderr in order. A command that cannot start is an error. So is a context that
+// ends while it runs, wrapped so that the caller can tell an interrupted run from
+// a failing check. A long failing output is shortened and written whole to a
 // pi-worker-verify-*.log file, which is left to the OS to clean up.
-func (v *defaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
-	if len(argv) == 0 {
-		return Verification{}, fmt.Errorf("verification command is empty")
-	}
+func runCheckWithDelay(ctx context.Context, dir string, argv []string, waitDelay time.Duration) (Verification, error) {
 	var output verifyOutput
 	defer output.discardLog()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Stdout = &output
 	cmd.Stderr = &output
-	cmd.WaitDelay = cmp.Or(v.waitDelay, defaultVerifyWaitDelay)
+	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
 
 	verification := Verification{Argv: argv}

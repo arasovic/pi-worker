@@ -17,25 +17,14 @@ import (
 type Controller struct {
 	worker    pi.Worker
 	admission Admission
-	verifier  Verifier
-}
-
-// Option configures a Controller.
-type Option func(*Controller)
-
-// WithVerifier sets the command runner that checks a completed run.
-func WithVerifier(v Verifier) Option {
-	return func(c *Controller) { c.verifier = v }
+	// runCheck runs the check command. Tests replace it.
+	runCheck func(ctx context.Context, dir string, argv []string) (Verification, error)
 }
 
 // New returns a controller for one run. accepted carries the queue tickets the
 // caller prepared for the tasks.
-func New(worker pi.Worker, accepted Admission, opts ...Option) *Controller {
-	c := &Controller{worker: worker, admission: accepted}
-	for _, opt := range opts {
-		opt(c)
-	}
-	return c
+func New(worker pi.Worker, accepted Admission) *Controller {
+	return &Controller{worker: worker, admission: accepted, runCheck: runCheck}
 }
 
 // Run validates the request, runs every task concurrently as its turn comes,
@@ -90,12 +79,12 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 // verify runs the check command once. It runs only for a completed run with a
 // live context, because a partial run leaves the workspace half written.
 func (c *Controller) verify(ctx context.Context, req Request, result *Result) error {
-	if c.verifier == nil || len(req.Verify) == 0 || result.Status != contracts.RunCompleted || ctx.Err() != nil {
+	if len(req.Verify) == 0 || result.Status != contracts.RunCompleted || ctx.Err() != nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.admission.ExecutionTimeout)
 	defer cancel()
-	verification, err := c.verifier.Verify(ctx, req.Workspace, req.Verify)
+	verification, err := c.runCheck(ctx, req.Workspace, req.Verify)
 	if err != nil {
 		return err
 	}
