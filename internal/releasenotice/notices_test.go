@@ -21,15 +21,14 @@ import (
 func TestInventoryDeclaresDecisionsOnly(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
 	if len(inventory) == 0 {
-		t.Fatalf("Inventory() declares no dependency")
+		t.Fatalf("inventory declares no dependency")
 	}
 
 	platforms := map[string]bool{"darwin": true, "linux": true}
 	for _, dep := range inventory {
 		if dep.Module == "" {
-			t.Fatalf("Inventory() declares a dependency without a module")
+			t.Fatalf("inventory declares a dependency without a module")
 		}
 		if len(dep.Targets) == 0 {
 			t.Fatalf("dependency %q declares no target", dep.Module)
@@ -48,22 +47,11 @@ func TestInventoryDeclaresDecisionsOnly(t *testing.T) {
 			}
 		}
 	}
-
-	clone := Inventory()
-	if !reflect.DeepEqual(clone, inventory) {
-		t.Fatalf("Inventory() is not stable across calls:\n got: %#v\nwant: %#v", clone, inventory)
-	}
-	clone[0].Targets[0] = "mutated"
-	clone[0].LicenseFiles[0] = "MUTATED"
-	if inventory[0].Targets[0] == "mutated" || inventory[0].LicenseFiles[0] == "MUTATED" {
-		t.Fatalf("Inventory() returns mutable shared dependency slices")
-	}
 }
 
 func TestRenderWritesDeterministicNoticeContent(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
 	moduleCache := t.TempDir()
 	fixtures := writeNoticeFixtures(t, moduleCache)
 	versions := resolvedVersions(t)
@@ -155,7 +143,6 @@ func TestRenderWritesDeterministicNoticeContent(t *testing.T) {
 func TestRenderStartsWithGeneratedPreamble(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
 	moduleCache := t.TempDir()
 	writeNoticeFixtures(t, moduleCache)
 	versions := resolvedVersions(t)
@@ -187,7 +174,6 @@ func TestRenderStartsWithGeneratedPreamble(t *testing.T) {
 func TestRenderRejectsMissingNoticeFiles(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
 	versions := resolvedVersions(t)
 	multi := dependencyWithSeveralNoticeFiles(t)
 
@@ -288,7 +274,6 @@ func TestInventoryMatchesTargetDependencyUnion(t *testing.T) {
 		}
 	}
 
-	inventory := Inventory()
 	declared := make(map[string]bool, len(inventory))
 	for _, dep := range inventory {
 		if declared[dep.Module] {
@@ -328,9 +313,9 @@ func TestRenderNamesTheVersionTheBuildSelects(t *testing.T) {
 		"darwin": modulesForTarget(t, "darwin", "arm64"),
 		"linux":  modulesForTarget(t, "linux", "amd64"),
 	}
-	versions, err := SelectedVersions()
+	versions, err := selectedVersions(t.Context(), runGo, inventoryModules())
 	if err != nil {
-		t.Fatalf("SelectedVersions() unexpected error: %v", err)
+		t.Fatalf("selectedVersions() unexpected error: %v", err)
 	}
 
 	moduleCache := t.TempDir()
@@ -341,7 +326,7 @@ func TestRenderNamesTheVersionTheBuildSelects(t *testing.T) {
 	}
 	content := string(raw)
 
-	for _, dep := range Inventory() {
+	for _, dep := range inventory {
 		selected := versions[dep.Module]
 		if strings.Count(content, "## "+dep.Module+" "+selected+"\n") != 1 {
 			t.Fatalf("rendered notices do not name the build-selected version %q of %q", selected, dep.Module)
@@ -360,32 +345,32 @@ func TestRenderNamesTheVersionTheBuildSelects(t *testing.T) {
 }
 
 // noticeKey is the module cache directory holding dep's selected version.
-func noticeKey(dep Dependency, versions map[string]string) string {
+func noticeKey(dep dependency, versions map[string]string) string {
 	return dep.Module + "@" + versions[dep.Module]
 }
 
 // dependencyWithSeveralNoticeFiles returns a declared dependency whose notices
 // are more than one file, the case the renderer has to keep separate.
-func dependencyWithSeveralNoticeFiles(t *testing.T) Dependency {
+func dependencyWithSeveralNoticeFiles(t *testing.T) dependency {
 	t.Helper()
-	for _, dep := range Inventory() {
+	for _, dep := range inventory {
 		if len(dep.LicenseFiles) > 1 {
 			return dep
 		}
 	}
 	t.Fatalf("the inventory declares no dependency with more than one notice file")
-	return Dependency{}
+	return dependency{}
 }
 
 // resolvedVersions resolves the declared inventory against the build, the same
 // way Render does.
 func resolvedVersions(t *testing.T) map[string]string {
 	t.Helper()
-	versions, err := SelectedVersions()
+	versions, err := selectedVersions(t.Context(), runGo, inventoryModules())
 	if err != nil {
-		t.Fatalf("SelectedVersions() unexpected error: %v", err)
+		t.Fatalf("selectedVersions() unexpected error: %v", err)
 	}
-	for _, dep := range Inventory() {
+	for _, dep := range inventory {
 		if _, ok := versions[dep.Module]; !ok {
 			t.Fatalf("the build selected no version for declared module %q", dep.Module)
 		}
@@ -402,7 +387,7 @@ func writeNoticeFixtures(t *testing.T, moduleCache string) map[string]map[string
 
 	versions := resolvedVersions(t)
 	fixtures := make(map[string]map[string]string)
-	for _, dep := range Inventory() {
+	for _, dep := range inventory {
 		key := noticeKey(dep, versions)
 		fixtures[key] = make(map[string]string, len(dep.LicenseFiles))
 		for _, file := range dep.LicenseFiles {

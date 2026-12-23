@@ -12,7 +12,7 @@ import (
 )
 
 // compile builds the binary of target from the repository at root.
-func (b builder) compile(ctx context.Context, root string, target Target, options Options, binary string) error {
+func (b builder) compile(ctx context.Context, root string, target platform, options Options, binary string) error {
 	ldflags := strings.Join([]string{
 		"-s",
 		"-w",
@@ -40,7 +40,7 @@ func runCombined(cmd *exec.Cmd) error {
 
 // buildEnvironment is host with every setting that can change the bytes of a
 // build replaced by a fixed one.
-func buildEnvironment(host []string, target Target) []string {
+func buildEnvironment(host []string, target platform) []string {
 	fixed := []string{
 		"GOPROXY=off",
 		"GOSUMDB=off",

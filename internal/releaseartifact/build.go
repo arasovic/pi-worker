@@ -20,14 +20,14 @@ import (
 	"github.com/arasovic/pi-worker/internal/piversion"
 )
 
-// Target is one platform a release ships.
-type Target struct {
+// platform is one target of a release.
+type platform struct {
 	GOOS   string
 	GOARCH string
 }
 
 // targets is the build matrix of a release.
-var targets = []Target{
+var targets = []platform{
 	{GOOS: "darwin", GOARCH: "arm64"},
 	{GOOS: "darwin", GOARCH: "amd64"},
 	{GOOS: "linux", GOARCH: "arm64"},
@@ -116,7 +116,7 @@ func (b builder) build(ctx context.Context, options Options) (err error) {
 }
 
 // buildArchive compiles one target in a directory of its own and archives it.
-func (b builder) buildArchive(ctx context.Context, root string, target Target, options Options, archive string) (err error) {
+func (b builder) buildArchive(ctx context.Context, root string, target platform, options Options, archive string) (err error) {
 	work, err := os.MkdirTemp("", "pi-worker-release-")
 	if err != nil {
 		return fmt.Errorf("create temporary build directory: %w", err)
@@ -179,7 +179,7 @@ func RepositoryRoot() (string, error) {
 	return dir, nil
 }
 
-func archiveName(version string, target Target) string {
+func archiveName(version string, target platform) string {
 	return fmt.Sprintf("pi-worker_%s_%s_%s.tar.gz", version, target.GOOS, target.GOARCH)
 }
 

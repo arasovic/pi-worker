@@ -18,26 +18,25 @@ const unselectedModule = "example.com/pi-worker/definitely-not-a-dependency"
 func TestSelectedVersionsResolvesEveryDeclaredModule(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
-	got, err := SelectedVersions()
+	got, err := selectedVersions(t.Context(), runGo, inventoryModules())
 	if err != nil {
-		t.Fatalf("SelectedVersions() unexpected error: %v", err)
+		t.Fatalf("selectedVersions() unexpected error: %v", err)
 	}
 
 	if len(got) != len(inventory) {
-		t.Fatalf("SelectedVersions() resolved %d modules, want the %d declared ones: %v",
+		t.Fatalf("selectedVersions() resolved %d modules, want the %d declared ones: %v",
 			len(got), len(inventory), sortedKeys(got))
 	}
 	for _, dep := range inventory {
 		version, ok := got[dep.Module]
 		if !ok {
-			t.Fatalf("SelectedVersions() did not resolve declared module %q", dep.Module)
+			t.Fatalf("selectedVersions() did not resolve declared module %q", dep.Module)
 		}
 		if version == "" {
-			t.Fatalf("SelectedVersions() resolved module %q to an empty version", dep.Module)
+			t.Fatalf("selectedVersions() resolved module %q to an empty version", dep.Module)
 		}
 		if !strings.HasPrefix(version, "v") {
-			t.Fatalf("SelectedVersions() resolved module %q to %q, which is not a module version", dep.Module, version)
+			t.Fatalf("selectedVersions() resolved module %q to %q, which is not a module version", dep.Module, version)
 		}
 	}
 }
@@ -174,7 +173,6 @@ func TestSelectedVersionsReadsReplaceDirectives(t *testing.T) {
 func TestRenderFailsWhenTheBuildSelectsNoVersionForADependency(t *testing.T) {
 	t.Helper()
 
-	inventory := Inventory()
 	answers := func(format string) func(context.Context, string, ...string) (goRun, error) {
 		return func(context.Context, string, ...string) (goRun, error) {
 			var stdout strings.Builder
@@ -223,7 +221,7 @@ func TestRenderFailsWhenTheBuildSelectsNoVersionForADependency(t *testing.T) {
 func TestSelectedVersionRejectsAnUnresolvedModule(t *testing.T) {
 	t.Helper()
 
-	module := Inventory()[0].Module
+	module := inventory[0].Module
 	resolved := "resolved-by-the-build"
 
 	for name, versions := range map[string]map[string]string{
@@ -258,7 +256,7 @@ func TestGoComplaintReportsTheRealFailure(t *testing.T) {
 	t.Helper()
 
 	complaint := "go: module " + unselectedModule + ": not a known dependency"
-	cold := "go: downloading " + Inventory()[0].Module + " v9.9.9\n" + complaint + "\n"
+	cold := "go: downloading " + inventory[0].Module + " v9.9.9\n" + complaint + "\n"
 	if got := goComplaint(cold); got != complaint {
 		t.Fatalf("goComplaint() reported %q, want %q", got, complaint)
 	}
@@ -280,11 +278,11 @@ func TestModuleRootFindsTheGoverningGoMod(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
 		t.Fatalf("moduleRoot() reported %q, which holds no go.mod: %v", root, err)
 	}
-	versions, err := selectedVersions(context.Background(), runGo, []string{Inventory()[0].Module})
+	versions, err := selectedVersions(context.Background(), runGo, []string{inventory[0].Module})
 	if err != nil {
 		t.Fatalf("selectedVersions() from %q unexpected error: %v", root, err)
 	}
-	if versions[Inventory()[0].Module] == "" {
+	if versions[inventory[0].Module] == "" {
 		t.Fatalf("selectedVersions() resolved no version from %q", root)
 	}
 }

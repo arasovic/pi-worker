@@ -9,35 +9,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
-// Dependency is a module in the release archives and the license files that the
+// dependency is a module in the release archives and the license files that the
 // notices reproduce. Its version is the one the build selects.
-type Dependency struct {
+type dependency struct {
 	Module       string
 	Targets      []string
 	LicenseFiles []string
 }
 
-var fixedInventory = []Dependency{
+// inventory lists every module of the release archives.
+var inventory = []dependency{
 	{Module: "github.com/shirou/gopsutil/v4", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE"}},
 	{Module: "golang.org/x/sys", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE", "PATENTS"}},
 	{Module: "github.com/tklauser/go-sysconf", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE"}},
 	{Module: "github.com/ebitengine/purego", Targets: []string{"darwin"}, LicenseFiles: []string{"LICENSE"}},
 	{Module: "github.com/tklauser/numcpus", Targets: []string{"linux"}, LicenseFiles: []string{"LICENSE"}},
 	{Module: "golang.org/x/term", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE", "PATENTS"}},
-}
-
-// Inventory returns a copy of the modules in the release archives.
-func Inventory() []Dependency {
-	inventory := slices.Clone(fixedInventory)
-	for i, dep := range inventory {
-		inventory[i].Targets = slices.Clone(dep.Targets)
-		inventory[i].LicenseFiles = slices.Clone(dep.LicenseFiles)
-	}
-	return inventory
 }
 
 const preamble = "# Third-Party Notices\n\n" +
@@ -60,7 +50,7 @@ func render(moduleCache string, run goCommand) ([]byte, error) {
 		return nil, err
 	}
 	var sections []string
-	for _, dep := range fixedInventory {
+	for _, dep := range inventory {
 		version, err := selectedVersion(versions, dep.Module)
 		if err != nil {
 			return nil, err
@@ -75,7 +65,7 @@ func render(moduleCache string, run goCommand) ([]byte, error) {
 }
 
 // renderSection renders the heading of one module and its license files.
-func renderSection(moduleCache, version string, dep Dependency) (string, error) {
+func renderSection(moduleCache, version string, dep dependency) (string, error) {
 	var blocks []string
 	for _, name := range dep.LicenseFiles {
 		data, err := os.ReadFile(filepath.Join(moduleCache, filepath.FromSlash(dep.Module+"@"+version), name))

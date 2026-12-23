@@ -74,19 +74,19 @@ Pi 1.2.3 matches the pin already.
 func TestReadPin(t *testing.T) {
 	t.Run("returns the pinned version", func(t *testing.T) {
 		root := fixtureTree(t)
-		pin, err := ReadPin(root)
+		pin, err := readPin(root)
 		if err != nil {
-			t.Fatalf("ReadPin: %v", err)
+			t.Fatalf("readPin: %v", err)
 		}
 		if pin != "1.2.3" {
-			t.Fatalf("ReadPin = %q, want %q", pin, "1.2.3")
+			t.Fatalf("readPin = %q, want %q", pin, "1.2.3")
 		}
 	})
 
 	t.Run("missing manifest", func(t *testing.T) {
 		root := t.TempDir()
-		if _, err := ReadPin(root); err == nil || !strings.Contains(err.Error(), "compat/pi/package.json") {
-			t.Fatalf("ReadPin error = %v, want one naming compat/pi/package.json", err)
+		if _, err := readPin(root); err == nil || !strings.Contains(err.Error(), "compat/pi/package.json") {
+			t.Fatalf("readPin error = %v, want one naming compat/pi/package.json", err)
 		}
 	})
 
@@ -100,8 +100,8 @@ func TestReadPin(t *testing.T) {
 }
 `,
 		})
-		if _, err := ReadPin(root); err == nil || !strings.Contains(err.Error(), "@earendil-works/pi-coding-agent") {
-			t.Fatalf("ReadPin error = %v, want one naming the missing dependency key", err)
+		if _, err := readPin(root); err == nil || !strings.Contains(err.Error(), "@earendil-works/pi-coding-agent") {
+			t.Fatalf("readPin error = %v, want one naming the missing dependency key", err)
 		}
 	})
 
@@ -116,8 +116,8 @@ func TestReadPin(t *testing.T) {
 }
 `,
 			})
-			if _, err := ReadPin(root); err == nil || !strings.Contains(err.Error(), "not a bare semantic version") {
-				t.Fatalf("ReadPin with %q error = %v, want one naming the invalid value", value, err)
+			if _, err := readPin(root); err == nil || !strings.Contains(err.Error(), "not a bare semantic version") {
+				t.Fatalf("readPin with %q error = %v, want one naming the invalid value", value, err)
 			}
 		}
 	})

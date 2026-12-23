@@ -21,8 +21,8 @@ const (
 	versionGoPath = "internal/piversion/version.go"
 )
 
-// ReadPin returns the Pi version that the manifest under root pins.
-func ReadPin(root string) (string, error) {
+// readPin returns the Pi version that the manifest under root pins.
+func readPin(root string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(root, pinPath))
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", pinPath, err)
@@ -79,7 +79,7 @@ func Write(root string) ([]Site, error) {
 
 // staleSites returns the pin and the sites that record another version.
 func staleSites(root string) (string, []Site, error) {
-	pin, err := ReadPin(root)
+	pin, err := readPin(root)
 	if err != nil {
 		return "", nil, err
 	}

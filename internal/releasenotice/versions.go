@@ -15,21 +15,17 @@ const versionFormat = "{{.Path}} {{if .Replace}}{{.Replace.Path}} {{.Replace.Ver
 // errNoSelectedVersion keeps a blank version out of the notices.
 var errNoSelectedVersion = errors.New("no version selected by the go build")
 
-// SelectedVersions returns the version the build selects for every module in
-// Inventory. The go command answers for the module of the working directory,
-// and a module it does not answer for is an error.
-func SelectedVersions() (map[string]string, error) {
-	return selectedVersions(context.Background(), runGo, inventoryModules())
-}
-
 func inventoryModules() []string {
-	modules := make([]string, len(fixedInventory))
-	for i, dep := range fixedInventory {
+	modules := make([]string, len(inventory))
+	for i, dep := range inventory {
 		modules[i] = dep.Module
 	}
 	return modules
 }
 
+// selectedVersions asks the go command for the version that the build selects
+// for each module. The command answers for the module of the working directory,
+// and a module without an answer is an error.
 func selectedVersions(ctx context.Context, run goCommand, modules []string) (map[string]string, error) {
 	versions := make(map[string]string, len(modules))
 	if len(modules) == 0 {

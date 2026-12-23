@@ -202,7 +202,7 @@ func TestTargetEnvironmentReplacesConflictingHostEntries(t *testing.T) {
 		"CGO_ENABLED=1",
 	}
 
-	got := buildEnvironment(hostEnv, Target{GOOS: "linux", GOARCH: "arm64"})
+	got := buildEnvironment(hostEnv, platform{GOOS: "linux", GOARCH: "arm64"})
 	want := map[string]string{
 		"GOPROXY":      "off",
 		"GOSUMDB":      "off",
@@ -240,7 +240,7 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 		OutputDir: filepath.Join(t.TempDir(), "dist"),
 	}
 
-	want := []Target{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "arm64"}, {"linux", "amd64"}}
+	want := []platform{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "arm64"}, {"linux", "amd64"}}
 	var calls []commandCall
 	build := newBuilder()
 	build.run = func(cmd *exec.Cmd) error {
@@ -299,7 +299,7 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 			t.Fatalf("missing GOARCH env")
 		}
 		key := goos + "/" + goarch
-		if !slices.Contains(want, Target{GOOS: goos, GOARCH: goarch}) {
+		if !slices.Contains(want, platform{GOOS: goos, GOARCH: goarch}) {
 			t.Fatalf("unsupported target in command environment: %s", key)
 		}
 		if got := envValueMust(call.env, "CGO_ENABLED"); got != "0" {
