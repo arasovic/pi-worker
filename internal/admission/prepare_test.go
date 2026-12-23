@@ -8,21 +8,17 @@ import (
 	"testing"
 )
 
-// installSaveCounter installs a saveGateState wrapper that delegates to the
-// original while recording every invocation. Returns a count accessor;
-// the original is restored via t.Cleanup.
-func installSaveCounter(t *testing.T) func() int {
-	t.Helper()
-	saved := saveGateState
+// installSaveCounter wraps the save of g and returns how often it ran.
+func installSaveCounter(g *Gate) func() int {
+	saved := g.save
 	var mu sync.Mutex
 	var n int
-	saveGateState = func(p string, s state) error {
+	g.save = func(s state) error {
 		mu.Lock()
 		defer mu.Unlock()
 		n++
-		return saved(p, s)
+		return saved(s)
 	}
-	t.Cleanup(func() { saveGateState = saved })
 	return func() int {
 		mu.Lock()
 		defer mu.Unlock()
@@ -35,8 +31,8 @@ func installSaveCounter(t *testing.T) func() int {
 func TestPrepareBatchThree(t *testing.T) {
 	root := t.TempDir()
 	g, owner := openGateForTest(t, root, 5)
-	nIDs := installSequentialTicketIDs(t, "PT-")
-	sc := installSaveCounter(t)
+	nIDs := installSequentialTicketIDs(g, "PT-")
+	sc := installSaveCounter(g)
 
 	handles, err := g.Prepare([]Request{
 		{RunID: "run-1", WorkerID: 1},
@@ -80,7 +76,7 @@ func TestPrepareBatchThree(t *testing.T) {
 	}
 
 	if c := sc(); c != 1 {
-		t.Fatalf("saveGateState calls = %d, want 1", c)
+		t.Fatalf("save calls = %d, want 1", c)
 	}
 
 	// After Prepare each Wait grants the earliest queued in turn.
@@ -101,7 +97,7 @@ func TestPrepareBatchThree(t *testing.T) {
 func TestPrepareCancelWhileQueued(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	nIDs := installSequentialTicketIDs(t, "PC-")
+	nIDs := installSequentialTicketIDs(g, "PC-")
 
 	handles, err := g.Prepare([]Request{{RunID: "sr", WorkerID: 10}, {RunID: "sr", WorkerID: 20}})
 	if err != nil {
@@ -181,9 +177,10 @@ func assertNoChange(t *testing.T, st, expected state) {
 // with a pre-existing retained ticket.
 func TestPrepareDuplicateAgainstExisting(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	futureID := "pre-exist"
 	st := state{
@@ -197,19 +194,17 @@ func TestPrepareDuplicateAgainstExisting(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
-	prev := newTicketID
 	var mu sync.Mutex
-	newTicketID = func() (string, error) {
+	g.newTicketID = func() (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return futureID, nil
 	}
-	defer func() { newTicketID = prev }()
 
 	if _, err := g.Prepare([]Request{{RunID: "new", WorkerID: 2}}); err == nil {
 		t.Fatal("Prepare(dup against existing): got nil, want error")

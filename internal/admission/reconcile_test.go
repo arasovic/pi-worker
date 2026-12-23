@@ -40,7 +40,7 @@ func TestReconcileRemovesStaleRetainsLiveAndUncertainOrdered(t *testing.T) {
 		WorkerID: 4, OwnerPID: 8888, OwnerCreateTime: 8888000,
 		State: ticketLeased,
 	}
-	// uncertain: pidCreateTime errors → ownerUncertain → not reaped.
+	// uncertain: the creation time lookup errors → ownerUncertain → not reaped.
 	uncertainPID := 7777
 	uncertain := ticket{
 		ID: "unc-q", Sequence: 5, RunID: "unc-q-run",
@@ -49,13 +49,7 @@ func TestReconcileRemovesStaleRetainsLiveAndUncertainOrdered(t *testing.T) {
 	}
 
 	// Reconfigure seams so uncertain PID lookup returns an error.
-	origPidExists := pidExists
-	origPidCreateTime := pidCreateTime
-	t.Cleanup(func() {
-		pidExists = origPidExists
-		pidCreateTime = origPidCreateTime
-	})
-	pidExists = func(pid int) (bool, error) {
+	g.procs.exists = func(pid int) (bool, error) {
 		if pid == g.owner.PID {
 			return true, nil
 		}
@@ -64,7 +58,7 @@ func TestReconcileRemovesStaleRetainsLiveAndUncertainOrdered(t *testing.T) {
 		}
 		return false, nil
 	}
-	pidCreateTime = func(pid int) (int64, error) {
+	g.procs.createTime = func(pid int) (int64, error) {
 		if pid == g.owner.PID {
 			return g.owner.CreateTime, nil
 		}

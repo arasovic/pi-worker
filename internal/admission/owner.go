@@ -7,103 +7,81 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// OwnerIdentity is the exported value type describing the process-level
-// identity of an admission owner: the PID and the process-table creation
-// time as reported by the operating system when the owner was sampled.
-// Both fields are positive for a valid live identity; the zero value
-// means no identity is known, for example when projecting a nil *Gate.
+// OwnerIdentity names one process: its pid and its creation time as the process
+// table reports it. A pid alone can be reused. The zero value names no process.
 type OwnerIdentity struct {
 	PID        int
 	CreateTime int64
 }
 
-// ownerIdentity aliases the exported OwnerIdentity for internal use.
-// It keeps internal fields, state, and signatures spelled privately
-// while sharing the exact exported type: identical fields, identical
-// semantics, and no conversions between the two names.
-type ownerIdentity = OwnerIdentity
-
-// ownerState is the classification of a stored owner identity
-// against the live process table.
+// ownerState is what the process table says about a stored owner.
 type ownerState int
 
 const (
-	ownerSame      ownerState = iota // same process
-	ownerStale                       // different or absent process
-	ownerUncertain                   // lookup failed or invalid identity
+	ownerSame      ownerState = iota // still running
+	ownerStale                       // gone, or the pid has a new holder
+	ownerUncertain                   // cannot be checked
 )
 
-// pidExists reports whether a process with the given PID exists in
-// the process table. It is a seam for tests.
-var pidExists = defaultPidExists
-
-func defaultPidExists(pid int) (bool, error) {
-	return process.PidExists(int32(pid))
+// processes is what the gate asks the operating system about owners.
+type processes struct {
+	self       func() int
+	exists     func(pid int) (bool, error)
+	createTime func(pid int) (int64, error)
 }
 
-// pidCreateTime returns the creation time of the process with the
-// given PID from the process table. It is a seam for tests.
-var pidCreateTime = defaultPidCreateTime
-
-func defaultPidCreateTime(pid int) (int64, error) {
-	p, err := process.NewProcess(int32(pid))
-	if err != nil {
-		return 0, err
+func systemProcesses() processes {
+	return processes{
+		self: os.Getpid,
+		exists: func(pid int) (bool, error) {
+			return process.PidExists(int32(pid))
+		},
+		createTime: func(pid int) (int64, error) {
+			p, err := process.NewProcess(int32(pid))
+			if err != nil {
+				return 0, err
+			}
+			return p.CreateTime()
+		},
 	}
-	return p.CreateTime()
 }
 
-// ownerGetpid is the private seam for the PID of the current process.
-// Tests replace it; production uses os.Getpid.
-var ownerGetpid = os.Getpid
-
-// currentOwner returns the identity of the current process. It reads
-// the PID from the operating system and looks up the process creation
-// time via pidCreateTime. A zero or negative PID, or a zero or
-// negative creation time, or a process-table error all cause an error
-// rather than inventing an identity.
-func currentOwner() (ownerIdentity, error) {
-	pid := ownerGetpid()
+// current returns the identity of this process. It fails rather than returning
+// an identity that another process could match.
+func (p processes) current() (OwnerIdentity, error) {
+	pid := p.self()
 	if pid <= 0 {
-		return ownerIdentity{}, fmt.Errorf("current owner: invalid pid %d", pid)
+		return OwnerIdentity{}, fmt.Errorf("current owner: invalid pid %d", pid)
 	}
-	createTime, err := pidCreateTime(pid)
+	createTime, err := p.createTime(pid)
 	if err != nil {
-		return ownerIdentity{}, fmt.Errorf("current owner: lookup pid %d: %w", pid, err)
+		return OwnerIdentity{}, fmt.Errorf("current owner: lookup pid %d: %w", pid, err)
 	}
 	if createTime <= 0 {
-		return ownerIdentity{}, fmt.Errorf("current owner: invalid createTime %d for pid %d", createTime, pid)
+		return OwnerIdentity{}, fmt.Errorf("current owner: invalid createTime %d for pid %d", createTime, pid)
 	}
-	return ownerIdentity{PID: pid, CreateTime: createTime}, nil
+	return OwnerIdentity{PID: pid, CreateTime: createTime}, nil
 }
 
-// ownerStatus inspects the process table to classify stored against
-// the live owner:
-//
-//   - ownerSame:      the stored PID exists with the same creation time.
-//   - ownerStale:     the stored PID is absent from the process table,
-//     or it exists but was created at a different time.
-//   - ownerUncertain: stored identity is invalid (non-positive PID or
-//     CreateTime), or a process-table lookup failed.
-func ownerStatus(stored ownerIdentity) ownerState {
+// status classifies a stored owner. Any doubt is ownerUncertain, so that a live
+// owner never loses its ticket.
+func (p processes) status(stored OwnerIdentity) ownerState {
 	if stored.PID <= 0 || stored.CreateTime <= 0 {
 		return ownerUncertain
 	}
-
-	exists, err := pidExists(stored.PID)
+	exists, err := p.exists(stored.PID)
 	if err != nil {
 		return ownerUncertain
 	}
 	if !exists {
 		return ownerStale
 	}
-
-	liveCreate, err := pidCreateTime(stored.PID)
-	if err != nil || liveCreate <= 0 {
+	createTime, err := p.createTime(stored.PID)
+	if err != nil || createTime <= 0 {
 		return ownerUncertain
 	}
-	if liveCreate == stored.CreateTime {
-		return ownerSame
+	if createTime != stored.CreateTime {
+		return ownerStale
 	}
-	return ownerStale
+	return ownerSame
 }

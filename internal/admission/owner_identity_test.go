@@ -65,8 +65,8 @@ func TestGateOwnerIdentityNoResampling(t *testing.T) {
 	// After Open, the process-time seam changes: the PID seam moves to a
 	// different process and the creation-time lookup fails outright. Any
 	// resampling would fail or report a different identity.
-	withOwnerGetpid(t, 9090)
-	withPidCreateTime(t, func(_ int) (int64, error) { return 0, errTestSentinel })
+	g.procs.self = func() int { return 9090 }
+	g.procs.createTime = createdAt(0, errTestSentinel)
 
 	after := g.OwnerIdentity()
 	if after != before {

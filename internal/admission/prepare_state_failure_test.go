@@ -17,10 +17,9 @@ import (
 // ticket, returns nil handles, and leaves state unchanged.
 func TestPrepareSequenceOverflow(t *testing.T) {
 	root := t.TempDir()
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	nIDs := installSequentialTicketIDs(t, "PO-")
 
 	st := state{
 		SchemaVersion: 1,
@@ -31,10 +30,11 @@ func TestPrepareSequenceOverflow(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 5)
+	g, err := openScripted(procs, root, 5)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	nIDs := installSequentialTicketIDs(g, "PO-")
 
 	savedBytesBefore, err := os.ReadFile(filepath.Join(root, "state.json"))
 	if err != nil {
@@ -80,7 +80,7 @@ func TestPrepareSequenceOverflow(t *testing.T) {
 func TestPrepareCorruptStateAfterGateOpen(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 5)
-	installSequentialTicketIDs(t, "CS-")
+	installSequentialTicketIDs(g, "CS-")
 
 	// Save an explicit empty state so that Gate.Open (which doesn't create
 	// state.json on an empty root) is covered; verify save succeeds.
@@ -130,7 +130,7 @@ func TestPrepareCorruptStateAfterGateOpen(t *testing.T) {
 func TestPrepareSymlinkStateAfterGateOpen(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 5)
-	installSequentialTicketIDs(t, "SS-")
+	installSequentialTicketIDs(g, "SS-")
 
 	// Ensure state.json exists so that the subsequent removal+symlink test
 	// scenario is realistic; Gate.Open on an empty root does not create it.
@@ -191,17 +191,17 @@ func TestPrepareSymlinkStateAfterGateOpen(t *testing.T) {
 	assertNoTempFiles(t, root)
 }
 
-// TestPrepareSaveFailure replaces saveGateState with a function that
+// TestPrepareSaveFailure replaces save with a function that
 // returns a sentinel error without writing, opens a Gate, calls one-
 // request Prepare, and requires nil handles, a prefixed error containing
 // the sentinel, exactly one generated ID consumed, and exact prior state
 // bytes/NextSequence/tickets unchanged.
 func TestPrepareSaveFailure(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	nIDs := installSequentialTicketIDs(t, "PSF-")
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	// Build deterministic state and persist it with the real saveState.
 	wantSt := state{
@@ -221,17 +221,16 @@ func TestPrepareSaveFailure(t *testing.T) {
 	}
 
 	// Open the Gate normally.
-	g, err := Open(root, 5)
+	g, err := openScripted(procs, root, 5)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	nIDs := installSequentialTicketIDs(g, "PSF-")
 
-	// Swap saveGateState to a failing stub and restore on cleanup.
-	savedSaveGateState := saveGateState
-	saveGateState = func(_ string, _ state) error {
+	// Swap save to a failing stub and restore on cleanup.
+	g.save = func(state) error {
 		return errors.New("save fail")
 	}
-	t.Cleanup(func() { saveGateState = savedSaveGateState })
 
 	handles, err := g.Prepare([]Request{{RunID: "r", WorkerID: 2}})
 	if handles != nil {
@@ -275,18 +274,10 @@ func TestPrepareSaveFailure(t *testing.T) {
 // NextSequence still at 3.
 func TestPrepareCollisionStillPersistsStaleReaping(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-
-	// Track how many new-ticket-ID calls were made.
-	var consumedIDs int
-	origNewTicketID := newTicketID
-	t.Cleanup(func() { newTicketID = origNewTicketID })
-	newTicketID = func() (string, error) {
-		consumedIDs++
-		return "collision", nil
-	}
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	// Preload: stale ticket (seq 1, absent PID 9999) and retained ticket
 	// (seq 2, same owner, ID "collision") — both queued.
@@ -307,9 +298,16 @@ func TestPrepareCollisionStillPersistsStaleReaping(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 5)
+	g, err := openScripted(procs, root, 5)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
+	}
+
+	// Track how many new-ticket-ID calls were made.
+	var consumedIDs int
+	g.newTicketID = func() (string, error) {
+		consumedIDs++
+		return "collision", nil
 	}
 
 	// One-request Prepare: newTicketID returns "collision", which collides
