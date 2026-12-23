@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
@@ -231,26 +234,58 @@ func readRequestLog(path string) []string {
 	return types
 }
 
+// readPIDFile polls path until it holds a positive pid.
+func readPIDFile(t *testing.T, path string) int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 0 {
+				return pid
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pid file %s never became readable: %v", path, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// fakePiMeta is the launch fakepi records in FAKEPI_META.
+type fakePiMeta struct {
+	Argv []string          `json:"argv"`
+	Cwd  string            `json:"cwd"`
+	Env  map[string]string `json:"env"`
+}
+
+func readMeta(t *testing.T, path string) fakePiMeta {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var meta fakePiMeta
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err = json.Unmarshal(data, &meta); err == nil {
+				return meta
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fakepi meta file %s never became readable: %v", path, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // sessionDirFromMeta returns the --session-dir of the launched child, so that
 // cleanup checks never look at a temp directory other test binaries share.
 func sessionDirFromMeta(t *testing.T, metaPath string) string {
 	t.Helper()
-	data, err := os.ReadFile(metaPath)
-	if err != nil {
-		t.Fatalf("read fakepi meta: %v", err)
+	argv := readMeta(t, metaPath).Argv
+	if i := slices.Index(argv, "--session-dir"); i >= 0 && i+1 < len(argv) {
+		return argv[i+1]
 	}
-	var meta struct {
-		Argv []string `json:"argv"`
-	}
-	if err := json.Unmarshal(data, &meta); err != nil {
-		t.Fatalf("decode fakepi meta: %v", err)
-	}
-	for i, arg := range meta.Argv {
-		if arg == "--session-dir" && i+1 < len(meta.Argv) {
-			return meta.Argv[i+1]
-		}
-	}
-	t.Fatalf("fakepi meta argv has no --session-dir: %v", meta.Argv)
+	t.Fatalf("fakepi meta argv has no --session-dir: %v", argv)
 	return ""
 }
 
