@@ -13,9 +13,8 @@ var errRequestClosed = errors.New("role process request channel closed")
 // Process is a started role child and this side's ends of its pipes. Send and
 // Receive may run concurrently with each other and with the closing methods.
 type Process struct {
-	role       Role
-	cmd        *exec.Cmd
-	frameLimit int
+	role Role
+	cmd  *exec.Cmd
 
 	requests  pipeEnd
 	responses pipeEnd
@@ -36,7 +35,6 @@ func newProcess(cmd *exec.Cmd, r Role, p *pipes) *Process {
 	return &Process{
 		role:       r,
 		cmd:        cmd,
-		frameLimit: FrameLimit,
 		requests:   pipeEnd{name: "request writer", file: p.requestWriter},
 		responses:  pipeEnd{name: "response reader", file: p.responseReader},
 		ownership:  pipeEnd{name: "ownership writer", file: p.ownershipWriter},
@@ -54,14 +52,14 @@ func (p *Process) Send(payload []byte) error {
 	if closed, err := p.requests.state(); closed {
 		return errors.Join(errRequestClosed, err)
 	}
-	return WriteFrame(p.requests.file, payload, p.frameLimit)
+	return WriteFrame(p.requests.file, payload, FrameLimit)
 }
 
 // Receive reads one response frame.
 func (p *Process) Receive() ([]byte, error) {
 	p.receiveMu.Lock()
 	defer p.receiveMu.Unlock()
-	return ReadFrame(p.responses.file, p.frameLimit)
+	return ReadFrame(p.responses.file, FrameLimit)
 }
 
 // CloseRequest closes the request pipe, so the child reads EOF.
