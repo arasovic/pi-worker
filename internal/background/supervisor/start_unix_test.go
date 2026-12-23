@@ -59,10 +59,24 @@ const supervisorHandoffBindMismatchChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVI
 // variable.
 const supervisorHandoffPartialFrameChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_PARTIAL_FRAME"
 
+// handoffResult is what a handshake returned, with the nil snapshot spelled out.
+type handoffResult struct {
+	snapshot snapshot.Snapshot
+	accepted bool
+}
+
+func (s starter) handoff(ctx context.Context, executable string, req Request) (handoffResult, error) {
+	accepted, err := s.run(ctx, executable, req)
+	if accepted == nil {
+		return handoffResult{}, err
+	}
+	return handoffResult{snapshot: *accepted, accepted: true}, err
+}
+
 // handoffOutcome carries one return of the starter-side handoff across a
 // goroutine boundary.
 type handoffOutcome struct {
-	result supervisorStartHandoffResult
+	result handoffResult
 	err    error
 }
 
@@ -97,7 +111,7 @@ func waitHandoffSpawn(t *testing.T, spawned <-chan struct{}) {
 // polls Wait4 for a bounded time and kills the still-running exact PID
 // only when the test already failed, so assertion failures cannot leak
 // the child.
-func captureHandoffStart(t *testing.T, proc **roleproc.Process, pid *int) (supervisorStartProcessFunc, <-chan struct{}) {
+func captureHandoffStart(t *testing.T, proc **roleproc.Process, pid *int) (startFunc, <-chan struct{}) {
 	t.Helper()
 	*proc = nil
 	*pid = 0
@@ -128,7 +142,7 @@ func captureHandoffStart(t *testing.T, proc **roleproc.Process, pid *int) (super
 			}
 		}
 	})
-	return func(executable string, r roleproc.Role) (supervisorChild, error) {
+	return func(executable string, r roleproc.Role) (child, error) {
 		p, err := roleproc.Start(executable, r)
 		if err != nil {
 			return nil, err
@@ -240,17 +254,17 @@ func writeRoleProcessReadThenExitScript(t *testing.T) string {
 // failingChild is a role child whose pipe closes fail the way a real one
 // reports them: CloseRequest fails, and so does the Detach that repeats it.
 type failingChild struct {
-	supervisorChild
+	child
 	closeRequestErr error
 	detachErr       error
 }
 
 func (c failingChild) CloseRequest() error {
-	return errors.Join(c.supervisorChild.CloseRequest(), c.closeRequestErr)
+	return errors.Join(c.child.CloseRequest(), c.closeRequestErr)
 }
 
 func (c failingChild) Detach() error {
-	err := errors.Join(c.detachErr, c.supervisorChild.Detach())
+	err := errors.Join(c.detachErr, c.child.Detach())
 	if err == nil {
 		return nil
 	}
@@ -258,19 +272,19 @@ func (c failingChild) Detach() error {
 }
 
 // failChild wraps start so the spawned child fails as configured.
-func failChild(start supervisorStartProcessFunc, failure failingChild) supervisorStartProcessFunc {
-	return func(executable string, r roleproc.Role) (supervisorChild, error) {
+func failChild(start startFunc, failure failingChild) startFunc {
+	return func(executable string, r roleproc.Role) (child, error) {
 		p, err := start(executable, r)
 		if err != nil {
 			return nil, err
 		}
-		failure.supervisorChild = p
+		failure.child = p
 		return failure, nil
 	}
 }
 
 // failCloseRequest makes the child's request writer fail to close.
-func failCloseRequest(start supervisorStartProcessFunc) supervisorStartProcessFunc {
+func failCloseRequest(start startFunc) startFunc {
 	err := fmt.Errorf("close role process request writer: %w", os.ErrClosed)
 	return failChild(start, failingChild{closeRequestErr: err, detachErr: err})
 }
@@ -297,7 +311,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+	result, err := starter{start: start}.handoff(ctx, exe, req)
 	if err != nil {
 		t.Fatalf("accepted handoff: %v", err)
 	}
@@ -403,7 +417,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("rejected handoff reported acceptance")
 	}
@@ -418,7 +432,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	}
 	// The rejection error is bounded even though the reason describes an
 	// arbitrary prepare failure.
-	if len(err.Error()) > maxSupervisorStartRejectionReason+256 {
+	if len(err.Error()) > maxRejectionReason+256 {
 		t.Fatalf("rejection error is not bounded: %d bytes", len(err.Error()))
 	}
 
@@ -462,7 +476,7 @@ func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("malformed reply reported acceptance")
 	}
@@ -505,7 +519,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("bind-mismatch reply reported acceptance")
 	}
@@ -591,7 +605,7 @@ func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("partial reply frame reported acceptance")
 	}
@@ -648,7 +662,7 @@ func TestStartSupervisorHandoffEarlyExitClosesChild(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+	result, err := starter{start: start}.handoff(ctx, exe, req)
 	if result.accepted {
 		t.Fatal("early-exiting child reported acceptance")
 	}
@@ -679,7 +693,7 @@ func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan handoffOutcome, 1)
 	go func() {
-		result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+		result, err := starter{start: start}.handoff(ctx, exe, req)
 		done <- handoffOutcome{result: result, err: err}
 	}()
 	waitHandoffSpawn(t, spawned)
@@ -718,7 +732,7 @@ func TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan handoffOutcome, 1)
 	go func() {
-		result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+		result, err := starter{start: start}.handoff(ctx, exe, req)
 		done <- handoffOutcome{result: result, err: err}
 	}()
 	waitHandoffSpawn(t, spawned)
@@ -756,7 +770,7 @@ func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+	result, err := starter{start: start}.handoff(ctx, exe, req)
 	if result.accepted {
 		t.Fatal("deadline handoff reported acceptance")
 	}
@@ -776,14 +790,14 @@ func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
 // is created: the process starter is never consulted.
 func TestStartSupervisorHandoffCanceledContextNeverStarts(t *testing.T) {
 	calls := 0
-	start := func(string, roleproc.Role) (supervisorChild, error) {
+	start := func(string, roleproc.Role) (child, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), validStartRequest(), start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), validStartRequest())
 	if result.accepted {
 		t.Fatal("canceled handoff reported acceptance")
 	}
@@ -801,12 +815,12 @@ func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
 	req := validStartRequest()
 	req.RunID = "bogus"
 	calls := 0
-	start := func(string, roleproc.Role) (supervisorChild, error) {
+	start := func(string, roleproc.Role) (child, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
 
-	result, err := startSupervisorHandoffWithProcess(context.Background(), testExe(t), req, start)
+	result, err := starter{start: start}.handoff(context.Background(), testExe(t), req)
 	if result.accepted {
 		t.Fatal("invalid request reported acceptance")
 	}
@@ -825,11 +839,11 @@ func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
 // failed process start reports the failure with accepted=false.
 func TestStartSupervisorHandoffStartFailureReportsError(t *testing.T) {
 	injected := errors.New("injected start failure")
-	start := func(string, roleproc.Role) (supervisorChild, error) {
+	start := func(string, roleproc.Role) (child, error) {
 		return nil, injected
 	}
 
-	result, err := startSupervisorHandoffWithProcess(context.Background(), testExe(t), validStartRequest(), start)
+	result, err := starter{start: start}.handoff(context.Background(), testExe(t), validStartRequest())
 	if result.accepted {
 		t.Fatal("failed start reported acceptance")
 	}
@@ -857,7 +871,7 @@ func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testin
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if !result.accepted {
 		t.Fatal("detach diagnostic rolled back the acceptance")
 	}
@@ -891,7 +905,7 @@ func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testin
 func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
 	req := validStartRequest()
 	req.Tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit) // encoded JSON exceeds the limit
-	payload, err := encodeSupervisorStartRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized request: %v", err)
 	}
@@ -899,14 +913,14 @@ func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
 		t.Fatalf("oversized fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
 	}
 	calls := 0
-	start := func(string, roleproc.Role) (supervisorChild, error) {
+	start := func(string, roleproc.Role) (child, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("oversized request reported acceptance")
 	}
@@ -944,14 +958,14 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 	// the deficit plus a small margin, floored to whole groups, is enough
 	// to land the encoded request just over the limit.
 	req.Tasks[0].Data = []run.DataFile{{Path: "in/blob.bin", Content: []byte("x")}}
-	base, err := encodeSupervisorStartRequest(req)
+	base, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode probe request: %v", err)
 	}
 	deficit := roleproc.FrameLimit + 16 - len(base)
 	contentLen := 1 + (deficit/4)*3
 	req.Tasks[0].Data[0].Content = bytes.Repeat([]byte("d"), contentLen)
-	payload, err := encodeSupervisorStartRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized data request: %v", err)
 	}
@@ -959,14 +973,14 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 		t.Fatalf("oversized data fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
 	}
 	calls := 0
-	start := func(string, roleproc.Role) (supervisorChild, error) {
+	start := func(string, roleproc.Role) (child, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("oversized data request reported acceptance")
 	}
@@ -1010,7 +1024,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if !result.accepted {
 		t.Fatal("close request diagnostic rolled back the acceptance")
 	}
@@ -1061,7 +1075,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("rejected handoff reported acceptance")
 	}
@@ -1103,7 +1117,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsReadFailure(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+	result, err := starter{start: start}.handoff(ctx, exe, req)
 	if result.accepted {
 		t.Fatal("read failure reported acceptance")
 	}
@@ -1134,7 +1148,7 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsDecodeFailure(t *testi
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if result.accepted {
 		t.Fatal("malformed reply reported acceptance")
 	}
@@ -1166,14 +1180,8 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *test
 	start = failCloseRequest(start)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	supervisorStartCancelProbe = func(phase supervisorStartCancelPhase) {
-		if phase == supervisorStartCancelBeforeDecode {
-			cancel()
-		}
-	}
-	defer func() { supervisorStartCancelProbe = nil }()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start, replyReceived: cancel}.handoff(ctx, testExe(t), req)
 	if !result.accepted {
 		t.Fatal("cancellation after the complete reply frame refused the accepted start")
 	}
@@ -1224,7 +1232,7 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		t.Fatalf("build baseline snapshot: %v", err)
 	}
 
-	if err := bindSupervisorStartAccepted(req, base, supervisorPID); err != nil {
+	if err := bindAccepted(req, base, supervisorPID); err != nil {
 		t.Fatalf("all-matching snapshot failed binding: %v", err)
 	}
 
@@ -1248,7 +1256,7 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := base
 			tc.mut(&snap)
-			err := bindSupervisorStartAccepted(req, snap, supervisorPID)
+			err := bindAccepted(req, snap, supervisorPID)
 			if err == nil {
 				t.Fatalf("binding accepted a mismatched snapshot (%s)", tc.name)
 			}
@@ -1259,7 +1267,7 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 	}
 
 	t.Run("supervisor pid", func(t *testing.T) {
-		err := bindSupervisorStartAccepted(req, base, supervisorPID+1)
+		err := bindAccepted(req, base, supervisorPID+1)
 		if err == nil {
 			t.Fatal("binding accepted a snapshot for a different supervisor pid")
 		}
@@ -1286,7 +1294,7 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build sub-second snapshot: %v", err)
 		}
-		if err := bindSupervisorStartAccepted(sub, snap, supervisorPID); err != nil {
+		if err := bindAccepted(sub, snap, supervisorPID); err != nil {
 			t.Fatalf("sub-second acceptedAt failed binding: %v", err)
 		}
 	})
@@ -1304,7 +1312,7 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		if err != nil {
 			t.Fatalf("build worktree-less snapshot: %v", err)
 		}
-		if err := bindSupervisorStartAccepted(plain, snap, supervisorPID); err != nil {
+		if err := bindAccepted(plain, snap, supervisorPID); err != nil {
 			t.Fatalf("worktree-less request failed binding: %v", err)
 		}
 	})

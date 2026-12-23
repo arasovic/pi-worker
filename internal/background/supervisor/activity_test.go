@@ -17,15 +17,15 @@ import (
 // UpdatedAt, and leaves a queued sibling untouched.
 func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	observer := newSupervisorRunObserver(prep.store, prep.snapshot)
+	observer := newLiveRun(prep.store, prep.snapshot)
 
 	// Promote worker 1 with this live process's identity so the durable
 	// snapshot has a running worker to report activity against.
-	observer.observer()(1, os.Getpid())
+	observer.processStarted(1, os.Getpid())
 	before, err := prep.store.Load(req.RunID)
 	if err != nil {
 		t.Fatalf("load running snapshot: %v", err)
@@ -38,7 +38,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	}
 
 	activityAt := time.Now().UTC().Truncate(time.Second)
-	observer.activity()(1, pi.Activity{LastEventAt: activityAt, LastTool: "bash", ToolCalls: 3})
+	observer.activity(1, pi.Activity{LastEventAt: activityAt, LastTool: "bash", ToolCalls: 3})
 
 	got, err := prep.store.Load(req.RunID)
 	if err != nil {
@@ -72,12 +72,12 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 // (which fail the run) and leaves the durable snapshot untouched.
 func TestSupervisorRunObserverActivityReplaceFailureIsSilent(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	observer := newSupervisorRunObserver(prep.store, prep.snapshot)
-	observer.observer()(1, os.Getpid())
+	observer := newLiveRun(prep.store, prep.snapshot)
+	observer.processStarted(1, os.Getpid())
 	if got := observer.identityFailures(); len(got) != 0 {
 		t.Fatalf("identity failures after a successful launch = %v, want none", got)
 	}
@@ -89,7 +89,7 @@ func TestSupervisorRunObserverActivityReplaceFailureIsSilent(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(req.BackgroundRoot, string(req.RunID))); err != nil {
 		t.Fatalf("remove run directory: %v", err)
 	}
-	observer.activity()(1, pi.Activity{LastEventAt: time.Now().UTC(), ToolCalls: 1})
+	observer.activity(1, pi.Activity{LastEventAt: time.Now().UTC(), ToolCalls: 1})
 
 	if got := observer.identityFailures(); len(got) != 0 {
 		t.Fatalf("identity failures after a dropped activity report = %v, want none", got)

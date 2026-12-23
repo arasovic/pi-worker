@@ -31,16 +31,10 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	supervisorStartCancelProbe = func(phase supervisorStartCancelPhase) {
-		if phase == supervisorStartCancelBeforeDecode {
-			cancel()
-		}
-	}
-	defer func() { supervisorStartCancelProbe = nil }()
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start, replyReceived: cancel}.handoff(ctx, testExe(t), req)
 	if !result.accepted {
 		t.Fatal("a cancellation after the complete reply frame was read refused the accepted start")
 	}
@@ -86,14 +80,14 @@ func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T
 // frame had already conceded. Run with -count=20 to exercise both arms;
 // the loop inside makes a regression fail in a single run too.
 func TestAwaitSupervisorStartReplyFrameOutranksReadyCancel(t *testing.T) {
-	done := make(chan receiveOutcome, 1)
+	done := make(chan received, 1)
 	want := []byte("one complete reply frame")
 	for i := 0; i < 64; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // the cancellation is ready before the select runs
-		done <- receiveOutcome{frame: want}
+		done <- received{frame: want}
 
-		frame, cancelled, readErr := awaitSupervisorStartReply(ctx, done)
+		frame, cancelled, readErr := awaitReply(ctx, done)
 		if cancelled {
 			t.Fatalf("iteration %d: a complete reply frame lost to a ready cancellation", i)
 		}
@@ -112,9 +106,9 @@ func TestAwaitSupervisorStartReplyFrameOutranksReadyCancel(t *testing.T) {
 func TestAwaitSupervisorStartReplyCancelWithoutFrameCancels(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	done := make(chan receiveOutcome, 1)
+	done := make(chan received, 1)
 
-	frame, cancelled, readErr := awaitSupervisorStartReply(ctx, done)
+	frame, cancelled, readErr := awaitReply(ctx, done)
 	if !cancelled {
 		t.Fatal("a cancellation with no reply frame did not cancel the start")
 	}
@@ -139,16 +133,10 @@ func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	supervisorStartCancelProbe = func(phase supervisorStartCancelPhase) {
-		if phase == supervisorStartCancelAfterBind {
-			cancel()
-		}
-	}
-	defer func() { supervisorStartCancelProbe = nil }()
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
-	result, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	result, err := starter{start: start, replyBound: cancel}.handoff(ctx, testExe(t), req)
 	if err != nil {
 		t.Fatalf("cancellation after binding must not disturb the acceptance: %v", err)
 	}
@@ -203,7 +191,7 @@ func TestStartSupervisorHandoffCancellationRaceNeverKillsAcceptedSupervisor(t *t
 			timer := time.AfterFunc(delay, cancel)
 			done := make(chan handoffOutcome, 1)
 			go func() {
-				result, err := startSupervisorHandoffWithProcess(ctx, exe, req, start)
+				result, err := starter{start: start}.handoff(ctx, exe, req)
 				done <- handoffOutcome{result: result, err: err}
 			}()
 			out := waitHandoffOutcome(t, done, 20*time.Second)

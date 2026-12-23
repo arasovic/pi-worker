@@ -110,7 +110,7 @@ func exchangeStartRequest(t *testing.T) (req Request, backgroundRoot, admissionR
 // without ever seeing starter EOF.
 func sendStartRequest(t *testing.T, fx *startExchangeFixture, req Request) {
 	t.Helper()
-	payload, err := encodeSupervisorStartRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode start request: %v", err)
 	}
@@ -122,7 +122,7 @@ func sendStartRequest(t *testing.T, fx *startExchangeFixture, req Request) {
 // exchangeOutcome carries one return of the child-side exchange across the
 // goroutine boundary.
 type exchangeOutcome struct {
-	result supervisorStartResult
+	result startResult
 	err    error
 }
 
@@ -131,7 +131,7 @@ type exchangeOutcome struct {
 func startExchange(fx *startExchangeFixture) <-chan exchangeOutcome {
 	done := make(chan exchangeOutcome, 1)
 	go func() {
-		result, err := receiveSupervisorStart(fx.pipes)
+		result, err := receiveStart(fx.pipes)
 		done <- exchangeOutcome{result: result, err: err}
 	}()
 	return done
@@ -158,14 +158,14 @@ func waitExchange(t *testing.T, done <-chan exchangeOutcome) exchangeOutcome {
 // setStartExchangeReadDeadline before the frame is read, so every success
 // and rejection test that reads the reply before awaiting the exchange
 // outcome is bounded without a deadline at each call site.
-func readStartReply(t *testing.T, fx *startExchangeFixture) ([]byte, supervisorStartReply) {
+func readStartReply(t *testing.T, fx *startExchangeFixture) ([]byte, reply) {
 	t.Helper()
 	setStartExchangeReadDeadline(t, fx.responseReader)
 	payload, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit)
 	if err != nil {
 		t.Fatalf("read reply frame: %v", err)
 	}
-	reply, err := decodeSupervisorStartReply(payload)
+	reply, err := decodeReply(payload)
 	if err != nil {
 		t.Fatalf("decode reply frame: %v", err)
 	}
@@ -287,8 +287,8 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	// The decoded request is the complete request; on mismatch, print both
 	// sides as wire documents for diagnosis.
 	if !reflect.DeepEqual(out.result.request, req) {
-		got, gerr := encodeSupervisorStartRequest(out.result.request)
-		want, werr := encodeSupervisorStartRequest(req)
+		got, gerr := encodeRequest(out.result.request)
+		want, werr := encodeRequest(req)
 		if gerr == nil && werr == nil {
 			t.Fatalf("decoded request mismatch:\n got: %s\nwant: %s", got, want)
 		}
@@ -468,7 +468,7 @@ func TestSupervisorStartExchangeResultRollbackRemovesArtifacts(t *testing.T) {
 // panicking, and never report acceptance.
 func TestSupervisorStartExchangeNilPipesAndMissingEndsReturnErrors(t *testing.T) {
 	t.Run("nil pipes", func(t *testing.T) {
-		result, err := receiveSupervisorStart(nil)
+		result, err := receiveStart(nil)
 		if err == nil {
 			t.Fatal("receiveSupervisorStart(nil) returned no error")
 		}
@@ -481,7 +481,7 @@ func TestSupervisorStartExchangeNilPipesAndMissingEndsReturnErrors(t *testing.T)
 	})
 
 	t.Run("missing pipe ends", func(t *testing.T) {
-		result, err := receiveSupervisorStart(&roleproc.Child{})
+		result, err := receiveStart(&roleproc.Child{})
 		if err == nil {
 			t.Fatal("receiveSupervisorStart with nil transport ends returned no error")
 		}

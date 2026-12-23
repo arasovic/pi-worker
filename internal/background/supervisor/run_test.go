@@ -92,14 +92,14 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 	// An existing directory the run's git inspection can reach.
 	req.Workspace = t.TempDir()
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
+	stored := startResult{request: req, preparation: prep, accepted: true}
 
 	worker := &recordingWorker{}
-	if err := runAcceptedRunWith(context.Background(), worker, stored); err != nil {
+	if err := newServer(os.Stderr).runWith(context.Background(), worker, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v", err)
 	}
 
@@ -192,12 +192,12 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 // object in its result, the way the normal terminal path does.
 func TestWriteFailedTerminalSnapshotKeepsTheRunWorktree(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	observer := newSupervisorRunObserver(prep.store, prep.snapshot)
-	if err := writeFailedTerminalSnapshot(observer, errors.New("controller vanished")); err != nil {
+	observer := newLiveRun(prep.store, prep.snapshot)
+	if err := observer.storeFailed(errors.New("controller vanished")); err != nil {
 		t.Fatalf("writeFailedTerminalSnapshot: %v", err)
 	}
 
@@ -221,12 +221,12 @@ func TestWriteFailedTerminalSnapshotKeepsTheRunWorktree(t *testing.T) {
 // store. It is the shared setup for the two result-shape tests below.
 func writeFailedTerminalSnapshotForTest(t *testing.T, req Request) snapshot.Snapshot {
 	t.Helper()
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	observer := newSupervisorRunObserver(prep.store, prep.snapshot)
-	if err := writeFailedTerminalSnapshot(observer, errors.New("controller vanished")); err != nil {
+	observer := newLiveRun(prep.store, prep.snapshot)
+	if err := observer.storeFailed(errors.New("controller vanished")); err != nil {
 		t.Fatalf("writeFailedTerminalSnapshot: %v", err)
 	}
 	loaded, err := prep.store.Load(req.RunID)
@@ -305,12 +305,12 @@ func TestRunAcceptedRunKeepsTheControllerError(t *testing.T) {
 	}
 	want := "verification: " + lookErr.Error()
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
-	if err := runAcceptedRunWith(context.Background(), &recordingWorker{}, stored); err == nil {
+	stored := startResult{request: req, preparation: prep, accepted: true}
+	if err := newServer(os.Stderr).runWith(context.Background(), &recordingWorker{}, stored); err == nil {
 		t.Fatal("runAcceptedRunWith returned nil, want the controller error")
 	}
 
@@ -407,11 +407,11 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	req.AcceptedAt = acceptedAt
 	req.Workspace = t.TempDir()
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
+	stored := startResult{request: req, preparation: prep, accepted: true}
 
 	// A real, short-lived child: its identity is the only thing the observer
 	// can truthfully record for worker 1, and it is alive when sampled.
@@ -434,7 +434,7 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	worker := &blockingLaunchWorker{launchPID: childPID, release: make(chan struct{})}
 	t.Cleanup(worker.releaseWorkers)
 	runDone := make(chan error, 1)
-	go func() { runDone <- runAcceptedRunWith(context.Background(), worker, stored) }()
+	go func() { runDone <- newServer(os.Stderr).runWith(context.Background(), worker, stored) }()
 
 	running := waitForRunningSnapshot(t, prep.store, req.RunID)
 	if running.Terminal {
@@ -558,16 +558,16 @@ func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 			req.AcceptedAt = acceptedAt
 			req.Workspace = t.TempDir()
 
-			prep, err := prepareSupervisorStart(req)
+			prep, err := prepare(req)
 			if err != nil {
 				t.Fatalf("prepareSupervisorStart: %v", err)
 			}
 			if prepared := bgtest.ReadAdmissionState(t, admissionRoot); len(prepared.Tickets) != len(req.Tasks) {
 				t.Fatalf("prepared tickets = %d, want %d: %+v", len(prepared.Tickets), len(req.Tasks), prepared.Tickets)
 			}
-			stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
+			stored := startResult{request: req, preparation: prep, accepted: true}
 
-			if err := runAcceptedRunWith(context.Background(), settledStatusWorker{status: tc.status}, stored); err != nil {
+			if err := newServer(os.Stderr).runWith(context.Background(), settledStatusWorker{status: tc.status}, stored); err != nil {
 				t.Fatalf("runAcceptedRunWith: %v", err)
 			}
 			if _, err := prep.store.Load(req.RunID); err != nil {
@@ -607,12 +607,12 @@ func TestRunAcceptedRunWritesItsRecordInItsRunDirectory(t *testing.T) {
 	cwd := t.TempDir()
 	t.Chdir(cwd)
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
-	if err := runAcceptedRunWith(context.Background(), &recordingWorker{}, stored); err != nil {
+	stored := startResult{request: req, preparation: prep, accepted: true}
+	if err := newServer(os.Stderr).runWith(context.Background(), &recordingWorker{}, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v", err)
 	}
 	for _, dir := range []string{cwd, backgroundRoot, req.Workspace} {
@@ -692,22 +692,21 @@ func TestRunAcceptedRunIdentityFailureFailsTheRun(t *testing.T) {
 	req.Verify = nil
 
 	const badPID = 1 << 30
-	original := supervisorPidCreateTime
-	supervisorPidCreateTime = func(pid int) (int64, error) {
+	server := newServer(os.Stderr)
+	server.identify = func(pid int) (snapshot.ProcessIdentity, error) {
 		if pid == badPID {
-			return 0, errors.New("process table cannot answer")
+			return snapshot.ProcessIdentity{}, errors.New("process table cannot answer")
 		}
-		return original(pid)
+		return snapshot.IdentifyProcess(pid)
 	}
-	t.Cleanup(func() { supervisorPidCreateTime = original })
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
+	stored := startResult{request: req, preparation: prep, accepted: true}
 	worker := launchReportingWorker{report: map[int]int{1: badPID, 2: os.Getpid()}}
-	if err := runAcceptedRunWith(context.Background(), worker, stored); err == nil {
+	if err := server.runWith(context.Background(), worker, stored); err == nil {
 		t.Fatal("runAcceptedRunWith returned nil, want the identity failure")
 	}
 
@@ -765,20 +764,16 @@ func TestRunAcceptedRunPersistFailureDoesNotFailTheRun(t *testing.T) {
 	req.Verify = nil
 
 	var stderr strings.Builder
-	originalStderr := supervisorStderr
-	supervisorStderr = &stderr
-	t.Cleanup(func() { supervisorStderr = originalStderr })
-
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
-	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
+	stored := startResult{request: req, preparation: prep, accepted: true}
 	worker := unwritableLaunchWorker{
 		launchReportingWorker: launchReportingWorker{report: map[int]int{1: os.Getpid()}},
 		snapshotPath:          filepath.Join(req.BackgroundRoot, req.RunID, runlog.SnapshotFileName),
 	}
-	if err := runAcceptedRunWith(context.Background(), worker, stored); err != nil {
+	if err := newServer(&stderr).runWith(context.Background(), worker, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v, want nil for a persist-only failure", err)
 	}
 	loaded, err := prep.store.Load(req.RunID)

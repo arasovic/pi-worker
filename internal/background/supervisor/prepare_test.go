@@ -102,7 +102,7 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 		Tickets:       []bgtest.AdmissionTicket{},
 	})
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestPrepareSupervisorStartInvalidRequestCreatesNoState(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
 	req.RunID = "bogus"
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err == nil {
 		t.Fatal("prepareSupervisorStart accepted an invalid request")
 	}
@@ -204,7 +204,7 @@ func TestPrepareSupervisorStartGateOpenFailureCreatesNoSnapshot(t *testing.T) {
 		t.Fatalf("write corrupt state.json: %v", err)
 	}
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err == nil {
 		t.Fatal("prepareSupervisorStart succeeded over a corrupt admission state")
 	}
@@ -250,7 +250,7 @@ func TestPrepareSupervisorStartAtomicPrepareFailureCreatesNothing(t *testing.T) 
 		t.Fatalf("read seeded state.json: %v", err)
 	}
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err == nil {
 		t.Fatal("prepareSupervisorStart succeeded over an overflowing sequence")
 	}
@@ -293,7 +293,7 @@ func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing
 		t.Fatalf("write incompatible run dir entry: %v", err)
 	}
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err == nil {
 		t.Fatal("prepareSupervisorStart succeeded although snapshot creation must fail")
 	}
@@ -336,7 +336,7 @@ func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing
 func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testing.T) {
 	req, backgroundRoot, admissionRoot := newStartRequestWithTempRoots(t)
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
@@ -432,11 +432,11 @@ func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testi
 // TestSupervisorPreparationNilRollbackIsSafe verifies that rollback on a
 // nil preparation — and on a zero-value preparation — is a clean no-op.
 func TestSupervisorPreparationNilRollbackIsSafe(t *testing.T) {
-	var prep *supervisorPreparation
+	var prep *preparation
 	if err := prep.rollback(); err != nil {
 		t.Fatalf("nil rollback returned error: %v", err)
 	}
-	if err := (&supervisorPreparation{}).rollback(); err != nil {
+	if err := (&preparation{}).rollback(); err != nil {
 		t.Fatalf("zero-value rollback returned error: %v", err)
 	}
 }
@@ -447,7 +447,7 @@ func TestSupervisorPreparationNilRollbackIsSafe(t *testing.T) {
 // a lock closed that way would tell every reader the supervisor is gone.
 func TestSupervisorPreparationKeepsTheOwnerLockHeld(t *testing.T) {
 	req, backgroundRoot, _ := newStartRequestWithTempRoots(t)
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}

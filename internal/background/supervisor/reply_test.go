@@ -79,7 +79,7 @@ const acceptedReplyJSON = `{"schemaVersion":1,"accepted":{"schemaVersion":1,"run
 // shape of an accepted reply: schemaVersion 1, one accepted field whose
 // value is the full snapshot document, and no rejected field.
 func TestSupervisorStartReplyEncodeAcceptedExactJSON(t *testing.T) {
-	encoded, err := encodeSupervisorStartAccepted(acceptedSnapshotFixture())
+	encoded, err := encodeAccepted(acceptedSnapshotFixture())
 	if err != nil {
 		t.Fatalf("encode accepted: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestSupervisorStartReplyEncodeAcceptedExactJSON(t *testing.T) {
 // shape of a rejected reply: schemaVersion 1, one rejected field carrying
 // the message, and no accepted field.
 func TestSupervisorStartReplyEncodeRejectedExactJSON(t *testing.T) {
-	encoded, err := encodeSupervisorStartRejected("boom")
+	encoded, err := encodeRejected("boom")
 	if err != nil {
 		t.Fatalf("encode rejected: %v", err)
 	}
@@ -108,11 +108,11 @@ func TestSupervisorStartReplyEncodeRejectedExactJSON(t *testing.T) {
 // reproduces the original bytes.
 func TestSupervisorStartReplyAcceptedRoundTrip(t *testing.T) {
 	snap := acceptedSnapshotFixture()
-	encoded, err := encodeSupervisorStartAccepted(snap)
+	encoded, err := encodeAccepted(snap)
 	if err != nil {
 		t.Fatalf("encode accepted: %v", err)
 	}
-	reply, err := decodeSupervisorStartReply(encoded)
+	reply, err := decodeReply(encoded)
 	if err != nil {
 		t.Fatalf("decode accepted: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestSupervisorStartReplyAcceptedRoundTrip(t *testing.T) {
 		t.Fatalf("decoded snapshot mismatch:\n got: %+v\nwant: %+v", got, snap)
 	}
 
-	reencoded, err := encodeSupervisorStartAccepted(reply.snapshot)
+	reencoded, err := encodeAccepted(reply.snapshot)
 	if err != nil {
 		t.Fatalf("re-encode accepted: %v", err)
 	}
@@ -136,11 +136,11 @@ func TestSupervisorStartReplyAcceptedRoundTrip(t *testing.T) {
 // decodes it back: the reply reports rejection with the same message, and
 // re-encoding reproduces the original bytes.
 func TestSupervisorStartReplyRejectedRoundTrip(t *testing.T) {
-	encoded, err := encodeSupervisorStartRejected("worker host unavailable")
+	encoded, err := encodeRejected("worker host unavailable")
 	if err != nil {
 		t.Fatalf("encode rejected: %v", err)
 	}
-	reply, err := decodeSupervisorStartReply(encoded)
+	reply, err := decodeReply(encoded)
 	if err != nil {
 		t.Fatalf("decode rejected: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestSupervisorStartReplyRejectedRoundTrip(t *testing.T) {
 		t.Fatalf("reason mismatch: %q", reply.reason)
 	}
 
-	reencoded, err := encodeSupervisorStartRejected(reply.reason)
+	reencoded, err := encodeRejected(reply.reason)
 	if err != nil {
 		t.Fatalf("re-encode rejected: %v", err)
 	}
@@ -176,8 +176,8 @@ func buildReplyDocument(t *testing.T, v any) []byte {
 func replyWireWithAccepted(t *testing.T) []byte {
 	t.Helper()
 	snap := acceptedSnapshotFixture()
-	return buildReplyDocument(t, supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	return buildReplyDocument(t, replyJSON{
+		SchemaVersion: replySchemaVersion,
 		Snapshot:      &snap,
 	})
 }
@@ -206,11 +206,11 @@ func TestSupervisorStartReplyDecodeRejects(t *testing.T) {
 		{"unknown field", withUnknown, "unknown field"},
 		{"trailing document", trailing, "trailing data"},
 		{"invalid utf-8", []byte("{\"rejected\":\"\xff\"}"), "not valid UTF-8"},
-		{"wrong version", buildReplyDocument(t, supervisorStartReplyJSON{SchemaVersion: supervisorStartReplySchemaVersion + 1}), "schemaVersion must be 1, got 2"},
+		{"wrong version", buildReplyDocument(t, replyJSON{SchemaVersion: replySchemaVersion + 1}), "schemaVersion must be 1, got 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartReply(tt.data)
+			_, err := decodeReply(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -228,14 +228,14 @@ func TestSupervisorStartReplyDecodeRejects(t *testing.T) {
 // are covered by TestSupervisorStartReplyDecodeRejectsNullPayloads.
 func TestSupervisorStartReplyDecodeOneOfRule(t *testing.T) {
 	accepted := replyWireWithAccepted(t)
-	rejected := buildReplyDocument(t, supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	rejected := buildReplyDocument(t, replyJSON{
+		SchemaVersion: replySchemaVersion,
 		Reason:        ptrString("boom"),
 	})
 
 	// Neither field: an empty object with only the version.
-	neither := buildReplyDocument(t, supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	neither := buildReplyDocument(t, replyJSON{
+		SchemaVersion: replySchemaVersion,
 	})
 
 	// Both fields: inject a rejected field into the accepted document
@@ -261,7 +261,7 @@ func TestSupervisorStartReplyDecodeOneOfRule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartReply(tt.data)
+			_, err := decodeReply(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -315,7 +315,7 @@ func TestSupervisorStartReplyDecodeRejectsNullPayloads(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartReply(tt.data)
+			_, err := decodeReply(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -340,7 +340,7 @@ func TestSupervisorStartReplyEncodeRejectsBlankRejection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := encodeSupervisorStartRejected(tt.reason)
+			_, err := encodeRejected(tt.reason)
 			if err == nil {
 				t.Fatalf("encode rejected %q succeeded, want error", tt.reason)
 			}
@@ -371,7 +371,7 @@ func TestSupervisorStartReplyDecodeRejectsBlankRejection(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartReply(tt.data)
+			_, err := decodeReply(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -388,8 +388,8 @@ func replyWireWithInvalidSnapshot(t *testing.T, mutate func(*snapshot.Snapshot))
 	t.Helper()
 	snap := acceptedSnapshotFixture()
 	mutate(&snap)
-	return buildReplyDocument(t, supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	return buildReplyDocument(t, replyJSON{
+		SchemaVersion: replySchemaVersion,
 		Snapshot:      &snap,
 	})
 }
@@ -411,7 +411,7 @@ func TestSupervisorStartReplyEncodeSnapshotValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			snap := acceptedSnapshotFixture()
 			tt.mutate(&snap)
-			_, err := encodeSupervisorStartAccepted(snap)
+			_, err := encodeAccepted(snap)
 			if err == nil {
 				t.Fatalf("encode accepted succeeded, want error containing %q", tt.wantErr)
 			}
@@ -434,8 +434,8 @@ func TestSupervisorStartReplyDecodeRejectsBadAcceptedSnapshot(t *testing.T) {
 		if err := snap.Validate(); err != nil {
 			t.Fatalf("running fixture must satisfy Snapshot.Validate: %v", err)
 		}
-		return buildReplyDocument(t, supervisorStartReplyJSON{
-			SchemaVersion: supervisorStartReplySchemaVersion,
+		return buildReplyDocument(t, replyJSON{
+			SchemaVersion: replySchemaVersion,
 			Snapshot:      &snap,
 		})
 	}()
@@ -451,7 +451,7 @@ func TestSupervisorStartReplyDecodeRejectsBadAcceptedSnapshot(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartReply(tt.data)
+			_, err := decodeReply(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -468,7 +468,7 @@ func TestSupervisorStartReplyDecodeRejectsBadAcceptedSnapshot(t *testing.T) {
 func TestSupervisorStartReplyDecodedSnapshotDoesNotAliasInput(t *testing.T) {
 	encoded := replyWireWithAccepted(t)
 
-	reply, err := decodeSupervisorStartReply(encoded)
+	reply, err := decodeReply(encoded)
 	if err != nil {
 		t.Fatalf("decode accepted: %v", err)
 	}
@@ -498,15 +498,15 @@ func TestSupervisorStartReplyDecodedSnapshotDoesNotAliasInput(t *testing.T) {
 // this guards the fixture against silent field-tag drift.
 func TestSupervisorStartReplyWireJSONRoundTripHelper(t *testing.T) {
 	snap := acceptedSnapshotFixture()
-	wire := supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	wire := replyJSON{
+		SchemaVersion: replySchemaVersion,
 		Snapshot:      &snap,
 	}
 	data, err := json.Marshal(wire)
 	if err != nil {
 		t.Fatalf("marshal wire: %v", err)
 	}
-	var back supervisorStartReplyJSON
+	var back replyJSON
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatalf("unmarshal wire: %v", err)
 	}
@@ -518,15 +518,15 @@ func TestSupervisorStartReplyWireJSONRoundTripHelper(t *testing.T) {
 	}
 
 	reason := "boom"
-	wire = supervisorStartReplyJSON{
-		SchemaVersion: supervisorStartReplySchemaVersion,
+	wire = replyJSON{
+		SchemaVersion: replySchemaVersion,
 		Reason:        &reason,
 	}
 	data, err = json.Marshal(wire)
 	if err != nil {
 		t.Fatalf("marshal wire: %v", err)
 	}
-	back = supervisorStartReplyJSON{}
+	back = replyJSON{}
 	if err := json.Unmarshal(data, &back); err != nil {
 		t.Fatalf("unmarshal wire: %v", err)
 	}
@@ -543,7 +543,7 @@ func TestSupervisorStartReplyWireJSONRoundTripHelper(t *testing.T) {
 // fixtures.
 func TestSupervisorStartReplyDecodeExactBytes(t *testing.T) {
 	t.Run("accepted literal", func(t *testing.T) {
-		reply, err := decodeSupervisorStartReply([]byte(acceptedReplyJSON))
+		reply, err := decodeReply([]byte(acceptedReplyJSON))
 		if err != nil {
 			t.Fatalf("decode accepted literal: %v", err)
 		}
@@ -555,7 +555,7 @@ func TestSupervisorStartReplyDecodeExactBytes(t *testing.T) {
 		}
 	})
 	t.Run("rejected literal", func(t *testing.T) {
-		reply, err := decodeSupervisorStartReply([]byte(`{"schemaVersion":1,"rejected":"no"}`))
+		reply, err := decodeReply([]byte(`{"schemaVersion":1,"rejected":"no"}`))
 		if err != nil {
 			t.Fatalf("decode rejected literal: %v", err)
 		}

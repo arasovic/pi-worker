@@ -18,10 +18,10 @@ import (
 // fixture's child ends on a fresh goroutine — the startExchange twin for
 // tests that substitute a concrete preparation stub — and returns the
 // channel that receives the outcome.
-func startExchangeWithPrepare(fx *startExchangeFixture, prepare supervisorStartPrepareFunc) <-chan exchangeOutcome {
+func startExchangeWithPrepare(fx *startExchangeFixture, prepare prepareFunc) <-chan exchangeOutcome {
 	done := make(chan exchangeOutcome, 1)
 	go func() {
-		result, err := receiveSupervisorStartWithPrepare(fx.pipes, prepare)
+		result, err := receiveStartWith(fx.pipes, prepare)
 		done <- exchangeOutcome{result: result, err: err}
 	}()
 	return done
@@ -93,7 +93,7 @@ func TestSupervisorStartExchangePrepareNilWithErrorRejectsCleanly(t *testing.T) 
 	injected := errors.New("injected prepare failure: nothing persisted")
 
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*preparation, error) {
 		return nil, injected
 	})
 
@@ -151,7 +151,7 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 	// Build the real durable preparation on the test goroutine, then arm
 	// the injected prepare to hand it over together with a failure whose
 	// cleanup the handshake must finish.
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepare the real acceptance state: %v", err)
 	}
@@ -164,7 +164,7 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 
 	injected := errors.New("injected post-create prepare failure: roll back")
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*preparation, error) {
 		return prep, injected
 	})
 
@@ -228,7 +228,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 	fx := newStartExchangeFixture(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		t.Fatalf("prepare the real acceptance state: %v", err)
 	}
@@ -244,7 +244,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 
 	injected := errors.New("injected post-create prepare failure: cleanup needed")
 	sendStartRequest(t, fx, req)
-	done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
+	done := startExchangeWithPrepare(fx, func(Request) (*preparation, error) {
 		return prep, injected
 	})
 
@@ -374,7 +374,7 @@ func TestSupervisorStartExchangeRejectionWriteFailurePreservesOriginalCause(t *t
 			t.Fatalf("close starter response read end: %v", err)
 		}
 
-		done := startExchangeWithPrepare(fx, func(Request) (*supervisorPreparation, error) {
+		done := startExchangeWithPrepare(fx, func(Request) (*preparation, error) {
 			return nil, injected
 		})
 		out := waitExchange(t, done)

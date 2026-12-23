@@ -131,7 +131,7 @@ func runSupervisorWorkerDriver(pipes *roleproc.Child, outcomePath, hold string) 
 		os.Exit(supervisorDriverExitCode)
 	}
 
-	result, err := receiveSupervisorStart(pipes)
+	result, err := receiveStart(pipes)
 	if err != nil {
 		exitErr("exchange: %v", err)
 	}
@@ -237,7 +237,7 @@ func TestWorkerHostFlowStarterExitAllowsExecutionToComplete(t *testing.T) {
 	start, _ := captureHandoffStart(t, &proc, &supervisorPID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	handoff, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	handoff, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if err != nil || !handoff.accepted {
 		t.Fatalf("accepted handoff: accepted=%v err=%v", handoff.accepted, err)
 	}
@@ -344,7 +344,7 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	start, _ := captureHandoffStart(t, &proc, &supervisorPID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	handoff, err := startSupervisorHandoffWithProcess(ctx, testExe(t), req, start)
+	handoff, err := starter{start: start}.handoff(ctx, testExe(t), req)
 	if err != nil || !handoff.accepted {
 		t.Fatalf("accepted handoff: accepted=%v err=%v", handoff.accepted, err)
 	}

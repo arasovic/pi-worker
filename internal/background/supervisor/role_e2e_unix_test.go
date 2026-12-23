@@ -52,7 +52,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	result, err := startSupervisorHandoffWithProcess(ctx, bgtest.PiWorker(t), req, start)
+	result, err := starter{start: start}.handoff(ctx, bgtest.PiWorker(t), req)
 	if err != nil {
 		t.Fatalf("accepted handoff against the production binary: %v", err)
 	}

@@ -1,143 +1,49 @@
+// Package supervisor runs one background run in a process of its own. Start is
+// the side of the command that asks for the run, and Serve is the child that
+// owns it.
+//
+// Start sends one Request. The child stores the run, takes its admission
+// tickets and answers. From an accepting answer on, the run belongs to the
+// child, which drives it to a terminal snapshot whether or not anyone listens.
 package supervisor
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// ErrStartRequestTooLarge reports a background start request whose
-// encoded prompts and --data files exceed privateFrameLimit, so the
-// request can never be framed to the supervisor. It is a usage error: the
-// caller can shrink the input or run in the foreground, which has no such
-// limit.
+// ErrRequestTooLarge reports a run whose prompts and --data files do not fit
+// the frame the request travels in. A foreground run has no such limit.
 var ErrRequestTooLarge = errors.New("background start request too large")
 
-// supervisorStartSchemaVersion is the only wire schema version accepted
-// and produced for a supervisor start request.
-const supervisorStartSchemaVersion = 1
-
-// supervisorStartRequest is one accepted run as handed to the supervisor
-// process: everything the supervisor needs to start the run in a private
-// workspace without re-deriving anything from the parent process.
+// Request is one run as handed to a supervisor. It carries everything the
+// supervisor needs, so it derives nothing from the process that started it.
 type Request struct {
 	RunID            string
-	AcceptedAt       time.Time
+	AcceptedAt       time.Time // UTC, the time RunID is named after
 	Workspace        string
 	Tasks            []run.Task
 	Verify           []string
-	ExecutionTimeout time.Duration
+	ExecutionTimeout time.Duration // per worker
 	BackgroundRoot   string
 	AdmissionRoot    string
 	MaxModelWorkers  int
 	Worktree         *worktree.Prepared
 	PiExecutable     string
 	Debug            bool
-	// noTranscript turns off the per-worker Pi session transcript kept in
-	// the run's directory: the zero value, and a starter that predates the
-	// field, keep it.
-	NoTranscript bool
+	NoTranscript     bool // the zero value keeps each worker's transcript
 }
 
-// supervisorStartRequestJSON is the wire shape of a start request. Data
-// content is []byte so encoding/json provides standard base64.
-type supervisorStartRequestJSON struct {
-	SchemaVersion    int           `json:"schemaVersion"`
-	RunID            string        `json:"runId"`
-	AcceptedAt       time.Time     `json:"acceptedAt"`
-	Workspace        string        `json:"workspace"`
-	Tasks            []taskJSON    `json:"tasks"`
-	Verify           []string      `json:"verify,omitempty"`
-	ExecutionTimeout string        `json:"executionTimeout"`
-	BackgroundRoot   string        `json:"backgroundRoot"`
-	AdmissionRoot    string        `json:"admissionRoot"`
-	MaxModelWorkers  int           `json:"maxModelWorkers"`
-	Worktree         *worktreeJSON `json:"worktree,omitempty"`
-	PiExecutable     string        `json:"piExecutable"`
-	Debug            bool          `json:"debug"`
-	NoTranscript     bool          `json:"noTranscript,omitempty"`
-	// RunlogDir is still accepted from an older starter, which named the
-	// records directory here, and ignored: the run's record now lives in
-	// its own directory under BackgroundRoot. The decoder refuses unknown
-	// fields, so the field must stay.
-	RunlogDir string `json:"runlogDir,omitempty"`
-}
-
-// taskJSON keeps the write declaration's Declared flag separate from the
-// paths on the wire, mirroring run.WriteDeclaration.
-type taskJSON struct {
-	Prompt         string         `json:"prompt"`
-	Model          string         `json:"model"`
-	ThinkingLevel  string         `json:"thinkingLevel,omitempty"`
-	WritesDeclared bool           `json:"writesDeclared"`
-	Writes         []string       `json:"writes,omitempty"`
-	Data           []dataFileJSON `json:"data,omitempty"`
-}
-
-// dataFileJSON is one task material file on the wire: encoding/json
-// encodes and decodes Content as standard base64.
-type dataFileJSON struct {
-	Path    string `json:"path"`
-	Content []byte `json:"content"`
-}
-
-// worktreeJSON is the prepared worktree handed along with the request.
-type worktreeJSON struct {
-	Name   string `json:"name"`
-	Path   string `json:"path"`
-	Branch string `json:"branch"`
-	Head   string `json:"head"`
-}
-
-// encodeSupervisorStartRequest validates req and returns its wire JSON.
-func encodeSupervisorStartRequest(req Request) ([]byte, error) {
-	if err := validateSupervisorStartRequest(req); err != nil {
-		return nil, fmt.Errorf("encode supervisor start request: %w", err)
-	}
-	data, err := json.Marshal(req.toJSON())
-	if err != nil {
-		return nil, fmt.Errorf("encode supervisor start request: %w", err)
-	}
-	return data, nil
-}
-
-// decodeSupervisorStartRequest parses exactly one strict JSON document —
-// unknown fields and trailing data are rejected — and validates the
-// reconstructed request. The input must be valid UTF-8.
-func decodeSupervisorStartRequest(data []byte) (Request, error) {
-	if !utf8.Valid(data) {
-		return Request{}, fmt.Errorf("decode supervisor start request: input is not valid UTF-8")
-	}
-	var wire supervisorStartRequestJSON
-	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
-		return Request{}, fmt.Errorf("decode supervisor start request: %w", err)
-	}
-	if wire.SchemaVersion != supervisorStartSchemaVersion {
-		return Request{}, fmt.Errorf("decode supervisor start request: schemaVersion must be %d, got %d", supervisorStartSchemaVersion, wire.SchemaVersion)
-	}
-	req, err := wire.fromJSON()
-	if err != nil {
-		return Request{}, fmt.Errorf("decode supervisor start request: %w", err)
-	}
-	if err := validateSupervisorStartRequest(req); err != nil {
-		return Request{}, fmt.Errorf("decode supervisor start request: %w", err)
-	}
-	return req, nil
-}
-
-// validateSupervisorStartRequest is the single validator shared by encode
-// and decode; it checks the domain struct, never the wire shape.
-func validateSupervisorStartRequest(req Request) error {
+// validateRequest applies to both directions of the wire.
+func validateRequest(req Request) error {
 	if req.AcceptedAt.IsZero() {
 		return fmt.Errorf("acceptedAt is required")
 	}
@@ -165,169 +71,71 @@ func validateSupervisorStartRequest(req Request) error {
 	if req.MaxModelWorkers <= 0 {
 		return fmt.Errorf("maxModelWorkers must be positive, got %d", req.MaxModelWorkers)
 	}
-	if len(req.Tasks) == 0 {
-		return fmt.Errorf("at least one task is required")
-	}
-	if len(req.Tasks) > run.MaxTasks {
-		return fmt.Errorf("at most %d tasks are supported, got %d", run.MaxTasks, len(req.Tasks))
-	}
-	for i, task := range req.Tasks {
-		if task.Model == "" {
-			return fmt.Errorf("task %d: model is required", i+1)
-		}
-		if _, _, ok := pi.SplitModelSelector(task.Model); !ok {
-			return fmt.Errorf("task %d: model must be provider/id with non-empty halves", i+1)
-		}
-		if task.ThinkingLevel != "" {
-			if _, ok := pi.ParseThinkingLevel(string(task.ThinkingLevel)); !ok {
-				return fmt.Errorf("task %d: thinkingLevel is not a valid Pi thinking level", i+1)
-			}
-		}
-		if !utf8.ValidString(task.Prompt) {
-			return fmt.Errorf("task %d: prompt is not valid UTF-8", i+1)
-		}
-		if strings.TrimSpace(task.Prompt) == "" {
-			return fmt.Errorf("task %d: prompt must not be blank", i+1)
-		}
-		if !task.Writes.Declared && len(task.Writes.Paths) > 0 {
-			return fmt.Errorf("task %d: write paths require writesDeclared", i+1)
-		}
-		for _, file := range task.Data {
-			if file.Path == "" {
-				return fmt.Errorf("task %d: data path is required", i+1)
-			}
-		}
-	}
-	if err := run.ValidateWrites(req.Tasks); err != nil {
+	if err := validateTasks(req.Tasks); err != nil {
 		return err
 	}
-	if req.Worktree != nil {
-		if !worktree.ValidName(req.Worktree.Name) {
-			return fmt.Errorf("worktree: invalid name %q", req.Worktree.Name)
+	return validateWorktree(req.Worktree)
+}
+
+func validateTasks(tasks []run.Task) error {
+	if len(tasks) == 0 {
+		return fmt.Errorf("at least one task is required")
+	}
+	if len(tasks) > run.MaxTasks {
+		return fmt.Errorf("at most %d tasks are supported, got %d", run.MaxTasks, len(tasks))
+	}
+	for i, task := range tasks {
+		if err := validateTask(task); err != nil {
+			return fmt.Errorf("task %d: %w", i+1, err)
 		}
-		if want := worktree.BranchFor(req.Worktree.Name); req.Worktree.Branch != want {
-			return fmt.Errorf("worktree: branch must be %s, got %q", want, req.Worktree.Branch)
+	}
+	return run.ValidateWrites(tasks)
+}
+
+func validateTask(task run.Task) error {
+	if task.Model == "" {
+		return fmt.Errorf("model is required")
+	}
+	if _, _, ok := pi.SplitModelSelector(task.Model); !ok {
+		return fmt.Errorf("model must be provider/id with non-empty halves")
+	}
+	if task.ThinkingLevel != "" {
+		if _, ok := pi.ParseThinkingLevel(string(task.ThinkingLevel)); !ok {
+			return fmt.Errorf("thinkingLevel is not a valid Pi thinking level")
 		}
-		if req.Worktree.Path == "" {
-			return fmt.Errorf("worktree: path is required")
-		}
-		if req.Worktree.Head == "" {
-			return fmt.Errorf("worktree: head is required")
+	}
+	if !utf8.ValidString(task.Prompt) {
+		return fmt.Errorf("prompt is not valid UTF-8")
+	}
+	if strings.TrimSpace(task.Prompt) == "" {
+		return fmt.Errorf("prompt must not be blank")
+	}
+	if !task.Writes.Declared && len(task.Writes.Paths) > 0 {
+		return fmt.Errorf("write paths require writesDeclared")
+	}
+	for _, file := range task.Data {
+		if file.Path == "" {
+			return fmt.Errorf("data path is required")
 		}
 	}
 	return nil
 }
 
-// toJSON converts the domain request to its wire shape.
-func (req Request) toJSON() supervisorStartRequestJSON {
-	wire := supervisorStartRequestJSON{
-		SchemaVersion:    supervisorStartSchemaVersion,
-		RunID:            req.RunID,
-		AcceptedAt:       req.AcceptedAt,
-		Workspace:        req.Workspace,
-		Verify:           req.Verify,
-		ExecutionTimeout: req.ExecutionTimeout.String(),
-		BackgroundRoot:   req.BackgroundRoot,
-		AdmissionRoot:    req.AdmissionRoot,
-		MaxModelWorkers:  req.MaxModelWorkers,
-		PiExecutable:     req.PiExecutable,
-		Debug:            req.Debug,
-		NoTranscript:     req.NoTranscript,
-	}
-	if len(req.Tasks) > 0 {
-		wire.Tasks = make([]taskJSON, len(req.Tasks))
-		for i, task := range req.Tasks {
-			wire.Tasks[i] = taskJSON{
-				Prompt:         task.Prompt,
-				Model:          task.Model,
-				ThinkingLevel:  string(task.ThinkingLevel),
-				WritesDeclared: task.Writes.Declared,
-				Writes:         task.Writes.Paths,
-			}
-			if len(task.Data) > 0 {
-				wire.Tasks[i].Data = make([]dataFileJSON, len(task.Data))
-				for j, file := range task.Data {
-					wire.Tasks[i].Data[j] = dataFileJSON{Path: file.Path, Content: file.Content}
-				}
-			}
-		}
-	}
-	if req.Worktree != nil {
-		wire.Worktree = &worktreeJSON{
-			Name:   req.Worktree.Name,
-			Path:   req.Worktree.Path,
-			Branch: req.Worktree.Branch,
-			Head:   req.Worktree.Head,
-		}
-	}
-	return wire
-}
-
-// fromJSON converts the wire shape back to the domain request, cloning
-// every slice, byte slice, and the worktree so the result shares nothing
-// with the decoded wire value.
-func (wire supervisorStartRequestJSON) fromJSON() (Request, error) {
-	d, err := time.ParseDuration(wire.ExecutionTimeout)
-	if err != nil {
-		return Request{}, fmt.Errorf("executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)
-	}
-	req := Request{
-		RunID:            wire.RunID,
-		AcceptedAt:       wire.AcceptedAt,
-		Workspace:        wire.Workspace,
-		Verify:           cloneStrings(wire.Verify),
-		ExecutionTimeout: d,
-		BackgroundRoot:   wire.BackgroundRoot,
-		AdmissionRoot:    wire.AdmissionRoot,
-		MaxModelWorkers:  wire.MaxModelWorkers,
-		PiExecutable:     wire.PiExecutable,
-		Debug:            wire.Debug,
-		NoTranscript:     wire.NoTranscript,
-	}
-	if len(wire.Tasks) > 0 {
-		req.Tasks = make([]run.Task, len(wire.Tasks))
-		for i, task := range wire.Tasks {
-			req.Tasks[i] = run.Task{
-				Prompt:        task.Prompt,
-				Model:         task.Model,
-				ThinkingLevel: pi.ThinkingLevel(task.ThinkingLevel),
-				Writes:        run.WriteDeclaration{Declared: task.WritesDeclared, Paths: cloneStrings(task.Writes)},
-			}
-			if len(task.Data) > 0 {
-				req.Tasks[i].Data = make([]run.DataFile, len(task.Data))
-				for j, file := range task.Data {
-					req.Tasks[i].Data[j] = run.DataFile{Path: file.Path, Content: cloneBytes(file.Content)}
-				}
-			}
-		}
-	}
-	if wire.Worktree != nil {
-		req.Worktree = &worktree.Prepared{
-			Name:   wire.Worktree.Name,
-			Path:   wire.Worktree.Path,
-			Branch: wire.Worktree.Branch,
-			Head:   wire.Worktree.Head,
-		}
-	}
-	return req, nil
-}
-
-// cloneStrings returns a copy of a string slice; nil stays nil.
-func cloneStrings(src []string) []string {
-	if src == nil {
+func validateWorktree(w *worktree.Prepared) error {
+	if w == nil {
 		return nil
 	}
-	out := make([]string, len(src))
-	copy(out, src)
-	return out
-}
-
-// cloneBytes returns a copy of a byte slice; nil stays nil.
-func cloneBytes(src []byte) []byte {
-	if src == nil {
-		return nil
+	if !worktree.ValidName(w.Name) {
+		return fmt.Errorf("worktree: invalid name %q", w.Name)
 	}
-	out := make([]byte, len(src))
-	copy(out, src)
-	return out
+	if want := worktree.BranchFor(w.Name); w.Branch != want {
+		return fmt.Errorf("worktree: branch must be %s, got %q", want, w.Branch)
+	}
+	if w.Path == "" {
+		return fmt.Errorf("worktree: path is required")
+	}
+	if w.Head == "" {
+		return fmt.Errorf("worktree: head is required")
+	}
+	return nil
 }

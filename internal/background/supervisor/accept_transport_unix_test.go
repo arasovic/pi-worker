@@ -56,7 +56,7 @@ func oversizedAcceptedReplyRequest(t *testing.T) (Request, string, string) {
 // running. The oversized valid request can itself exceed pipe capacity.
 func sendStartRequestAsync(t *testing.T, fx *startExchangeFixture, req Request) <-chan error {
 	t.Helper()
-	payload, err := encodeSupervisorStartRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode start request: %v", err)
 	}
@@ -172,8 +172,8 @@ func TestSupervisorStartExchangeAcceptedReplyCloseDiagnosticPreservesAccepted(t 
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	sendStartRequest(t, fx, req)
 
-	done := startExchangeWithPrepare(fx, func(got Request) (*supervisorPreparation, error) {
-		prep, err := prepareSupervisorStart(got)
+	done := startExchangeWithPrepare(fx, func(got Request) (*preparation, error) {
+		prep, err := prepare(got)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +230,7 @@ func TestSupervisorStartExchangeByteCounterCountsOnlyBytesAcceptedByPipe(t *test
 		writer.Close()
 	})
 
-	counter := &supervisorStartByteCounter{w: writer}
+	counter := &byteCounter{w: writer}
 	want := []byte("accepted")
 	n, err := counter.Write(want)
 	if err != nil {

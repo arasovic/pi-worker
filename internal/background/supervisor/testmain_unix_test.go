@@ -80,7 +80,7 @@ func TestMain(m *testing.M) {
 			// a live process. Unset or empty keeps the echo behavior every
 			// earlier role-process test relies on.
 			if hold := os.Getenv(supervisorHandoffChildEnv); hold != "" {
-				result, err := receiveSupervisorStart(pipes)
+				result, err := receiveStart(pipes)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "receiveSupervisorStart: %v\n", err)
 					os.Exit(90)
@@ -155,11 +155,11 @@ func supervisorHandoffChildAcceptedSnapshot(pipes *roleproc.Child) (snapshot.Sna
 	if err != nil {
 		return snapshot.Snapshot{}, fmt.Errorf("read request frame: %w", err)
 	}
-	req, err := decodeSupervisorStartRequest(payload)
+	req, err := decodeRequest(payload)
 	if err != nil {
 		return snapshot.Snapshot{}, fmt.Errorf("decode request frame: %w", err)
 	}
-	prep, err := prepareSupervisorStart(req)
+	prep, err := prepare(req)
 	if err != nil {
 		return snapshot.Snapshot{}, fmt.Errorf("prepare acceptance: %w", err)
 	}
@@ -204,7 +204,7 @@ func runSupervisorHandoffBindMismatchChild(pipes *roleproc.Child, envVar, hold s
 	// Mismatch exactly one Snapshot-represented field. The durable
 	// acceptance on disk is untouched: only the wire copy deviates.
 	snap.Workspace = supervisorHandoffTamperedWorkspace
-	payload, err := encodeSupervisorStartAccepted(snap)
+	payload, err := encodeAccepted(snap)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: encode accepted reply: %v\n", envVar, err)
 		os.Exit(80)
@@ -234,7 +234,7 @@ func runSupervisorHandoffPartialFrameChild(pipes *roleproc.Child, envVar, hold s
 		fmt.Fprintf(os.Stderr, "%s: %v\n", envVar, err)
 		os.Exit(81)
 	}
-	payload, err := encodeSupervisorStartAccepted(snap)
+	payload, err := encodeAccepted(snap)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: encode accepted reply: %v\n", envVar, err)
 		os.Exit(81)

@@ -5,34 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"reflect"
-	"time"
+	"sync"
 
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
-	"github.com/arasovic/pi-worker/internal/run"
-	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// supervisorStartHandoffResult is the outcome of one starter-side
-// supervisor start handoff.
-//
-// accepted reports whether the one reply frame carried an accepted
-// snapshot that was strictly decoded and bound to the sent request and to
-// the exact spawned supervisor child. snapshot is populated exactly when
-// accepted is true. Callers must check accepted before interpreting the
-// returned error, matching the existing child-side start result: an
-// accepted result may still carry a detach diagnostic and proceeds to
-// supervisor scheduling regardless, while a non-accepted result never
-// carries a usable snapshot and the child has been closed and reaped.
-type supervisorStartHandoffResult struct {
-	snapshot snapshot.Snapshot
-	accepted bool
+// maxRejectionReason caps how much of a child's rejection goes into an error.
+const maxRejectionReason = 4096
+
+// Start starts a supervisor from executable and hands it req. A non-nil
+// snapshot means the supervisor accepted the run and owns it, even when an error
+// comes with it. Otherwise the child is gone and nothing of the run is left.
+// Cancelling ctx stops the handshake, not an accepted run.
+func Start(ctx context.Context, executable string, req Request) (accepted *snapshot.Snapshot, err error) {
+	return newStarter().run(ctx, executable, req)
 }
 
-// supervisorChild is the part of a role process the handoff drives.
-type supervisorChild interface {
+// child is the part of a role process the handshake drives.
+type child interface {
 	PID() int
 	Send(payload []byte) error
 	CloseRequest() error
@@ -41,10 +33,9 @@ type supervisorChild interface {
 	Detach() error
 }
 
-// supervisorStartProcessFunc starts the supervisor child.
-type supervisorStartProcessFunc func(executable string, r roleproc.Role) (supervisorChild, error)
+type startFunc func(executable string, r roleproc.Role) (child, error)
 
-func startSupervisorProcess(executable string, r roleproc.Role) (supervisorChild, error) {
+func startProcess(executable string, r roleproc.Role) (child, error) {
 	p, err := roleproc.Start(executable, r)
 	if err != nil {
 		return nil, err // never a nil *Process inside a non-nil interface
@@ -52,424 +43,203 @@ func startSupervisorProcess(executable string, r roleproc.Role) (supervisorChild
 	return p, nil
 }
 
-// startSupervisorHandoff runs the production starter-side half of the
-// one-shot supervisor acceptance handshake.
-func startSupervisorHandoff(ctx context.Context, executable string, req Request) (supervisorStartHandoffResult, error) {
-	return startSupervisorHandoffWithProcess(ctx, executable, req, startSupervisorProcess)
+// starter is the parent's side of the start handshake.
+type starter struct {
+	start startFunc
+	// Test hooks. replyReceived runs when a whole reply is in hand, and
+	// replyBound just before an accepted supervisor is detached.
+	replyReceived func()
+	replyBound    func()
 }
 
-// Start starts a supervisor from executable and hands it req. A non-nil
-// snapshot means the run was accepted, whatever the error says.
-func Start(ctx context.Context, executable string, req Request) (*snapshot.Snapshot, error) {
-	result, err := startSupervisorHandoff(ctx, executable, req)
-	if result.accepted {
-		return &result.snapshot, err
+func newStarter() starter { return starter{start: startProcess} }
+
+func (s starter) run(ctx context.Context, executable string, req Request) (*snapshot.Snapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	return nil, err
+	payload, err := requestFrame(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("start supervisor handoff: %w", err)
+	}
+	proc, err := s.start(executable, roleproc.Supervisor)
+	if err != nil {
+		return nil, fmt.Errorf("start supervisor handoff: start role process: %w", err)
+	}
+	h := &handshake{child: proc, pid: proc.PID(), req: req}
+
+	if err := h.send(ctx, payload); err != nil {
+		return nil, joinErrors(err, h.kill())
+	}
+	frame, err := h.receive(ctx)
+	if err != nil {
+		return nil, h.abandon(err)
+	}
+	// A whole reply decides the start. The caller applies a later cancellation
+	// to the accepted run.
+	if s.replyReceived != nil {
+		s.replyReceived()
+	}
+	answer, err := decodeReply(frame)
+	if err != nil {
+		return nil, h.abandon(fmt.Errorf("start supervisor handoff: decode reply frame: %w", err))
+	}
+	if !answer.accepted() {
+		// The child rolled back before it answered, so there is no snapshot
+		// to discard.
+		err := fmt.Errorf("start supervisor handoff: supervisor rejected the start request: %s",
+			pi.TruncateUTF8(answer.reason, maxRejectionReason))
+		return nil, joinErrors(err, h.kill(), h.requestDiag)
+	}
+	if err := h.bind(payload, answer.snapshot); err != nil {
+		return nil, h.abandon(err)
+	}
+	if s.replyBound != nil {
+		s.replyBound()
+	}
+	return &answer.snapshot, h.detach()
 }
 
-// supervisorStartCancelPhase names one cancellation linearization point
-// of the starter-side handoff. The phase exists only for the private test
-// probe below; production code never branches on it.
-type supervisorStartCancelPhase int
+// requestFrame encodes req. One too large to deliver is refused here, before any
+// process exists.
+func requestFrame(req Request) ([]byte, error) {
+	payload, err := encodeRequest(req)
+	if err != nil {
+		return nil, fmt.Errorf("start supervisor handoff: encode request: %w", err)
+	}
+	if len(payload) > roleproc.FrameLimit {
+		return nil, fmt.Errorf(
+			"%w: the run's prompts and --data files encode to %d bytes, above the %d MiB limit for background runs; shrink the input or run without --background",
+			ErrRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
+	}
+	return payload, nil
+}
 
-const (
-	// supervisorStartCancelBeforeDecode fires after one complete reply
-	// frame has been received and immediately before strict decoding
-	// begins. Acceptance is already inevitable at this point: the frame is
-	// in hand, so a cancellation observed here never closes the child or
-	// rolls the run back — the frame is decoded, bound, and the accepted
-	// supervisor is detached, and the caller cancels the accepted run
-	// through its normal cancel path.
-	supervisorStartCancelBeforeDecode supervisorStartCancelPhase = iota
+// handshake is one start in progress. Its own goroutine is the only one that
+// ends the child. Each blocking Send or Receive runs on another, which closing
+// the child releases.
+type handshake struct {
+	child child
+	pid   int
+	req   Request
+	calls sync.WaitGroup // Send and Receive calls in flight
+	// requestDiag is a failed close of the request pipe. It decides nothing and
+	// joins whatever error is returned.
+	requestDiag error
+}
 
-	// supervisorStartCancelAfterBind fires after the accepted reply has
-	// been strictly decoded and fully bound to the request and to the
-	// exact spawned supervisor PID, immediately before Detach. Acceptance
-	// is already committed at this point, so a cancellation observed here
-	// is ignored: the supervisor is detached and the handoff reports
-	// accepted with no error.
-	supervisorStartCancelAfterBind
-)
+// send writes the request and closes the request pipe.
+func (h *handshake) send(ctx context.Context, payload []byte) error {
+	sent := make(chan error, 1)
+	h.calls.Go(func() { sent <- h.child.Send(payload) })
+	select {
+	case err := <-sent:
+		if err != nil {
+			return fmt.Errorf("start supervisor handoff: send request frame: %w", err)
+		}
+	case <-ctx.Done():
+		return fmt.Errorf("start supervisor handoff: %w", ctx.Err())
+	}
+	// The child answers without waiting for the end of the request pipe.
+	if err := h.child.CloseRequest(); err != nil {
+		h.requestDiag = fmt.Errorf("start supervisor handoff: close request writer: %w", err)
+	}
+	return nil
+}
 
-// supervisorStartCancelProbe is a private test seam invoked at the two
-// cancellation linearization points above. Production leaves it nil;
-// tests replace it to fire handshake cancellation — or to sabotage the
-// imminent Detach — at exactly those points, and restore it afterwards.
-var supervisorStartCancelProbe func(supervisorStartCancelPhase)
-
-// receiveOutcome is one return of the reply-read worker: the frame
-// Receive produced, or the error it failed with.
-type receiveOutcome struct {
+type received struct {
 	frame []byte
 	err   error
 }
 
-// awaitSupervisorStartReply waits for the one reply the receive worker
-// delivers, honoring ctx. A complete frame outranks a cancellation that is
-// already ready or becomes ready: once the parent holds a complete reply
-// frame, acceptance wins, so the worker's outcome is preferred even after
-// ctx.Done closed. It returns the frame when the worker delivered one,
-// cancelled=true when the context ended with no reply frame, or the
-// receive error.
+// receive returns the one reply frame.
+func (h *handshake) receive(ctx context.Context) ([]byte, error) {
+	done := make(chan received, 1)
+	h.calls.Go(func() {
+		frame, err := h.child.Receive()
+		done <- received{frame, err}
+	})
+	frame, cancelled, err := awaitReply(ctx, done)
+	switch {
+	case cancelled:
+		return nil, fmt.Errorf("start supervisor handoff: %w", ctx.Err())
+	case err != nil:
+		return nil, fmt.Errorf("start supervisor handoff: read reply frame: %w", err)
+	}
+	return frame, nil
+}
+
+// awaitReply waits for the reply or the end of ctx. A reply that is already
+// there wins, because the run it accepts is already stored.
 //
-// ponytail: the ceiling of this fix is the window where the reply bytes are
-// on the wire but Receive has not yet returned when the kill fires: a
-// cancel in that window still reports a refused start. The upgrade is the
-// child waiting for an acknowledgement from the parent before it schedules
-// any work.
-func awaitSupervisorStartReply(ctx context.Context, done <-chan receiveOutcome) (frame []byte, cancelled bool, readErr error) {
+// ponytail: a cancellation between the child's write and the end of Receive
+// still reads as a refused start. Closing that window takes an acknowledgement
+// from this side before the child schedules work.
+func awaitReply(ctx context.Context, done <-chan received) (frame []byte, cancelled bool, err error) {
 	select {
-	case outcome := <-done:
-		if outcome.err != nil {
-			return nil, false, outcome.err
-		}
-		return outcome.frame, false, nil
+	case got := <-done:
+		return got.frame, false, got.err
 	case <-ctx.Done():
-		// The select above may have chosen the cancellation while a
-		// complete reply frame was already waiting. Take one non-blocking
-		// look before treating this as a cancelled start: a frame that
-		// arrived without error continues to the decode path exactly as if
-		// the first case had won.
+		// Both may have been ready.
 		select {
-		case outcome := <-done:
-			if outcome.err != nil {
-				return nil, false, outcome.err
-			}
-			return outcome.frame, false, nil
+		case got := <-done:
+			return got.frame, false, got.err
 		default:
 			return nil, true, nil
 		}
 	}
 }
 
-// startSupervisorHandoffWithProcess runs the whole starter-side half of
-// the one-shot supervisor acceptance handshake. It encodes and validates
-// the request before any process exists, starts exactly one roleSupervisor
-// child with only the hidden role token in argv, sends exactly one bounded
-// request frame, closes the starter request writer, reads exactly one
-// bounded reply frame, decodes it strictly, and binds an accepted reply to
-// the request — run id, accepted time (which also stamps the initial
-// snapshot update time), workspace, worktree, worker order/projections,
-// and execution timeout — and to the exact spawned supervisor PID. An
-// encoded request larger than the private frame limit is rejected with
-// ErrStartRequestTooLarge before any context check and before any
-// process exists. A structurally valid
-// snapshot for another request is a protocol failure, never an
-// acceptance. On acceptance the child is detached; on every other outcome
-// it is closed and reaped. All primary and cleanup errors are preserved
-// with errors.Join, and a failed close of the starter request writer
-// after a successful send is a preserved diagnostic, never a decision:
-// the one reply is still read, decoded, and bound, the diagnostic joins
-// every later non-accepted error and the accepted return, and an accepted
-// result detaches the supervisor and is never closed because of it.
-//
-// Cancellation and deadlines are respected without ever racing Detach
-// against Send, Receive, or Close: the calling goroutine is the only
-// actor that performs terminal actions, each blocking Send or Receive
-// runs on its own worker goroutine, and Close — which roleProcess is
-// designed to run against a blocked Send or Receive — always finishes
-// before the worker is drained. Detach runs only after every worker has
-// returned, so it races nothing.
-//
-// The acceptance linearization for cancellation is: cancellation observed
-// before process creation or while a Send or Receive is in flight with no
-// complete reply frame yet in hand always closes and reaps the child and
-// reports non-accepted. Once a complete reply frame has arrived, the
-// handshake is committed: a complete valid accepted reply is decoded and
-// bound, acceptance wins over any later cancellation, and the child is
-// detached; the caller then cancels the accepted run through its normal
-// path. A complete rejection returns
-// accepted=false with a bounded rejection error and closes and reaps the
-// child. After a complete valid accepted reply, Detach is always called;
-// a detach diagnostic returns accepted=true with the accepted snapshot
-// and the diagnostic, and never rolls back or kills the accepted
-// supervisor.
-func startSupervisorHandoffWithProcess(ctx context.Context, executable string, req Request, start supervisorStartProcessFunc) (result supervisorStartHandoffResult, err error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	// Phase 1 — encode (and therefore validate) the request before any
-	// process or pipe is created. The encoded bytes are the authoritative
-	// wire form: the child decodes exactly these bytes, so the accepted
-	// reply is later bound against a re-decode of the same payload rather
-	// than against in-memory slice shapes.
-	payload, encodeErr := encodeSupervisorStartRequest(req)
-	if encodeErr != nil {
-		return supervisorStartHandoffResult{}, fmt.Errorf("start supervisor handoff: encode request: %w", encodeErr)
-	}
-
-	// The encoded payload is exactly the frame the child would receive,
-	// so a request larger than the private frame limit is rejected here —
-	// before any context check and before any process or pipe exists. No
-	// child may be spawned for a request the frame protocol could never
-	// deliver and the child-side read would refuse.
-	if len(payload) > roleproc.FrameLimit {
-		return supervisorStartHandoffResult{}, fmt.Errorf(
-			"%w: the run's prompts and --data files encode to %d bytes, above the %d MiB limit for background runs; shrink the input or run without --background",
-			ErrRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
-	}
-
-	// Cancellation before process creation leaves nothing to clean up.
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return supervisorStartHandoffResult{}, fmt.Errorf("start supervisor handoff: %w", ctxErr)
-	}
-
-	// Phase 2 — start exactly one roleSupervisor child. The child sees
-	// only the hidden role token in argv and inherits the parent
-	// environment; the request travels exclusively over the request pipe.
-	proc, startErr := start(executable, roleproc.Supervisor)
-	if startErr != nil {
-		return supervisorStartHandoffResult{}, fmt.Errorf("start supervisor handoff: start role process: %w", startErr)
-	}
-	supervisorPID := proc.PID()
-
-	// Phase 3 — send exactly one request frame. The send runs on a worker
-	// goroutine so a child that never reads cannot stall cancellation.
-	sendDone := make(chan error, 1)
-	go func() { sendDone <- proc.Send(payload) }()
-	select {
-	case sendErr := <-sendDone:
-		if sendErr != nil {
-			closeErr := proc.Close()
-			return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-				fmt.Errorf("start supervisor handoff: send request frame: %w", sendErr), closeErr)
-		}
-	case <-ctx.Done():
-		// Close kills and reaps the child first, which unblocks the
-		// blocked write; only then drain the worker. The worker error is
-		// an artifact of this cleanup, so it is not joined.
-		closeErr := proc.Close()
-		<-sendDone
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: %w", ctx.Err()), closeErr)
-	}
-
-	// Phase 4 — close the starter request writer. The exchange child
-	// answers one reply without ever waiting for starter EOF; the close
-	// simply finishes the one-request protocol. A close failure after a
-	// successful send is a preserved diagnostic, never a decision: the
-	// handshake still reads, decodes, and binds the one reply, and the
-	// diagnostic joins every later outcome, accepted or not.
-	var closeRequestDiag error
-	if closeReqErr := proc.CloseRequest(); closeReqErr != nil {
-		closeRequestDiag = fmt.Errorf("start supervisor handoff: close request writer: %w", closeReqErr)
-	}
-
-	// Phase 5 — read exactly one reply frame. The receive runs on a
-	// worker goroutine so a child that never replies cannot stall
-	// cancellation. A cancellation and a complete reply frame can be
-	// ready at the same time; once the parent holds a complete frame,
-	// acceptance wins, and a cancellation that raced it is left to the
-	// caller as a cancel of the accepted run.
-	receiveDone := make(chan receiveOutcome, 1)
-	go func() {
-		frame, readErr := proc.Receive()
-		receiveDone <- receiveOutcome{frame: frame, err: readErr}
-	}()
-	frame, cancelled, readErr := awaitSupervisorStartReply(ctx, receiveDone)
-	if cancelled {
-		closeErr := proc.Close()
-		<-receiveDone
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: %w", ctx.Err()), closeErr, closeRequestDiag,
-			discardUnacceptedStartSnapshot(req))
-	}
-	if readErr != nil {
-		closeErr := proc.Close()
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: read reply frame: %w", readErr), closeErr, closeRequestDiag,
-			discardUnacceptedStartSnapshot(req))
-	}
-
-	// Phase 6 — the cancellation linearization point: one complete reply
-	// frame is in hand, so acceptance wins from here on. The probe still
-	// fires at this point so a probe-fired cancellation deterministically
-	// lands after the frame arrived, but a cancellation observed here is
-	// not consulted: decoding and binding proceed and the accepted run is
-	// cancelled by the caller through its normal path.
-	if supervisorStartCancelProbe != nil {
-		supervisorStartCancelProbe(supervisorStartCancelBeforeDecode)
-	}
-
-	// Phase 7 — strict decode. Once decoding begins, cancellation can no
-	// longer act: acceptance wins from here on.
-	reply, decodeErr := decodeSupervisorStartReply(frame)
-	if decodeErr != nil {
-		closeErr := proc.Close()
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: decode reply frame: %w", decodeErr), closeErr, closeRequestDiag,
-			discardUnacceptedStartSnapshot(req))
-	}
-
-	// A complete rejection is a decided non-accepted answer: the child
-	// already rolled back its own durable state before replying. Return
-	// accepted=false with the bounded rejection reason, and close and reap
-	// the child.
-	if !reply.accepted() {
-		rejectErr := fmt.Errorf("start supervisor handoff: supervisor rejected the start request: %s",
-			pi.TruncateUTF8(reply.reason, maxSupervisorStartRejectionReason))
-		closeErr := proc.Close()
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(rejectErr, closeErr, closeRequestDiag)
-	}
-
-	// Phase 8 — bind the accepted reply to the request that was actually
-	// sent (the re-decode of the payload is byte-identical to the request
-	// the child decoded) and to the exact spawned supervisor PID.
-	expected, rebindErr := decodeSupervisorStartRequest(payload)
-	if rebindErr != nil {
-		closeErr := proc.Close()
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: rebind request: %w", rebindErr), closeErr, closeRequestDiag,
-			discardUnacceptedStartSnapshot(req))
-	}
-	if bindErr := bindSupervisorStartAccepted(expected, reply.snapshot, supervisorPID); bindErr != nil {
-		closeErr := proc.Close()
-		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(
-			fmt.Errorf("start supervisor handoff: bind accepted reply: %w", bindErr), closeErr, closeRequestDiag,
-			discardUnacceptedStartSnapshot(req))
-	}
-
-	// Phase 9 — the reply is fully decoded and bound: acceptance is
-	// committed. No worker is in flight, so Detach races nothing, and no
-	// later cancellation is consulted: acceptance wins.
-	result = supervisorStartHandoffResult{snapshot: reply.snapshot, accepted: true}
-	if supervisorStartCancelProbe != nil {
-		supervisorStartCancelProbe(supervisorStartCancelAfterBind)
-	}
-	// Acceptance is committed: the supervisor is detached exactly as
-	// usual. Neither a close-request diagnostic nor a detach diagnostic
-	// rolls the acceptance back, kills the supervisor, or triggers
-	// Close; both join the accepted return.
-	detachErr := proc.Detach()
-	if closeRequestDiag != nil || detachErr != nil {
-		var detachDiag error
-		if detachErr != nil {
-			detachDiag = fmt.Errorf("start supervisor handoff: detach accepted supervisor: %w", detachErr)
-		}
-		return result, joinSupervisorStartErrors(closeRequestDiag, detachDiag)
-	}
-	return result, nil
+// kill ends the child and waits for the calls its pipes were blocking.
+func (h *handshake) kill() error {
+	err := h.child.Close()
+	h.calls.Wait()
+	return err
 }
 
-// discardUnacceptedStartSnapshot removes the durable snapshot the child
-// may have written for a request whose reply the starter never accepted.
-// The child writes the snapshot before its accepted reply, so a starter
-// that gives up after sending the request frame — cancellation or deadline
-// before a complete reply frame arrives, read error, decode error, or bind
-// error — must roll the orphaned snapshot back itself; the admission
-// tickets need no such recovery because Gate.Reconcile reaps tickets whose
-// owner, the now-reaped child, is gone. A run directory that does not
-// exist is not an error; any other failure is returned so the caller can
-// join it into the handoff error. The decided rejection branch and every
-// accepted return are never passed here: the child already rolled back its
-// own state before rejecting, and acceptance is never rolled back.
-func discardUnacceptedStartSnapshot(req Request) error {
-	store, err := snapshot.NewStore(req.BackgroundRoot)
+// abandon ends a start that got no usable answer. The child may have stored the
+// run before it answered, so the snapshot is removed once the child is gone. The
+// admission gate reaps the tickets of a dead owner.
+func (h *handshake) abandon(cause error) error {
+	closeErr := h.kill()
+	return joinErrors(cause, closeErr, h.requestDiag, discardSnapshot(h.req))
+}
+
+// bind requires snap to answer the request that was sent.
+func (h *handshake) bind(payload []byte, snap snapshot.Snapshot) error {
+	sent, err := decodeRequest(payload)
 	if err != nil {
-		return fmt.Errorf("start supervisor handoff: roll back unaccepted snapshot: %w", err)
+		return fmt.Errorf("start supervisor handoff: rebind request: %w", err)
 	}
-	if err := store.Remove(req.RunID); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("start supervisor handoff: roll back unaccepted snapshot: %w", err)
+	if err := bindAccepted(sent, snap, h.pid); err != nil {
+		return fmt.Errorf("start supervisor handoff: bind accepted reply: %w", err)
 	}
 	return nil
 }
 
-// bindSupervisorStartAccepted verifies that an accepted reply snapshot is
-// bound to exactly the request the starter sent — run id, accepted time,
-// the initial snapshot update time stamped from that same accepted
-// instant, workspace, worktree, worker order and task projections, and
-// execution timeout — and to the exact spawned supervisor PID. Every
-// mismatch is reported; any mismatch is a protocol failure and the
-// handoff must not accept the supervisor.
-func bindSupervisorStartAccepted(req Request, snap snapshot.Snapshot, supervisorPID int) error {
-	var errs []error
-
-	if snap.RunID != req.RunID {
-		errs = append(errs, fmt.Errorf("runId %q does not match request runId %q", snap.RunID, req.RunID))
+// detach lets the accepted supervisor run on. A failure here is only reported.
+func (h *handshake) detach() error {
+	h.calls.Wait() // Detach allows no Send or Receive in flight
+	err := h.child.Detach()
+	if err != nil {
+		err = fmt.Errorf("start supervisor handoff: detach accepted supervisor: %w", err)
 	}
+	return joinErrors(h.requestDiag, err)
+}
 
-	// snapshot.New normalizes the accepted time to UTC truncated to whole
-	// seconds before building the snapshot and stamps the initial
-	// snapshot's UpdatedAt with that same instant, so binding compares
-	// the normalized whole-second UTC time on both stamps.
-	wantAcceptedAt := req.AcceptedAt.UTC().Truncate(time.Second)
-	if !snap.AcceptedAt.Equal(wantAcceptedAt) {
-		errs = append(errs, fmt.Errorf("acceptedAt %s does not match request acceptedAt %s",
-			snap.AcceptedAt.Format(time.RFC3339), wantAcceptedAt.Format(time.RFC3339)))
-	}
-	if !snap.UpdatedAt.Equal(wantAcceptedAt) {
-		errs = append(errs, fmt.Errorf("updatedAt %s does not match the initial accepted time %s",
-			snap.UpdatedAt.Format(time.RFC3339), wantAcceptedAt.Format(time.RFC3339)))
-	}
-
-	if snap.Workspace != req.Workspace {
-		errs = append(errs, fmt.Errorf("workspace %q does not match request workspace %q", snap.Workspace, req.Workspace))
-	}
-
-	if !equalWorktree(req.Worktree, snap.Worktree) {
-		errs = append(errs, errors.New("worktree does not match the request worktree"))
-	}
-
-	projected := run.ProjectTasks(req.Tasks)
-	if len(snap.Workers) != len(req.Tasks) {
-		errs = append(errs, fmt.Errorf("snapshot carries %d workers for %d tasks", len(snap.Workers), len(req.Tasks)))
-	} else {
-		wantTimeout := req.ExecutionTimeout.String()
-		for i := range req.Tasks {
-			worker := snap.Workers[i]
-			// The snapshot crossed the wire, whose omitempty shape cannot
-			// express an empty non-nil Writes or Data slice, while
-			// ProjectTasks builds an empty non-nil Data slice; normalize
-			// both sides to nil so the comparison runs at the fidelity the
-			// wire can express.
-			if !reflect.DeepEqual(normalizeProjectionEmpties(worker.Task), normalizeProjectionEmpties(projected[i])) {
-				errs = append(errs, fmt.Errorf("worker %d task projection does not match task %d", i+1, i+1))
-			}
-			if worker.ExecutionTimeout != wantTimeout {
-				errs = append(errs, fmt.Errorf("worker %d executionTimeout %q does not match request executionTimeout %q",
-					i+1, worker.ExecutionTimeout, wantTimeout))
-			}
+func discardSnapshot(req Request) error {
+	store, err := snapshot.NewStore(req.BackgroundRoot)
+	if err == nil {
+		err = store.Remove(req.RunID)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
 	}
-
-	if snap.Supervisor.PID != supervisorPID {
-		errs = append(errs, fmt.Errorf("snapshot supervisor pid %d does not match the spawned supervisor pid %d",
-			snap.Supervisor.PID, supervisorPID))
+	if err != nil {
+		return fmt.Errorf("start supervisor handoff: roll back unaccepted snapshot: %w", err)
 	}
-
-	return errors.Join(errs...)
+	return nil
 }
-
-// normalizeProjectionEmpties returns a copy of the task projection with
-// every empty Writes and Data slice set to nil, mirroring how the wire's
-// omitempty shape decodes.
-func normalizeProjectionEmpties(t run.TaskProjection) run.TaskProjection {
-	if len(t.Writes) == 0 {
-		t.Writes = nil
-	}
-	if len(t.Data) == 0 {
-		t.Data = nil
-	}
-	return t
-}
-
-// equalWorktree reports whether two optional prepared worktrees are
-// identical, including equal nil-ness.
-func equalWorktree(a, b *worktree.Prepared) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
-// maxSupervisorStartRejectionReason caps the rejection reason text the
-// starter embeds in its returned error. The child answers with exactly
-// one bounded frame, but the rejection reason itself may describe
-// arbitrary prepare failures, so the returned error stays bounded
-// regardless.
-const maxSupervisorStartRejectionReason = 4096

@@ -70,9 +70,9 @@ func minimalStartRequest() Request {
 
 // minimalStartRequestJSON is the wire shape of minimalStartRequest, built
 // as a struct so decode-failure fixtures never resort to string surgery.
-func minimalStartRequestJSON() supervisorStartRequestJSON {
-	return supervisorStartRequestJSON{
-		SchemaVersion:    supervisorStartSchemaVersion,
+func minimalStartRequestJSON() requestJSON {
+	return requestJSON{
+		SchemaVersion:    requestSchemaVersion,
 		RunID:            "20250102T101112Z-4242",
 		AcceptedAt:       time.Date(2025, 1, 2, 10, 11, 12, 0, time.UTC),
 		Workspace:        "ws",
@@ -103,7 +103,7 @@ func mustMarshalJSON(t *testing.T, v any) []byte {
 // shape of the smallest valid request, including the duration carried as
 // a string.
 func TestSupervisorStartRequestEncodeMinimalExactJSON(t *testing.T) {
-	encoded, err := encodeSupervisorStartRequest(minimalStartRequest())
+	encoded, err := encodeRequest(minimalStartRequest())
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -125,11 +125,11 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 	}
 	req.Tasks[0].Prompt = big
 
-	encoded, err := encodeSupervisorStartRequest(req)
+	encoded, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	back, err := decodeSupervisorStartRequest(encoded)
+	back, err := decodeRequest(encoded)
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 	}
 
 	// Re-encoding the decoded request reproduces the same bytes.
-	reencoded, err := encodeSupervisorStartRequest(back)
+	reencoded, err := encodeRequest(back)
 	if err != nil {
 		t.Fatalf("re-encode: %v", err)
 	}
@@ -210,7 +210,7 @@ func TestSupervisorStartRequestRoundTrip(t *testing.T) {
 // directory in runlogDir — even a relative one — decodes, and that the field
 // changes nothing: the run's record is written into its own directory.
 func TestSupervisorStartRequestDecodesAnOlderStartersRunlogDir(t *testing.T) {
-	want, err := decodeSupervisorStartRequest(mustMarshalJSON(t, minimalStartRequestJSON()))
+	want, err := decodeRequest(mustMarshalJSON(t, minimalStartRequestJSON()))
 	if err != nil {
 		t.Fatalf("decode without runlogDir: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestSupervisorStartRequestDecodesAnOlderStartersRunlogDir(t *testing.T) {
 			t.Fatalf("unmarshal frame: %v", err)
 		}
 		older["runlogDir"] = dir
-		got, err := decodeSupervisorStartRequest(mustMarshalJSON(t, older))
+		got, err := decodeRequest(mustMarshalJSON(t, older))
 		if err != nil {
 			t.Fatalf("decode with runlogDir %q: %v", dir, err)
 		}
@@ -247,7 +247,7 @@ func TestSupervisorStartRequestDecodeRejects(t *testing.T) {
 	withUnknown := mustMarshalJSON(t, doc)
 
 	wrongVersion := minimalStartRequestJSON()
-	wrongVersion.SchemaVersion = supervisorStartSchemaVersion + 1
+	wrongVersion.SchemaVersion = requestSchemaVersion + 1
 
 	trailing := append(append([]byte(nil), valid...), ' ', '{', '}')
 
@@ -268,7 +268,7 @@ func TestSupervisorStartRequestDecodeRejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := decodeSupervisorStartRequest(tt.data)
+			_, err := decodeRequest(tt.data)
 			if err == nil {
 				t.Fatalf("decode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -324,7 +324,7 @@ func TestSupervisorStartRequestEncodeValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := validStartRequest()
 			tt.mutate(&req)
-			_, err := encodeSupervisorStartRequest(req)
+			_, err := encodeRequest(req)
 			if err == nil {
 				t.Fatalf("encode succeeded, want error containing %q", tt.wantErr)
 			}
@@ -370,7 +370,7 @@ func TestSupervisorStartRequestDecodedOwnsMemory(t *testing.T) {
 // to.
 func TestSupervisorStartRequestEncodedBytesStableAfterMutation(t *testing.T) {
 	req := validStartRequest()
-	encoded, err := encodeSupervisorStartRequest(req)
+	encoded, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
@@ -380,7 +380,7 @@ func TestSupervisorStartRequestEncodedBytesStableAfterMutation(t *testing.T) {
 	req.Tasks[0].Data[0].Content[0] = 0xEE
 	req.Worktree.Name = "changed"
 
-	back, err := decodeSupervisorStartRequest(encoded)
+	back, err := decodeRequest(encoded)
 	if err != nil {
 		t.Fatalf("decode previously encoded bytes: %v", err)
 	}

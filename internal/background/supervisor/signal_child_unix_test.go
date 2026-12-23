@@ -24,13 +24,14 @@ import (
 // inherited role descriptors, because the production dispatch opens its own
 // wrappers for those same fds.
 func runSupervisorDispatchSignalChild() {
-	receiveSupervisorStartFunc = func(*roleproc.Child) (supervisorStartResult, error) {
+	server := newServer(os.Stderr)
+	server.receive = func(*roleproc.Child) (startResult, error) {
 		if err := unix.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			fmt.Fprintf(os.Stderr, "signal own process: %v\n", err)
 			os.Exit(84)
 		}
 		time.Sleep(200 * time.Millisecond)
-		return supervisorStartResult{}, nil
+		return startResult{}, nil
 	}
-	os.Exit(Serve(os.Stderr))
+	os.Exit(server.serve())
 }
