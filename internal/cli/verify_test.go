@@ -55,7 +55,8 @@ func TestCLIVerifyHelperProcess(t *testing.T) {
 }
 
 func TestRunVerifyRejectsShellCharactersAndEmptyValues(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
 	tests := []struct {
 		name  string
 		value string
@@ -77,7 +78,7 @@ func TestRunVerifyRejectsShellCharactersAndEmptyValues(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--verify", test.value, "--task", "x"}, "")
+			code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--verify", test.value, "--task", "x"}, "")
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 			}
@@ -95,8 +96,9 @@ func TestRunVerifyRejectsShellCharactersAndEmptyValues(t *testing.T) {
 }
 
 func TestRunVerifyFlagGivenTwiceIsUsageError(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--verify", "go test ./...", "--verify", "go vet ./...", "--task", "x"}, "")
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--verify", "go test ./...", "--verify", "go vet ./...", "--task", "x"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -109,10 +111,11 @@ func TestRunVerifyFlagGivenTwiceIsUsageError(t *testing.T) {
 }
 
 func TestRunVerifyPassingExitsZeroAndCarriesArgvOnly(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	verify := strings.Join(cliVerifyHelperArgs(t, "0", "0"), " ")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -138,10 +141,11 @@ func TestRunVerifyPassingExitsZeroAndCarriesArgvOnly(t *testing.T) {
 }
 
 func TestRunVerifyPassingHumanPrintsOneShortLine(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	verify := strings.Join(cliVerifyHelperArgs(t, "0", "0"), " ")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -152,10 +156,11 @@ func TestRunVerifyPassingHumanPrintsOneShortLine(t *testing.T) {
 }
 
 func TestRunVerifyFailingExitsSixAndKeepsStatusCompleted(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	verify := strings.Join(cliVerifyHelperArgs(t, "3", "2"), " ")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
 	if code != 6 {
 		t.Fatalf("exit = %d, want 6; stderr = %q", code, stderr)
 	}
@@ -187,10 +192,11 @@ func TestRunVerifyFailingExitsSixAndKeepsStatusCompleted(t *testing.T) {
 }
 
 func TestRunVerifyFailingHumanPrintsExitCodeAndExcerpt(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	verify := strings.Join(cliVerifyHelperArgs(t, "3", "2"), " ")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
 	if code != 6 {
 		t.Fatalf("exit = %d, want 6; stderr = %q", code, stderr)
 	}
@@ -204,12 +210,13 @@ func TestRunVerifyFailingHumanPrintsExitCodeAndExcerpt(t *testing.T) {
 }
 
 func TestRunVerifyFailingHumanPrintsLogPathForTruncatedCapture(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	// 1300 numbered lines exceed the excerpt budget, forcing a truncated
 	// excerpt backed by a full pi-worker-verify-*.log temp file.
 	verify := strings.Join(cliVerifyHelperArgs(t, "3", "1300"), " ")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
 	if code != 6 {
 		t.Fatalf("exit = %d, want 6; stderr = %q", code, stderr)
 	}
@@ -243,9 +250,10 @@ func TestRunVerifyFailingHumanPrintsLogPathForTruncatedCapture(t *testing.T) {
 }
 
 func TestRunWithoutVerifyKeepsJSONFreeOfVerification(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -254,13 +262,14 @@ func TestRunWithoutVerifyKeepsJSONFreeOfVerification(t *testing.T) {
 }
 
 func TestRunVerifyCarriesArgvSplitOnWhitespace(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("ok"))
+	cli.useFakePi(t, backgroundHappyScript("ok"))
 	verify := os.Args[0] + " -test.run=TestCLIVerifyHelperProcess"
 	t.Setenv("PI_WORKER_CLI_VERIFY_HELPER", "1")
 	t.Setenv("PI_WORKER_CLI_VERIFY_EXIT", "0")
 	t.Setenv("PI_WORKER_CLI_VERIFY_LINES", "0")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--verify", verify}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

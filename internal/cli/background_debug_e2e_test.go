@@ -15,9 +15,10 @@ import (
 // that private file, `runs wait --debug` puts them on stderr, and a
 // `runs wait` without --debug prints none of them.
 func TestBackgroundDebugRunIsStreamedByRunsWaitDebug(t *testing.T) {
-	manager, root := setupBackgroundRun(t, slowBackgroundScript("debug answer", time.Second))
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, slowBackgroundScript("debug answer", time.Second))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--debug", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--debug", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background --debug = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -38,7 +39,7 @@ func TestBackgroundDebugRunIsStreamedByRunsWaitDebug(t *testing.T) {
 		t.Fatalf("stderr = %q, want the debug file %s named", stderr, debugLog)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID, "--debug", "--timeout", "90s"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID, "--debug", "--timeout", "90s"}, "")
 	if code != 0 {
 		t.Fatalf("runs wait --debug = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -64,7 +65,7 @@ func TestBackgroundDebugRunIsStreamedByRunsWaitDebug(t *testing.T) {
 		t.Fatalf("debug file mode = %v, want 0600", perm)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID}, "")
 	if code != 0 || strings.Contains(stderr, "[pi-worker +") || strings.Contains(stdout, "[pi-worker +") {
 		t.Fatalf("runs wait without --debug = (%d, %q, %q), want exit 0 and no debug line", code, stdout, stderr)
 	}

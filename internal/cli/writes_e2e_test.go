@@ -55,6 +55,7 @@ func newGitWorkspace(t *testing.T) string {
 }
 
 func TestRunJSONCarriesWritesForDeclaredRun(t *testing.T) {
+	cli := newTestCLI()
 	// Root writes is present exactly when the request carried a write
 	// declaration: the controller tests prove the field's serialized
 	// shape and the existing exact-key assertions prove a declaration-
@@ -63,8 +64,8 @@ func TestRunJSONCarriesWritesForDeclaredRun(t *testing.T) {
 	// yields the clean verdict — a present undeclaredCount of zero —
 	// rather than a skip reason.
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -92,13 +93,14 @@ func TestRunJSONCarriesWritesForDeclaredRun(t *testing.T) {
 }
 
 func TestRunJSONDeclaredEmptyWritesCarriesCleanVerdict(t *testing.T) {
+	cli := newTestCLI()
 	// The declared-empty verdict was only ever asserted at struct level;
 	// the marshaled document a caller actually parses must carry root
 	// writes with the clean verdict when the run declared --writes ""
 	// and changed nothing.
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "", "--json"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -121,6 +123,7 @@ func TestRunJSONDeclaredEmptyWritesCarriesCleanVerdict(t *testing.T) {
 }
 
 func TestRunUndeclaredWriteExitsFourWithViolationOnStderr(t *testing.T) {
+	cli := newTestCLI()
 	// runExitCode is unit-tested with a constructed result, but nothing
 	// drove an actual run whose worker writes an undeclared path and
 	// asserted the process exits 4 with the violation on stderr. The
@@ -132,7 +135,7 @@ func TestRunUndeclaredWriteExitsFourWithViolationOnStderr(t *testing.T) {
 	// workspace — during the prompt RPC, exactly when a real worker's
 	// tools would act.
 	newGitWorkspace(t)
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -149,7 +152,7 @@ func TestRunUndeclaredWriteExitsFourWithViolationOnStderr(t *testing.T) {
 		},
 	}})
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
 	if code != 4 {
 		t.Fatalf("exit = %d, want 4; stderr = %q", code, stderr)
 	}
@@ -162,13 +165,14 @@ func TestRunUndeclaredWriteExitsFourWithViolationOnStderr(t *testing.T) {
 }
 
 func TestRunDeclaredWritesNothingReportsStrayPathAndExitsFour(t *testing.T) {
+	cli := newTestCLI()
 	// --writes "" declares the task writes nothing: the read-only
 	// declaration. A run that then writes a path must report it
 	// undeclared and exit 4 exactly like any other undeclared path — the
 	// declaration is a contract the check holds the run to, not a gap it
 	// skips over.
 	newGitWorkspace(t)
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -185,7 +189,7 @@ func TestRunDeclaredWritesNothingReportsStrayPathAndExitsFour(t *testing.T) {
 		},
 	}})
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", ""}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", ""}, "")
 	if code != 4 {
 		t.Fatalf("exit = %d, want 4; stderr = %q", code, stderr)
 	}
@@ -198,6 +202,7 @@ func TestRunDeclaredWritesNothingReportsStrayPathAndExitsFour(t *testing.T) {
 }
 
 func TestRunUndeclaredWriteJSONCarriesViolation(t *testing.T) {
+	cli := newTestCLI()
 	// The human-mode violation is pinned; the JSON surface is not. A
 	// violation in --json mode must exit 4 with the writes object in
 	// the document carrying the undeclared path, so a caller parsing
@@ -205,7 +210,7 @@ func TestRunUndeclaredWriteJSONCarriesViolation(t *testing.T) {
 	// stderr. Same mechanism as the human test: the fakepi write step
 	// leaves stray.txt in the workspace during the prompt RPC.
 	newGitWorkspace(t)
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -222,7 +227,7 @@ func TestRunUndeclaredWriteJSONCarriesViolation(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
 	if code != 4 {
 		t.Fatalf("exit = %d, want 4; stdout = %q; stderr = %q", code, stdout, stderr)
 	}
@@ -249,6 +254,7 @@ func TestRunUndeclaredWriteJSONCarriesViolation(t *testing.T) {
 }
 
 func TestRunDirtyBeforeStatePrintsMeasuredAndChecked(t *testing.T) {
+	cli := newTestCLI()
 	// A dirty before-state is measured and checked: the untouched dirty
 	// path subtracts out of the manifest, which prints measured-zero,
 	// and the write check answers with a clean verdict. grep-worthy as
@@ -260,8 +266,8 @@ func TestRunDirtyBeforeStatePrintsMeasuredAndChecked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dirt.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write dirt: %v", err)
 	}
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -278,6 +284,7 @@ func TestRunDirtyBeforeStatePrintsMeasuredAndChecked(t *testing.T) {
 }
 
 func TestRunDirtyBeforeStateJSONCarriesCleanVerdict(t *testing.T) {
+	cli := newTestCLI()
 	// The dirty before-state human mode is pinned; the JSON surface is
 	// not. On a dirty tree the manifest is measured, the untouched dirt
 	// subtracts out, and the document must carry the clean verdict — a
@@ -287,8 +294,8 @@ func TestRunDirtyBeforeStateJSONCarriesCleanVerdict(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dirt.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write dirt: %v", err)
 	}
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -308,6 +315,7 @@ func TestRunDirtyBeforeStateJSONCarriesCleanVerdict(t *testing.T) {
 }
 
 func TestRunDeclaredEmptyOnDirtyBeforeStateRunsCheck(t *testing.T) {
+	cli := newTestCLI()
 	// --writes "" declares the task writes nothing. On a workspace
 	// whose before-state was dirty the manifest is still measured — the
 	// untouched dirt subtracts out to zero changes — so the read-only
@@ -321,8 +329,8 @@ func TestRunDeclaredEmptyOnDirtyBeforeStateRunsCheck(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dirt.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write dirt: %v", err)
 	}
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", ""}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", ""}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -339,6 +347,7 @@ func TestRunDeclaredEmptyOnDirtyBeforeStateRunsCheck(t *testing.T) {
 }
 
 func TestRunUndeclaredWriteOnDirtyBeforeStateExitsFour(t *testing.T) {
+	cli := newTestCLI()
 	// The case the whole dirty-before feature exists for, proven end to
 	// end: a dirty before-state is measured, not omitted, so a path the
 	// worker writes that no task declared appears in the manifest and
@@ -351,7 +360,7 @@ func TestRunUndeclaredWriteOnDirtyBeforeStateExitsFour(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "dirt.txt"), []byte("dirty\n"), 0o644); err != nil {
 		t.Fatalf("write dirt: %v", err)
 	}
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -368,7 +377,7 @@ func TestRunUndeclaredWriteOnDirtyBeforeStateExitsFour(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, "")
 	if code != 4 {
 		t.Fatalf("exit = %d, want 4; stdout = %q; stderr = %q", code, stdout, stderr)
 	}
@@ -392,6 +401,7 @@ func TestRunUndeclaredWriteOnDirtyBeforeStateExitsFour(t *testing.T) {
 }
 
 func TestRunDirtyBeforeEntryPrintsClauseOnChangesLine(t *testing.T) {
+	cli := newTestCLI()
 	// A manifest entry whose path was already dirty before the run must
 	// say so on the changes header line: its counts are measured against
 	// the last commit and include the caller's own uncommitted work, so
@@ -403,7 +413,7 @@ func TestRunDirtyBeforeEntryPrintsClauseOnChangesLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("alpha\n"), 0o644); err != nil {
 		t.Fatalf("write file: %v", err)
 	}
-	code, stdout, stderr := runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, func() {
+	code, stdout, stderr := cli.runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt"}, func() {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("alpha\nbeta\n"), 0o644); err != nil {
 			t.Errorf("write file during run: %v", err)
 		}
@@ -428,12 +438,13 @@ func TestRunDirtyBeforeEntryPrintsClauseOnChangesLine(t *testing.T) {
 }
 
 func TestRunCleanBeforeStateChangesLineHasNoClause(t *testing.T) {
+	cli := newTestCLI()
 	// A clean before-state stays byte-for-byte what it always was: no
 	// entry is dirty before the run, so the changes header line carries
 	// the count and the sums with no parenthesised clause. This is the
 	// output that must not move, because most runs are not dirty.
 	dir := newGitWorkspace(t)
-	code, stdout, stderr := runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, func() {
+	code, stdout, stderr := cli.runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, func() {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
 			t.Errorf("write file during run: %v", err)
 		}
@@ -454,6 +465,7 @@ func TestRunCleanBeforeStateChangesLineHasNoClause(t *testing.T) {
 }
 
 func TestRunDirtyBeforeJSONCarriesFieldOnlyOnDirtyEntry(t *testing.T) {
+	cli := newTestCLI()
 	// The JSON contract of the dirty-before marking, driven through the
 	// real CLI entry point: an entry whose path was dirty before the run
 	// carries dirtyBefore true, an entry whose path was not carries no
@@ -467,7 +479,7 @@ func TestRunDirtyBeforeJSONCarriesFieldOnlyOnDirtyEntry(t *testing.T) {
 	// Declare both changed paths so the run exits 0 and the document is
 	// the clean shape this test is about; without the declaration the
 	// stray new.txt would turn it into an exit-4 violation document.
-	code, stdout, stderr := runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt,new.txt", "--json"}, func() {
+	code, stdout, stderr := cli.runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--writes", "file.txt,new.txt", "--json"}, func() {
 		if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("alpha\nbeta\n"), 0o644); err != nil {
 			t.Errorf("write file during run: %v", err)
 		}
@@ -515,6 +527,7 @@ func TestRunDirtyBeforeJSONCarriesFieldOnlyOnDirtyEntry(t *testing.T) {
 }
 
 func TestRunPartialWriteDeclarationExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
+	cli := newTestCLI()
 	// A partial write declaration is a usage error, decided in the same
 	// pass that validates the rest of the argv: the run exits 2 and no
 	// worker starts. The rejection names the task that declared
@@ -522,7 +535,7 @@ func TestRunPartialWriteDeclarationExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
 	// task that will not write takes part — nothing expressible is
 	// lost.
 	newGitWorkspace(t)
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--writes", "file.txt", "--task", "b"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--writes", "file.txt", "--task", "b"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}

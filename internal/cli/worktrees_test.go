@@ -92,6 +92,7 @@ func TestParseWorktreesArgsRejected(t *testing.T) {
 }
 
 func TestWorktreesListHuman(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	bravoPath, _, err := prepareWorktree(context.Background(), repo, "bravo")
 	if err != nil {
@@ -110,9 +111,9 @@ func TestWorktreesListHuman(t *testing.T) {
 	gitRun(t, alphaPath, "add", "file.txt")
 	gitRun(t, alphaPath, "commit", "-q", "-m", "advance alpha")
 	var stdout, stderr bytes.Buffer
-	code := worktreesListCommand(context.Background(), worktreesOptions{command: "list"}, &stdout, &stderr)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
 	if code != 0 {
-		t.Fatalf("worktreesListCommand = %d, want 0; stderr %q", code, stderr.String())
+		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
@@ -140,6 +141,7 @@ func TestWorktreesListHuman(t *testing.T) {
 }
 
 func TestWorktreesListJSON(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	bravoPath, _, err := prepareWorktree(context.Background(), repo, "bravo")
 	if err != nil {
@@ -158,9 +160,9 @@ func TestWorktreesListJSON(t *testing.T) {
 	gitRun(t, alphaPath, "add", "file.txt")
 	gitRun(t, alphaPath, "commit", "-q", "-m", "advance alpha")
 	var stdout, stderr bytes.Buffer
-	code := worktreesListCommand(context.Background(), worktreesOptions{command: "list", json: true}, &stdout, &stderr)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
 	if code != 0 {
-		t.Fatalf("worktreesListCommand = %d, want 0; stderr %q", code, stderr.String())
+		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
 	if stderr.Len() != 0 {
 		t.Fatalf("stderr = %q, want empty", stderr.String())
@@ -212,16 +214,17 @@ func TestWorktreesListJSON(t *testing.T) {
 }
 
 func TestWorktreesListEmpty(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	_ = repo
 	var stdout, stderr bytes.Buffer
-	code := worktreesListCommand(context.Background(), worktreesOptions{command: "list"}, &stdout, &stderr)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
 	if code != 0 || stdout.String() != "no managed worktrees\n" || stderr.Len() != 0 {
 		t.Fatalf("empty human = (%d, %q, %q), want (0, \"no managed worktrees\\n\", \"\")", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = worktreesListCommand(context.Background(), worktreesOptions{command: "list", json: true}, &stdout, &stderr)
+	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
 	if code != 0 || stderr.Len() != 0 {
 		t.Fatalf("empty json = (%d, %q, %q), want exit 0", code, stdout.String(), stderr.String())
 	}
@@ -231,13 +234,14 @@ func TestWorktreesListEmpty(t *testing.T) {
 }
 
 func TestWorktreesListInventoryFailure(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	withWorktreeList(t, func(ctx context.Context, cwd string) ([]worktree.Entry, error) {
+	cli.env.worktrees = func(context.Context, string) ([]worktree.Entry, error) {
 		return nil, os.ErrInvalid
-	})
+	}
 	_ = repo
 	var stdout, stderr bytes.Buffer
-	code := worktreesListCommand(context.Background(), worktreesOptions{command: "list"}, &stdout, &stderr)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
 	if code != 9 {
 		t.Fatalf("inventory failure = %d, want 9; stdout %q stderr %q", code, stdout.String(), stderr.String())
 	}
@@ -250,15 +254,16 @@ func TestWorktreesListInventoryFailure(t *testing.T) {
 }
 
 func TestWorktreesListPreservesSpaces(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspaceAt(t, filepath.Join(t.TempDir(), "repo with spaces")))
 	if _, _, err := prepareWorktree(context.Background(), repo, "spacey"); err != nil {
 		t.Fatalf("prepareWorktree: %v", err)
 	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := worktreesListCommand(context.Background(), worktreesOptions{command: "list", json: true}, &stdout, &stderr)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
 	if code != 0 {
-		t.Fatalf("worktreesListCommand = %d, want 0; stderr %q", code, stderr.String())
+		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
 	var doc struct {
 		Worktrees []struct {
@@ -273,9 +278,9 @@ func TestWorktreesListPreservesSpaces(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = worktreesListCommand(context.Background(), worktreesOptions{command: "list"}, &stdout, &stderr)
+	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
 	if code != 0 {
-		t.Fatalf("human worktreesListCommand = %d, want 0", code)
+		t.Fatalf("human listWorktrees = %d, want 0", code)
 	}
 	if !strings.Contains(stdout.String(), "repo with spaces") {
 		t.Fatalf("human output = %q, want it to contain spaced path", stdout.String())
@@ -283,18 +288,19 @@ func TestWorktreesListPreservesSpaces(t *testing.T) {
 }
 
 func TestWorktreesListDispatchedViaMain(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	if _, _, err := prepareWorktree(context.Background(), repo, "alpha"); err != nil {
 		t.Fatalf("prepareWorktree: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "list"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "list"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("worktrees list = (%d, %q, %q), want exit 0", code, stdout, stderr)
 	}
 	if !strings.Contains(stdout, "NAME") || !strings.Contains(stdout, "alpha") {
 		t.Fatalf("human stdout = %q, want header and alpha", stdout)
 	}
-	code, stdout, stderr = runCLI(t, []string{"worktrees", "list", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"worktrees", "list", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("worktrees list --json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -316,6 +322,7 @@ func TestWorktreesListDispatchedViaMain(t *testing.T) {
 }
 
 func TestWorktreesListUsageErrorsViaMain(t *testing.T) {
+	cli := newTestCLI()
 	for _, args := range [][]string{
 		{"worktrees"},
 		{"worktrees", "prune"},
@@ -325,7 +332,7 @@ func TestWorktreesListUsageErrorsViaMain(t *testing.T) {
 		{"worktrees", "--json", "list"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
 				t.Fatalf("%v = (%d, %q, %q), want exit 2 with pi-worker: on stderr and no stdout", args, code, stdout, stderr)
 			}
@@ -337,11 +344,12 @@ func TestWorktreesListUsageErrorsViaMain(t *testing.T) {
 }
 
 func TestWorktreesListWiredIntoMainWithContext(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	if _, _, err := prepareWorktree(context.Background(), repo, "alpha"); err != nil {
 		t.Fatalf("prepareWorktree: %v", err)
 	}
-	code, stdout, stderr := runCLIWithContext(t, context.Background(), []string{"worktrees", "list", "--json"}, "")
+	code, stdout, stderr := cli.runContext(t, context.Background(), []string{"worktrees", "list", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("mainWithContext worktrees list = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -360,7 +368,8 @@ func TestWorktreesListWiredIntoMainWithContext(t *testing.T) {
 }
 
 func TestMainUsageIncludesWorktreesCommand(t *testing.T) {
-	code, stdout, stderr := runCLI(t, []string{}, "")
+	cli := newTestCLI()
+	code, stdout, stderr := cli.run(t, []string{}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("empty argv = (%d, %q)", code, stdout)
 	}
@@ -373,12 +382,13 @@ func TestMainUsageIncludesWorktreesCommand(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesHuman(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 	if err != nil {
 		t.Fatalf("prepareWorktree: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
 	if code != 0 {
 		t.Fatalf("remove = %d, want 0; stderr %q", code, stderr)
 	}
@@ -401,12 +411,13 @@ func TestWorktreesRemoveYesHuman(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesJSON(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 	if err != nil {
 		t.Fatalf("prepareWorktree: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe", "--yes", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe", "--yes", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("remove --json = %d, want 0; stderr %q", code, stderr)
 	}
@@ -447,6 +458,7 @@ func TestWorktreesRemoveYesJSON(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesSelectedOnly(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	alphaPath, alphaBranch, err := prepareWorktree(context.Background(), repo, "alpha")
 	if err != nil {
@@ -456,7 +468,7 @@ func TestWorktreesRemoveYesSelectedOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare bravo: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "alpha", "--yes"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "alpha", "--yes"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("remove alpha = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -485,12 +497,13 @@ func TestWorktreesRemoveYesSelectedOnly(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesMissing(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	if _, _, err := prepareWorktree(context.Background(), repo, "alpha"); err != nil {
 		t.Fatalf("prepare alpha: %v", err)
 	}
 	before := repoSnapshot(t, repo)
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "ghost", "--yes"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "ghost", "--yes"}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("missing = (%d, %q, %q), want (2, \"\", pi-worker:)", code, stdout, stderr)
 	}
@@ -504,6 +517,7 @@ func TestWorktreesRemoveYesMissing(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesDirty(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	wtPath, _, err := prepareWorktree(context.Background(), repo, "probe")
 	if err != nil {
@@ -513,7 +527,7 @@ func TestWorktreesRemoveYesDirty(t *testing.T) {
 		t.Fatalf("dirty: %v", err)
 	}
 	before := repoSnapshot(t, repo)
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("dirty = (%d, %q, %q), want (2, \"\", pi-worker:)", code, stdout, stderr)
 	}
@@ -532,6 +546,7 @@ func TestWorktreesRemoveYesDirty(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesUnmerged(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	wtPath, _, err := prepareWorktree(context.Background(), repo, "probe")
 	if err != nil {
@@ -543,7 +558,7 @@ func TestWorktreesRemoveYesUnmerged(t *testing.T) {
 	gitRun(t, wtPath, "add", "file.txt")
 	gitRun(t, wtPath, "commit", "-q", "-m", "advance")
 	before := repoSnapshot(t, repo)
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe", "--yes"}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("unmerged = (%d, %q, %q), want (2, \"\", pi-worker:)", code, stdout, stderr)
 	}
@@ -559,17 +574,18 @@ func TestWorktreesRemoveYesUnmerged(t *testing.T) {
 }
 
 func TestWorktreesRemoveYesNoYes(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	if _, _, err := prepareWorktree(context.Background(), repo, "probe"); err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
 	called := false
-	withWorktreeList(t, func(ctx context.Context, cwd string) ([]worktree.Entry, error) {
+	cli.env.worktrees = func(ctx context.Context, cwd string) ([]worktree.Entry, error) {
 		called = true
 		return nil, os.ErrInvalid
-	})
+	}
 	_ = repo
-	code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe"}, "")
 	if called {
 		t.Fatalf("inventory was called without --yes")
 	}
@@ -582,7 +598,7 @@ func TestWorktreesRemoveYesNoYes(t *testing.T) {
 	}
 	// With --json but without --yes, same refusal and no inventory.
 	called = false
-	code, stdout, stderr = runCLI(t, []string{"worktrees", "remove", "probe", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"worktrees", "remove", "probe", "--json"}, "")
 	if called {
 		t.Fatalf("inventory was called without --yes (json)")
 	}
@@ -600,13 +616,14 @@ func TestWorktreesRemoveInteractiveAnswerSuccess(t *testing.T) {
 		{name: "YES", input: "YES\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			cli := newTestCLI()
 			repo := canonicalRepo(t, newGitWorkspace(t))
 			wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 			if err != nil {
 				t.Fatalf("prepareWorktree: %v", err)
 			}
-			withStdinIsTerminal(t, true)
-			code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe"}, tc.input)
+			cli.useTerminal(true)
+			code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe"}, tc.input)
 			if code != 0 {
 				t.Fatalf("remove probe with %q = %d, want 0; stderr %q stdout %q", tc.input, code, stderr, stdout)
 			}
@@ -655,13 +672,14 @@ func TestWorktreesRemoveInteractiveAnswerDecline(t *testing.T) {
 		{name: "unreadable", stdin: failingReader{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			cli := newTestCLI()
 			repo := canonicalRepo(t, newGitWorkspace(t))
 			wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 			if err != nil {
 				t.Fatalf("prepareWorktree: %v", err)
 			}
-			withStdinIsTerminal(t, true)
-			code, stdout, stderr := runCLIReader(t, []string{"worktrees", "remove", "probe"}, tc.stdin)
+			cli.useTerminal(true)
+			code, stdout, stderr := cli.runReader(t, []string{"worktrees", "remove", "probe"}, tc.stdin)
 			if code != 0 {
 				t.Fatalf("decline %s = %d, want 0; stderr %q stdout %q", tc.name, code, stderr, stdout)
 			}
@@ -708,14 +726,15 @@ func (r *worktreeChangingReader) Read(p []byte) (int, error) {
 
 func TestWorktreesRemoveInteractiveSafety(t *testing.T) {
 	t.Run("changed checkout during prompt", func(t *testing.T) {
+		cli := newTestCLI()
 		repo := canonicalRepo(t, newGitWorkspace(t))
 		wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 		if err != nil {
 			t.Fatalf("prepareWorktree: %v", err)
 		}
-		withStdinIsTerminal(t, true)
+		cli.useTerminal(true)
 		reader := &worktreeChangingReader{wtPath: wtPath}
-		code, stdout, stderr := runCLIReader(t, []string{"worktrees", "remove", "probe"}, reader)
+		code, stdout, stderr := cli.runReader(t, []string{"worktrees", "remove", "probe"}, reader)
 		if code != 9 {
 			t.Fatalf("changed checkout = %d, want 9; stdout %q stderr %q", code, stdout, stderr)
 		}
@@ -733,12 +752,13 @@ func TestWorktreesRemoveInteractiveSafety(t *testing.T) {
 		}
 	})
 	t.Run("cancelled while prompt blocked", func(t *testing.T) {
+		cli := newTestCLI()
 		repo := canonicalRepo(t, newGitWorkspace(t))
 		wtPath, branch, err := prepareWorktree(context.Background(), repo, "probe")
 		if err != nil {
 			t.Fatalf("prepareWorktree: %v", err)
 		}
-		withStdinIsTerminal(t, true)
+		cli.useTerminal(true)
 		pr, pw := io.Pipe()
 		t.Cleanup(func() { pw.Close() })
 		question := fmt.Sprintf("remove worktree %q on branch %q at %q? [y/N] ", "probe", branch, wtPath)
@@ -747,7 +767,7 @@ func TestWorktreesRemoveInteractiveSafety(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan int, 1)
 		go func() {
-			done <- mainWithContext(ctx, []string{"worktrees", "remove", "probe"}, pr, &stdout, recorder)
+			done <- cli.execute(ctx, []string{"worktrees", "remove", "probe"}, pr, &stdout, recorder)
 		}()
 		select {
 		case <-recorder.seen:
@@ -778,11 +798,4 @@ func TestWorktreesRemoveInteractiveSafety(t *testing.T) {
 			t.Fatalf("branch %q missing after cancelled prompt", branch)
 		}
 	})
-}
-
-func withWorktreeList(t *testing.T, fn func(context.Context, string) ([]worktree.Entry, error)) {
-	t.Helper()
-	original := worktreeList
-	worktreeList = fn
-	t.Cleanup(func() { worktreeList = original })
 }

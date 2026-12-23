@@ -17,7 +17,8 @@ import (
 // text_end frame carries the numbers — so the path exercised is the path
 // a real run takes, not a fallback.
 func TestRunJSONCarriesWorkerUsageEndToEnd(t *testing.T) {
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli := newTestCLI()
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -36,7 +37,7 @@ func TestRunJSONCarriesWorkerUsageEndToEnd(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -82,7 +83,8 @@ func TestRunJSONCarriesWorkerUsageEndToEnd(t *testing.T) {
 // still carries only the message's numbers. The frame travels the same
 // verbatim path a real Pi warm request's entry_appended frame takes.
 func TestRunJSONCarriesWorkerCacheWarmUsageEndToEnd(t *testing.T) {
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli := newTestCLI()
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -102,7 +104,7 @@ func TestRunJSONCarriesWorkerCacheWarmUsageEndToEnd(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

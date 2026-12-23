@@ -40,7 +40,7 @@ func slowBackgroundScript(finalText string, delayStep time.Duration) *script.Scr
 // that reads the same state the command writes along with the root that state
 // is stored under. The run is not started here; the test starts it, through
 // the command under test.
-func setupBackgroundRun(t *testing.T, s *script.Script) (*background.Manager, string) {
+func (cli *testCLI) setupBackgroundRun(t *testing.T, s *script.Script) (*background.Manager, string) {
 	t.Helper()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("background runs need a platform that can host a role process")
@@ -61,23 +61,19 @@ func setupBackgroundRun(t *testing.T, s *script.Script) (*background.Manager, st
 
 	// The records directory is the Manager's root, as it is in production:
 	// every reader of the records directory sees the runs it starts.
-	withRunlogDir(t, root)
-	originalManager, originalPi, originalRole := newBackgroundManager, backgroundPiExecutable, backgroundRoleExecutable
-	newBackgroundManager = func(string, int) (*background.Manager, error) { return manager, nil }
-	backgroundPiExecutable = fakePiBin
-	backgroundRoleExecutable = roleBin
-	t.Cleanup(func() {
-		newBackgroundManager, backgroundPiExecutable, backgroundRoleExecutable = originalManager, originalPi, originalRole
-	})
+	cli.useRecordsDir(t, root)
+	cli.useManager(manager)
+	cli.env.piExecutable = fakePiBin
+	cli.env.roleExecutable = roleBin
 	return manager, root
 }
 
 // startBackgroundRun starts one background run through the real command and
 // returns the identity the command reported, draining that run on the way
 // out of the test so no run is left running after it.
-func startBackgroundRun(t *testing.T, manager *background.Manager, args ...string) string {
+func (cli *testCLI) startBackgroundRun(t *testing.T, manager *background.Manager, args ...string) string {
 	t.Helper()
-	code, stdout, stderr := runCLI(t, append([]string{"run", "--background", "--json", "--model", "acme/m-1"}, args...), "")
+	code, stdout, stderr := cli.run(t, append([]string{"run", "--background", "--json", "--model", "acme/m-1"}, args...), "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -111,12 +107,13 @@ func writeAlwaysFailingVerifyCommand(t *testing.T) []string {
 // comes back while the run is unmistakably in flight, says the run is not
 // finished, and returns without waiting for anything.
 func TestRunsStatusOfARunInFlightAnswersImmediatelyAndReportsItGoing(t *testing.T) {
+	cli := newTestCLI()
 	const taskText = "status-marker-1a2b"
-	manager, _ := setupBackgroundRun(t, slowBackgroundScript("in flight", backgroundRunDelayStep))
-	runID := startBackgroundRun(t, manager, "--task", taskText, "--timeout", "5m")
+	manager, _ := cli.setupBackgroundRun(t, slowBackgroundScript("in flight", backgroundRunDelayStep))
+	runID := cli.startBackgroundRun(t, manager, "--task", taskText, "--timeout", "5m")
 
 	started := time.Now()
-	code, stdout, stderr := runCLI(t, []string{"runs", "status", runID}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "status", runID}, "")
 	elapsed := time.Since(started)
 	// The command reads once and returns, so it cannot take the run's own
 	// remaining time to answer; the bound is loose on purpose, and it is
@@ -159,7 +156,7 @@ func TestRunsStatusOfARunInFlightAnswersImmediatelyAndReportsItGoing(t *testing.
 
 	// --json of the same run is the stored document: the same fields, the
 	// same non-terminal answer, and nothing invented for the command.
-	code, stdout, stderr = runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs status --json = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -194,8 +191,9 @@ func TestRunsStatusOfARunInFlightAnswersImmediatelyAndReportsItGoing(t *testing.
 // run that has finished reports what it became, what each worker answered,
 // and the exit code that same result produces in the foreground.
 func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, backgroundHappyScript("finished answer"))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, backgroundHappyScript("finished answer"))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	final, err := manager.Wait(context.Background(), runID, 90*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -204,7 +202,7 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 		t.Fatalf("run = state %q terminal=%v, want a completed run to report on", final.State, final.Terminal)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "status", runID}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "status", runID}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs status of a finished run = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -226,7 +224,7 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 
 	// --json carries the whole result the run wrote, unchanged: the run
 	// document and each worker's answer are in it.
-	code, stdout, stderr = runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs status --json of a finished run = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -274,13 +272,14 @@ func foregroundCodeOfFinishedRun(snap background.Snapshot) int {
 // TestRunsCancelFinishedRunReportsItsOwnExitCodeAndDoesNotSignal requires
 // that a terminal run is only reported and is not signalled.
 func TestRunsCancelFinishedRunReportsItsOwnExitCodeAndDoesNotSignal(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, backgroundHappyScript("finished before cancel"))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, backgroundHappyScript("finished before cancel"))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	final, err := manager.Wait(context.Background(), runID, 90*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"runs", "cancel", runID}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "cancel", runID}, "")
 	if code != foregroundCodeOfFinishedRun(final) || stderr != "" {
 		t.Fatalf("runs cancel finished = (%d, %q, %q), want the run's code and no stderr", code, stdout, stderr)
 	}
@@ -290,8 +289,9 @@ func TestRunsCancelFinishedRunReportsItsOwnExitCodeAndDoesNotSignal(t *testing.T
 }
 
 func TestRunsCancelStaleSupervisorRefusesToSignal(t *testing.T) {
-	manager, root := setupBackgroundRun(t, slowBackgroundScript("stale identity", backgroundRunDelayStep))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, slowBackgroundScript("stale identity", backgroundRunDelayStep))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	// The supervisor rewrites the snapshot from its own copy when the worker
 	// launches, so the stale identity below must be planted only after that
 	// write: wait for the launch to be durably visible first.
@@ -319,7 +319,7 @@ func TestRunsCancelStaleSupervisorRefusesToSignal(t *testing.T) {
 	if err := store.Replace(snap); err != nil {
 		t.Fatalf("Replace stale snapshot: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"runs", "cancel", runID}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "cancel", runID}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "supervisor is no longer there") {
 		t.Fatalf("runs cancel stale = (%d, %q, %q), want refusal with no stdout", code, stdout, stderr)
 	}
@@ -339,17 +339,19 @@ func TestRunsCancelStaleSupervisorRefusesToSignal(t *testing.T) {
 }
 
 func TestRunsCancelUnknownRunRejectsTheIdentity(t *testing.T) {
-	setupBackgroundRun(t, backgroundHappyScript("unused"))
-	code, stdout, stderr := runCLI(t, []string{"runs", "cancel", "20260830T101500Z-4242"}, "")
+	cli := newTestCLI()
+	cli.setupBackgroundRun(t, backgroundHappyScript("unused"))
+	code, stdout, stderr := cli.run(t, []string{"runs", "cancel", "20260830T101500Z-4242"}, "")
 	if code != 2 || stdout != "" || !strings.Contains(stderr, "unknown run") {
 		t.Fatalf("runs cancel unknown = (%d, %q, %q), want exit 2 and unknown run", code, stdout, stderr)
 	}
 }
 
 func TestRunsCancelLiveRunRequestsStopAndWaitSeesCancelled(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, slowBackgroundScript("must not complete", backgroundRunDelayStep))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
-	code, stdout, stderr := runCLI(t, []string{"runs", "cancel", runID}, "")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, slowBackgroundScript("must not complete", backgroundRunDelayStep))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	code, stdout, stderr := cli.run(t, []string{"runs", "cancel", runID}, "")
 	if code != 0 || !strings.Contains(stderr, "stop requested") {
 		t.Fatalf("runs cancel live = (%d, %q, %q), want exit 0 and stop requested", code, stdout, stderr)
 	}
@@ -368,10 +370,11 @@ func TestRunsCancelLiveRunRequestsStopAndWaitSeesCancelled(t *testing.T) {
 // leaves the run completely alone: nothing cancelled, nothing killed, the run
 // finishing by itself afterwards.
 func TestRunsWaitTimeoutReportsLatestStateAndLeavesTheRunGoing(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, slowBackgroundScript("late answer", backgroundRunDelayStep))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, slowBackgroundScript("late answer", backgroundRunDelayStep))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "wait", runID, "--timeout", "200ms"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "wait", runID, "--timeout", "200ms"}, "")
 	if code != contracts.ExitCode(contracts.RunTimedOut, &contracts.RunError{Kind: contracts.ErrorTimeout}) {
 		t.Fatalf("runs wait --timeout = %d, want the contract's timeout code 7; stderr = %q", code, stderr)
 	}
@@ -402,7 +405,7 @@ func TestRunsWaitTimeoutReportsLatestStateAndLeavesTheRunGoing(t *testing.T) {
 
 	// The same on the machine side: the document is the latest state, and
 	// it is a live run's state, not a failure arm.
-	code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID, "--timeout", "200ms", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID, "--timeout", "200ms", "--json"}, "")
 	if code != 7 {
 		t.Fatalf("runs wait --timeout --json = %d, want 7; stderr = %q", code, stderr)
 	}
@@ -435,7 +438,7 @@ func TestRunsWaitTimeoutReportsLatestStateAndLeavesTheRunGoing(t *testing.T) {
 		t.Fatalf("workers = %+v, want the untouched run's answer", final.Workers)
 	}
 	// A later status of that same run reports the finished result.
-	code, stdout, stderr = runCLI(t, []string{"runs", "status", runID}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "status", runID}, "")
 	if code != 0 || !strings.Contains(stdout, "outcome=completed") || !strings.Contains(stdout, "late answer") {
 		t.Fatalf("runs status after the run finished = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -445,7 +448,8 @@ func TestRunsWaitTimeoutReportsLatestStateAndLeavesTheRunGoing(t *testing.T) {
 // is recorded under is a usage error for both commands, reported by name, and
 // that neither invents a state for a run that does not exist.
 func TestRunsStatusAndWaitRefuseAnUnknownRunID(t *testing.T) {
-	_, _ = setupBackgroundRun(t, backgroundHappyScript("never started"))
+	cli := newTestCLI()
+	_, _ = cli.setupBackgroundRun(t, backgroundHappyScript("never started"))
 	const unknown = "20260830T101500Z-4242"
 
 	for _, args := range [][]string{
@@ -458,7 +462,7 @@ func TestRunsStatusAndWaitRefuseAnUnknownRunID(t *testing.T) {
 		{"runs", "wait", "not-a-run-id"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 2 {
 				t.Fatalf("%v = (%d, %q, %q), want exit 2", args, code, stdout, stderr)
 			}
@@ -479,6 +483,7 @@ func TestRunsStatusAndWaitRefuseAnUnknownRunID(t *testing.T) {
 // missing identity, a second one, the flags that belong to another command,
 // and a bad bound are all usage errors, and none of them reaches a run.
 func TestRunsStatusAndWaitUsageErrors(t *testing.T) {
+	cli := newTestCLI()
 	for _, args := range [][]string{
 		{"runs", "status"},
 		{"runs", "wait"},
@@ -499,7 +504,7 @@ func TestRunsStatusAndWaitUsageErrors(t *testing.T) {
 		{"runs", "wait", "20260830T101500Z-4242", "--bogus"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
 				t.Fatalf("%v = (%d, %q, %q), want exit 2 with the reason on stderr", args, code, stdout, stderr)
 			}
@@ -546,15 +551,13 @@ func TestRunsStatusAndWaitDefaultTimeoutIsDocumented(t *testing.T) {
 // TestRunsStatusAndWaitRefusedWhereNoBackgroundRunCanExist requires that both
 // commands are refused, not broken, where no background run can exist: no
 // identity is asked about, no document is printed, and the reason is said. It
-// goes through the seam the commands ask the platform question through, so it
-// runs everywhere — including on the platforms that can host a run, which is
+// answers the platform question itself, so it runs everywhere — including on the platforms that can host a run, which is
 // where the refusal would otherwise never be reached — and the refusal it
 // pins is the one every build other than macOS and Linux takes by its own
 // build tag.
 func TestRunsStatusAndWaitRefusedWhereNoBackgroundRunCanExist(t *testing.T) {
-	original := backgroundSupportsRuns
-	backgroundSupportsRuns = func() bool { return false }
-	t.Cleanup(func() { backgroundSupportsRuns = original })
+	cli := newTestCLI()
+	cli.env.supportsRuns = func() bool { return false }
 
 	for _, args := range [][]string{
 		{"runs", "status", "20260830T101500Z-4242"},
@@ -563,7 +566,7 @@ func TestRunsStatusAndWaitRefusedWhereNoBackgroundRunCanExist(t *testing.T) {
 		{"runs", "wait", "20260830T101500Z-4242", "--timeout", "1s", "--json"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 9 || stdout != "" {
 				t.Fatalf("%v = (%d, %q), want a refusal with no document on stdout", args, code, stdout)
 			}
@@ -580,7 +583,8 @@ func TestRunsStatusAndWaitRefusedWhereNoBackgroundRunCanExist(t *testing.T) {
 // TestMainUsageIncludesBackgroundRunCommands asserts the usage line the binary
 // prints names both new commands with their flags.
 func TestMainUsageIncludesBackgroundRunCommands(t *testing.T) {
-	code, stdout, stderr := runCLI(t, []string{}, "")
+	cli := newTestCLI()
+	code, stdout, stderr := cli.run(t, []string{}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("empty argv = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -594,28 +598,13 @@ func TestMainUsageIncludesBackgroundRunCommands(t *testing.T) {
 	}
 }
 
-// TestRunsStatusAndWaitAreWiredIntoMainWithContext asserts the second dispatch
-// switch — mainWithContext, the seam the cancellation tests drive — routes both
-// commands the same way Main does.
-func TestRunsStatusAndWaitAreWiredIntoMainWithContext(t *testing.T) {
-	original := backgroundSupportsRuns
-	backgroundSupportsRuns = func() bool { return false }
-	t.Cleanup(func() { backgroundSupportsRuns = original })
-
-	for _, args := range [][]string{{"runs", "status", "20260830T101500Z-4242"}, {"runs", "wait", "20260830T101500Z-4242"}} {
-		code, stdout, stderr := runCLIWithContext(t, context.Background(), args, "")
-		if code != 9 || stdout != "" || !strings.Contains(stderr, "background runs are not supported") {
-			t.Fatalf("mainWithContext %v = (%d, %q, %q), want the same refusal Main gives", args, code, stdout, stderr)
-		}
-	}
-}
-
 // TestRunsStatusJSONDocumentIsTheStoredSnapshot pins that the machine format
 // of both commands is exactly the documented background document: the fields
 // the store holds, with the run's own result inside them, and no second shape.
 func TestRunsStatusJSONDocumentIsTheStoredSnapshot(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, backgroundHappyScript("stored answer"))
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, backgroundHappyScript("stored answer"))
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	final, err := manager.Wait(context.Background(), runID, 90*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -625,7 +614,7 @@ func TestRunsStatusJSONDocumentIsTheStoredSnapshot(t *testing.T) {
 		t.Fatalf("encode the stored snapshot: %v", err)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs status --json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -654,18 +643,17 @@ func sortedKeys(m map[string]any) []string {
 // cancelled — no interrupted run is left behind — and runs status answers
 // the same.
 func TestRunBackgroundCancelAfterAcceptanceCancelsTheRunAndExitsEight(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, slowBackgroundScript("done", backgroundRunDelayStep))
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, slowBackgroundScript("done", backgroundRunDelayStep))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Fire the cancellation at the one deterministic point after the
 	// supervisor's acceptance reached the command, before it can report
 	// the run as accepted and return.
-	original := backgroundRunAcceptedProbe
-	backgroundRunAcceptedProbe = cancel
-	t.Cleanup(func() { backgroundRunAcceptedProbe = original })
+	cli.env.accepted = cancel
 
-	code, stdout, stderr := runCLIWithContext(t, ctx,
+	code, stdout, stderr := cli.runContext(t, ctx,
 		[]string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 8 {
 		t.Fatalf("run --background cancelled after acceptance = (%d, %q, %q), want exit 8", code, stdout, stderr)
@@ -676,7 +664,7 @@ func TestRunBackgroundCancelAfterAcceptanceCancelsTheRunAndExitsEight(t *testing
 
 	// Exactly one run exists and it is cancelled, not interrupted: the
 	// accepted supervisor finished it rather than being killed.
-	listCode, listStdout, listStderr := runCLI(t, []string{"runs", "list", "--json"}, "")
+	listCode, listStdout, listStderr := cli.run(t, []string{"runs", "list", "--json"}, "")
 	if listCode != 0 || listStderr != "" {
 		t.Fatalf("runs list = (%d, %q, %q), want exit 0", listCode, listStdout, listStderr)
 	}
@@ -699,7 +687,7 @@ func TestRunBackgroundCancelAfterAcceptanceCancelsTheRunAndExitsEight(t *testing
 
 	// runs status of that run is the terminal cancelled run; like every
 	// runs command it reports the run's own exit code, 8 for cancelled.
-	statusCode, statusStdout, statusStderr := runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	statusCode, statusStdout, statusStderr := cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if statusCode != 8 || statusStderr != "" {
 		t.Fatalf("runs status %s = (%d, %q, %q), want exit 8", runID, statusCode, statusStdout, statusStderr)
 	}
@@ -729,8 +717,9 @@ func TestRunBackgroundCancelAfterAcceptanceCancelsTheRunAndExitsEight(t *testing
 // latest state; a run whose stored state is gone has no state, and passing a
 // zero snapshot off as one prints a run with an empty identity.
 func TestRunsWaitOnAnUnreadableRunReportsTheReadFailureNotAnEmptyDocument(t *testing.T) {
-	manager, root := setupBackgroundRun(t, backgroundHappyScript("state removed under the wait"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, backgroundHappyScript("state removed under the wait"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -753,7 +742,7 @@ func TestRunsWaitOnAnUnreadableRunReportsTheReadFailureNotAnEmptyDocument(t *tes
 		{"runs", "wait", runID, "--timeout", "1ns", "--json"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code == contracts.ExitCode(contracts.RunTimedOut, &contracts.RunError{Kind: contracts.ErrorTimeout}) {
 				t.Fatalf("%v = (%d, %q, %q), want a read failure rather than the timeout code", args, code, stdout, stderr)
 			}
@@ -772,20 +761,19 @@ func TestRunsWaitOnAnUnreadableRunReportsTheReadFailureNotAnEmptyDocument(t *tes
 // nothing on stdout: the Manager was never built, so there is no run state to
 // render, and the zero snapshot must not be printed as if it were one.
 func TestRunsStatusWithUnparseableConfigFailsWithoutADocument(t *testing.T) {
+	cli := newTestCLI()
 	// This test never reaches a platform process; it pins the config failure
 	// path, so the platform refusal is not what is under test here.
-	original := backgroundSupportsRuns
-	backgroundSupportsRuns = func() bool { return true }
-	t.Cleanup(func() { backgroundSupportsRuns = original })
+	cli.env.supportsRuns = func() bool { return true }
 
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte("{bad"), 0o600); err != nil {
 		t.Fatalf("write malformed config: %v", err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
 	const runID = "20260830T101500Z-4242"
-	code, stdout, stderr := runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if code != 9 {
 		t.Fatalf("runs status = (%d, %q, %q), want the code runsManager returns (9)", code, stdout, stderr)
 	}
@@ -801,7 +789,8 @@ func TestRunsStatusWithUnparseableConfigFailsWithoutADocument(t *testing.T) {
 // a run directory that exists but holds no snapshot is reported as a broken
 // run with exit 9, naming the run, not as an unknown run with exit 2.
 func TestRunsStatusOfARunDirectoryWithoutSnapshotIsBrokenNotUnknown(t *testing.T) {
-	_, root := setupBackgroundRun(t, backgroundHappyScript("never started"))
+	cli := newTestCLI()
+	_, root := cli.setupBackgroundRun(t, backgroundHappyScript("never started"))
 	const runID = "20260830T101500Z-7777"
 	if err := os.Mkdir(filepath.Join(root, runID), 0o700); err != nil {
 		t.Fatalf("create empty run directory: %v", err)
@@ -813,7 +802,7 @@ func TestRunsStatusOfARunDirectoryWithoutSnapshotIsBrokenNotUnknown(t *testing.T
 		{"runs", "wait", runID, "--timeout", "1ns"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 9 {
 				t.Fatalf("%v = (%d, %q, %q), want exit 9 for a broken run directory", args, code, stdout, stderr)
 			}

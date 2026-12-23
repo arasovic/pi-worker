@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"os"
 	"reflect"
 	"regexp"
@@ -11,48 +10,35 @@ import (
 )
 
 // TestRunHelp checks that `run --help` and `run -h` print the detailed run
-// help on stdout and exit 0, through both top-level dispatch seams: Main
-// (with its signal handling) and mainWithContext (the deterministic seam).
+// help on stdout and exit 0.
 func TestRunHelp(t *testing.T) {
-	callers := []struct {
-		name string
-		call func(t *testing.T, args []string) (int, string, string)
-	}{
-		{"Main", func(t *testing.T, args []string) (int, string, string) {
-			return runCLI(t, args, "")
-		}},
-		{"mainWithContext", func(t *testing.T, args []string) (int, string, string) {
-			return runCLIWithContext(t, context.Background(), args, "")
-		}},
-	}
-	for _, caller := range callers {
-		for _, flag := range []string{"--help", "-h"} {
-			t.Run(caller.name+"/"+flag, func(t *testing.T) {
-				code, stdout, stderr := caller.call(t, []string{"run", flag})
-				if code != 0 {
-					t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
-				}
-				if stderr != "" {
-					t.Fatalf("stderr = %q, want empty", stderr)
-				}
-				const wantPrefix = "pi-worker run - hand tasks to Pi workers"
-				if !strings.HasPrefix(stdout, wantPrefix) {
-					t.Fatalf("stdout = %q, want prefix %q", stdout, wantPrefix)
-				}
-				const wantSection = "Outcome and exit code:"
-				if !strings.Contains(stdout, wantSection) {
-					t.Fatalf("stdout = %q, want it to contain %q", stdout, wantSection)
-				}
-			})
-		}
+	cli := newTestCLI()
+	for _, flag := range []string{"--help", "-h"} {
+		t.Run(flag, func(t *testing.T) {
+			code, stdout, stderr := cli.run(t, []string{"run", flag}, "")
+			if code != 0 {
+				t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
+			}
+			if stderr != "" {
+				t.Fatalf("stderr = %q, want empty", stderr)
+			}
+			const wantPrefix = "pi-worker run - hand tasks to Pi workers"
+			if !strings.HasPrefix(stdout, wantPrefix) {
+				t.Fatalf("stdout = %q, want prefix %q", stdout, wantPrefix)
+			}
+			const wantSection = "Outcome and exit code:"
+			if !strings.Contains(stdout, wantSection) {
+				t.Fatalf("stdout = %q, want it to contain %q", stdout, wantSection)
+			}
+		})
 	}
 }
 
 // TestCommandHelp checks that every top-level command answers --help and -h
-// with its detailed help on stdout and exit 0, through both top-level
-// dispatch seams: Main (with its signal handling) and mainWithContext (the
-// deterministic seam). A help request placed after a subcommand works too.
+// with its detailed help on stdout and exit 0. A help request placed after a
+// subcommand works too.
 func TestCommandHelp(t *testing.T) {
+	cli := newTestCLI()
 	cases := []struct {
 		args     []string
 		wantLine string
@@ -69,32 +55,19 @@ func TestCommandHelp(t *testing.T) {
 		{[]string{"version", "--help"}, "pi-worker version - print which build this is"},
 		{[]string{"--version", "--help"}, "pi-worker version - print which build this is"},
 	}
-	callers := []struct {
-		name string
-		call func(t *testing.T, args []string) (int, string, string)
-	}{
-		{"Main", func(t *testing.T, args []string) (int, string, string) {
-			return runCLI(t, args, "")
-		}},
-		{"mainWithContext", func(t *testing.T, args []string) (int, string, string) {
-			return runCLIWithContext(t, context.Background(), args, "")
-		}},
-	}
-	for _, caller := range callers {
-		for _, tc := range cases {
-			t.Run(caller.name+"/"+strings.Join(tc.args, " "), func(t *testing.T) {
-				code, stdout, stderr := caller.call(t, tc.args)
-				if code != 0 {
-					t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
-				}
-				if stderr != "" {
-					t.Fatalf("stderr = %q, want empty", stderr)
-				}
-				if !strings.HasPrefix(stdout, tc.wantLine) {
-					t.Fatalf("stdout = %q, want prefix %q", stdout, tc.wantLine)
-				}
-			})
-		}
+	for _, tc := range cases {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			code, stdout, stderr := cli.run(t, tc.args, "")
+			if code != 0 {
+				t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
+			}
+			if stderr != "" {
+				t.Fatalf("stderr = %q, want empty", stderr)
+			}
+			if !strings.HasPrefix(stdout, tc.wantLine) {
+				t.Fatalf("stdout = %q, want prefix %q", stdout, tc.wantLine)
+			}
+		})
 	}
 }
 
@@ -102,13 +75,14 @@ func TestCommandHelp(t *testing.T) {
 // command is a help request: a --help consumed as the value of --task is a
 // task prompt, not a request for help.
 func TestRunTaskHelpIsNotHelpRequest(t *testing.T) {
-	_, tasks := mustResolveRun(t, []string{"--task", "--help", "--model", "acme/m-1"}, "")
+	cli := newTestCLI()
+	_, tasks := cli.mustResolveRun(t, []string{"--task", "--help", "--model", "acme/m-1"}, "")
 	if len(tasks) != 1 || tasks[0].Prompt != "--help" {
 		t.Fatalf("tasks = %#v, want the prompt --help", tasks)
 	}
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	_, stdout, _ := runCLI(t, []string{"run", "--task", "--help", "--model", "acme/m-1"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	_, stdout, _ := cli.run(t, []string{"run", "--task", "--help", "--model", "acme/m-1"}, "")
 	const wantSection = "Outcome and exit code:"
 	if strings.Contains(stdout, wantSection) {
 		t.Fatalf("stdout = %q, want no %q", stdout, wantSection)
@@ -118,37 +92,49 @@ func TestRunTaskHelpIsNotHelpRequest(t *testing.T) {
 // TestCommandHelpLinesFit checks that every command help stays readable at
 // 80 columns.
 func TestCommandHelpLinesFit(t *testing.T) {
-	for command, text := range commandHelp {
+	for command, text := range helpTexts() {
 		for i, line := range strings.Split(text, "\n") {
 			if len(line) > 80 {
-				t.Errorf("commandHelp[%s] line %d is %d bytes, want at most 80: %q", command, i+1, len(line), line)
+				t.Errorf("%s help line %d is %d bytes, want at most 80: %q", command, i+1, len(line), line)
 			}
 		}
 	}
+}
+
+// helpTexts is the help of every command by its name.
+func helpTexts() map[string]string {
+	texts := make(map[string]string, len(commands))
+	for _, c := range commands {
+		texts[c.name] = c.help
+	}
+	return texts
 }
 
 // TestCommandHelpKeys pins the command set, so a new command must add help
 // before it can answer --help.
 func TestCommandHelpKeys(t *testing.T) {
 	want := []string{"config", "doctor", "models", "run", "runs", "skill", "version", "worktrees"}
-	got := make([]string, 0, len(commandHelp))
-	for key := range commandHelp {
-		got = append(got, key)
+	got := make([]string, 0, len(commands))
+	for _, c := range commands {
+		if c.help == "" || c.parse == nil {
+			t.Errorf("command %s lacks help or parse", c.name)
+		}
+		got = append(got, c.name)
 	}
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("commandHelp keys = %v, want %v", got, want)
+		t.Fatalf("commands = %v, want %v", got, want)
 	}
 }
 
 // TestRunHelpCoversEveryRunFlag keeps the run help from going stale: every
-// run flag literal in main.go must appear in commandHelp[run], and the set of
+// run flag literal in run_parse.go must appear in runHelp, and the set of
 // such flags must match the literal list below. A new flag fails this test
 // until the list and the help are both updated.
 func TestRunHelpCoversEveryRunFlag(t *testing.T) {
-	source, err := os.ReadFile("main.go")
+	source, err := os.ReadFile("run_parse.go")
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read run_parse.go: %v", err)
 	}
 	flagLiteral := regexp.MustCompile(`"--[a-z][a-z-]*"`)
 	got := make(map[string]bool)
@@ -177,18 +163,18 @@ func TestRunHelpCoversEveryRunFlag(t *testing.T) {
 		"--writes":        true,
 	}
 	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("run flags in main.go = %v, want %v", got, want)
+		t.Fatalf("run flags in run_parse.go = %v, want %v", got, want)
 	}
 	for flag := range want {
-		if !strings.Contains(commandHelp["run"], flag) {
-			t.Errorf("commandHelp[run] is missing run flag %s", flag)
+		if !strings.Contains(runHelp, flag) {
+			t.Errorf("runHelp is missing run flag %s", flag)
 		}
 	}
 }
 
 // TestCommandHelpCoversEveryFlag keeps each command's help from going stale:
 // every flag literal in a command's source files must appear in its
-// commandHelp text, and the set of such flags must match the literal list
+// help text, and the set of such flags must match the literal list
 // below. A new flag fails this test until the list and the help are both
 // updated.
 func TestCommandHelpCoversEveryFlag(t *testing.T) {
@@ -198,9 +184,9 @@ func TestCommandHelpCoversEveryFlag(t *testing.T) {
 		want    map[string]bool
 	}{
 		{"config", []string{"config.go"}, map[string]bool{"--debug": true, "--json": true, "--timeout": true}},
-		{"doctor", []string{"doctor.go"}, map[string]bool{"--debug": true, "--json": true, "--timeout": true}},
-		{"models", []string{"models.go"}, map[string]bool{"--debug": true, "--json": true, "--timeout": true}},
-		{"runs", []string{"runs.go", "runs_background.go"}, map[string]bool{"--debug": true, "--json": true, "--keep": true, "--timeout": true, "--yes": true}},
+		{"doctor", []string{"inspect_args.go"}, map[string]bool{"--debug": true, "--json": true, "--timeout": true}},
+		{"models", []string{"inspect_args.go"}, map[string]bool{"--debug": true, "--json": true, "--timeout": true}},
+		{"runs", []string{"runs.go"}, map[string]bool{"--debug": true, "--json": true, "--keep": true, "--timeout": true, "--yes": true}},
 		{"skill", []string{"skill.go"}, map[string]bool{"--json": true}},
 		{"worktrees", []string{"worktrees.go"}, map[string]bool{"--json": true, "--yes": true}},
 	}
@@ -221,8 +207,8 @@ func TestCommandHelpCoversEveryFlag(t *testing.T) {
 				t.Fatalf("%s flags in %v = %v, want %v", tc.help, tc.sources, got, tc.want)
 			}
 			for flag := range tc.want {
-				if !strings.Contains(commandHelp[tc.help], flag) {
-					t.Errorf("commandHelp[%s] is missing flag %s", tc.help, flag)
+				if !strings.Contains(helpTexts()[tc.help], flag) {
+					t.Errorf("%s help is missing flag %s", tc.help, flag)
 				}
 			}
 		})
@@ -236,15 +222,15 @@ func TestCommandHelpCoversEveryFlag(t *testing.T) {
 func TestRunResultFieldsMatchSkill(t *testing.T) {
 	fields := []string{"model", "thinkingLevel", "status", "explanation", "partialExplanation", "error", "warning", "transcript", "changes", "writes", "verification", "git", "leftoverProcesses", "dirtyBefore"}
 
-	help := commandHelp["run"]
+	help := runHelp
 	start := strings.Index(help, "Result (--json):")
 	if start < 0 {
-		t.Fatalf("commandHelp[run] has no Result (--json): paragraph")
+		t.Fatalf("runHelp has no Result (--json): paragraph")
 	}
 	rest := help[start:]
 	end := strings.Index(rest, "\n\n")
 	if end < 0 {
-		t.Fatalf("commandHelp[run] Result (--json): paragraph has no trailing blank line")
+		t.Fatalf("runHelp Result (--json): paragraph has no trailing blank line")
 	}
 	helpPara := rest[:end]
 
@@ -270,7 +256,7 @@ func TestRunResultFieldsMatchSkill(t *testing.T) {
 			t.Fatalf("match %s: %v", field, err)
 		}
 		if !matched {
-			t.Errorf("commandHelp[run] Result (--json): paragraph lacks field %q", field)
+			t.Errorf("runHelp Result (--json): paragraph lacks field %q", field)
 		}
 		if !strings.Contains(skillPara, "`"+field+"`") {
 			t.Errorf("skill report paragraph lacks field %q", field)
@@ -278,27 +264,28 @@ func TestRunResultFieldsMatchSkill(t *testing.T) {
 	}
 
 	if !strings.Contains(helpPara, "zero counts") {
-		t.Errorf("commandHelp[run] Result (--json): paragraph does not explain a dirtyBefore entry with zero counts")
+		t.Errorf("runHelp Result (--json): paragraph does not explain a dirtyBefore entry with zero counts")
 	}
 
 	rowStart := strings.Index(help, "\n  7  ")
 	if rowStart < 0 {
-		t.Fatalf("commandHelp[run] has no exit 7 row")
+		t.Fatalf("runHelp has no exit 7 row")
 	}
 	rowEnd := strings.Index(help[rowStart+1:], "\n  8  ")
 	if rowEnd < 0 {
-		t.Fatalf("commandHelp[run] exit 7 row has no following exit 8 row")
+		t.Fatalf("runHelp exit 7 row has no following exit 8 row")
 	}
 	row := help[rowStart : rowStart+1+rowEnd]
 	if !strings.Contains(row, "partialExplanation") {
-		t.Errorf("commandHelp[run] exit 7 row lacks partialExplanation")
+		t.Errorf("runHelp exit 7 row lacks partialExplanation")
 	}
 }
 
 // TestTopLevelHelpMentionsCommandHelp checks that the top-level usage points
 // at `pi-worker <command> --help`.
 func TestTopLevelHelpMentionsCommandHelp(t *testing.T) {
-	code, stdout, stderr := runCLI(t, []string{"--help"}, "")
+	cli := newTestCLI()
+	code, stdout, stderr := cli.run(t, []string{"--help"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}

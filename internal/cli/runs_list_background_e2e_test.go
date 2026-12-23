@@ -20,8 +20,9 @@ import (
 // records, and that a run directory wins over a flat record with the
 // same id: the run is listed once, from its directory.
 func TestRunsListIncludesRunDirectories(t *testing.T) {
+	cli := newTestCLI()
 	dir := t.TempDir()
-	withRunlogDir(t, dir)
+	cli.useRecordsDir(t, dir)
 	acceptedAt := time.Date(2026, 8, 30, 10, 20, 0, 0, time.UTC)
 	dirRunID := "20260830T102000Z-2"
 	snap, err := background.NewSnapshot(dirRunID, acceptedAt, "/ws-dir",
@@ -43,7 +44,7 @@ func TestRunsListIncludesRunDirectories(t *testing.T) {
 	flatRunID := "20260830T101500Z-1"
 	flatPath := writeListRecord(t, dir, flatRunID, deadPID, "2026-08-30T10:15:00Z", "/ws-flat", 1, true, "completed", "")
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "list", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "list", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs list --json = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -73,13 +74,14 @@ type listedRun struct {
 // outcome and its run directory as its path, and the order is newest first. The human
 // output names the background run too.
 func TestRunsListIncludesBackgroundRuns(t *testing.T) {
-	manager, root := setupBackgroundRun(t, backgroundHappyScript("list answer"))
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, backgroundHappyScript("list answer"))
 
 	foregroundDir := t.TempDir()
-	withRunlogDir(t, foregroundDir)
-	withBackgroundRoot(t, root)
+	cli.useRecordsDir(t, foregroundDir)
+	cli.useLegacyRoot(root)
 
-	backgroundRunID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	backgroundRunID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	if _, err := manager.Wait(context.Background(), backgroundRunID, 90*time.Second); err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
@@ -88,7 +90,7 @@ func TestRunsListIncludesBackgroundRuns(t *testing.T) {
 	foregroundRunID := "20000101T000000Z-1"
 	foregroundPath := writeListRecord(t, foregroundDir, foregroundRunID, deadPID, "2000-01-01T00:00:00Z", "/ws-fg", 1, true, "completed", "")
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "list", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "list", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs list --json = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -127,7 +129,7 @@ func TestRunsListIncludesBackgroundRuns(t *testing.T) {
 		t.Fatalf("runs[0] = %q, want the newest background run %q first", document.Runs[0].RunID, backgroundRunID)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "list"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "list"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs list = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -181,9 +183,10 @@ func waitForFinishedRecord(t *testing.T, path string) []recordLine {
 // snapshot names, and the finish line carries the snapshot's own result
 // document. runs list shows the run once, as its run directory.
 func TestRunBackgroundWritesTheRunRecord(t *testing.T) {
-	manager, root := setupBackgroundRun(t, backgroundHappyScript("recorded answer"))
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, backgroundHappyScript("recorded answer"))
 
-	runID := startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
+	runID := cli.startBackgroundRun(t, manager, "--task", "go", "--timeout", "5m")
 	final, err := manager.Wait(context.Background(), runID, 90*time.Second)
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
@@ -214,7 +217,7 @@ func TestRunBackgroundWritesTheRunRecord(t *testing.T) {
 		t.Fatalf("finish line result = %s, want the snapshot's result %s", finish.Result, want)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"runs", "list", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"runs", "list", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs list --json = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -234,11 +237,12 @@ func TestRunBackgroundWritesTheRunRecord(t *testing.T) {
 // directory, snapshot and record together — reports it once, and that the
 // pruned run is then unknown to runs status.
 func TestRunsPruneDeletesABackgroundRunsDirectory(t *testing.T) {
-	manager, root := setupBackgroundRun(t, backgroundHappyScript("prune answer"))
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, backgroundHappyScript("prune answer"))
 
 	// Started without startBackgroundRun: its cleanup drains the run,
 	// which cannot be read once pruned. The run is drained here instead.
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -258,7 +262,7 @@ func TestRunsPruneDeletesABackgroundRunsDirectory(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "prune", "--keep", "0", "--yes", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "prune", "--keep", "0", "--yes", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs prune = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
@@ -275,7 +279,7 @@ func TestRunsPruneDeletesABackgroundRunsDirectory(t *testing.T) {
 		t.Fatalf("%s after prune: %v, want it deleted", runDir, err)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "status", backgroundRunID}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "status", backgroundRunID}, "")
 	if code != 2 || !strings.Contains(stderr, "unknown run") {
 		t.Fatalf("runs status of the pruned run = (%d, %q, %q), want exit 2 unknown run", code, stdout, stderr)
 	}

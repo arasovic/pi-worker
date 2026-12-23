@@ -43,14 +43,13 @@ func runRecords(t *testing.T, dir string) []string {
 // and the same outcome the run reported. With --debug the debug log sits in
 // the same directory.
 func TestRunLogRecordsSuccessfulRunEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "write the answer", "--json", "--debug"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "write the answer", "--json", "--debug"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -92,14 +91,15 @@ func TestRunLogRecordsSuccessfulRunEndToEnd(t *testing.T) {
 // snapshot names for its worker: the whole chain from the CLI through the
 // supervisor and the controller into the record.
 func TestRunLogRecordsWorkerProcessEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	manager := useFakePi(t, backgroundHappyScript("done"))
-	logDir, err := runlogDir()
+	manager := cli.useFakePi(t, backgroundHappyScript("done"))
+	logDir, err := cli.env.recordsDir()
 	if err != nil {
-		t.Fatalf("runlogDir: %v", err)
+		t.Fatalf("records directory: %v", err)
 	}
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "write the answer", "--json"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "write the answer", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -147,58 +147,58 @@ func TestRunLogRecordsWorkerProcessEndToEnd(t *testing.T) {
 
 // TestRunlogDirStaysUnderSystemTemp asserts that this package's tests
 // never write run records into the user's real records directory:
-// TestMain redirects the runlogDir seam to a temporary directory for
+// TestMain points the records directory to a temporary directory for
 // the whole package test run. The expectation is derived from
 // os.TempDir(), not from a copy of whatever path TestMain built, so
-// this test fails if that redirect is ever removed and the seam falls
-// back to the production directory. Calling the seam twice proves each
+// this test fails if that redirect is ever removed and the path falls
+// back to the production directory. Asking twice proves each
 // invocation produces a fresh directory — the isolation fix for
 // run-ID collisions in the same process and second.
 func TestRunlogDirStaysUnderSystemTemp(t *testing.T) {
-	dir1, err := runlogDir()
+	cli := newTestCLI()
+	dir1, err := cli.env.recordsDir()
 	if err != nil {
-		t.Fatalf("runlogDir (1st call): %v", err)
+		t.Fatalf("records directory (1st call): %v", err)
 	}
-	dir2, err := runlogDir()
+	dir2, err := cli.env.recordsDir()
 	if err != nil {
-		t.Fatalf("runlogDir (2nd call): %v", err)
+		t.Fatalf("records directory (2nd call): %v", err)
 	}
 	temp := filepath.Clean(os.TempDir())
 	assertUnderTemp := func(dir string) {
 		t.Helper()
 		if !filepath.IsAbs(dir) {
-			t.Fatalf("runlogDir() = %q, want an absolute path under the system temporary directory %q", dir, os.TempDir())
+			t.Fatalf("records directory = %q, want an absolute path under the system temporary directory %q", dir, os.TempDir())
 		}
 		if dir != temp && !strings.HasPrefix(dir, temp+string(filepath.Separator)) {
-			t.Fatalf("runlogDir() = %q, want a path under the system temporary directory %q", dir, os.TempDir())
+			t.Fatalf("records directory = %q, want a path under the system temporary directory %q", dir, os.TempDir())
 		}
 		info, err := os.Stat(dir)
 		if err != nil {
-			t.Fatalf("runlogDir() = %q: stat: %v", dir, err)
+			t.Fatalf("records directory = %q: stat: %v", dir, err)
 		}
 		if !info.IsDir() {
-			t.Fatalf("runlogDir() = %q, want an existing directory", dir)
+			t.Fatalf("records directory = %q, want an existing directory", dir)
 		}
 	}
 	assertUnderTemp(dir1)
 	assertUnderTemp(dir2)
 	if dir1 == dir2 {
-		t.Fatalf("runlogDir() returned the same path %q on two calls; want distinct directories", dir1)
+		t.Fatalf("the records directory was the same path %q on two calls; want distinct directories", dir1)
 	}
 }
 
-// TestRunWithoutRecordsDirectoryStartsNothing drives a run with runlogDir
+// TestRunWithoutRecordsDirectoryStartsNothing drives a run with a records directory
 // failing and asserts it is refused before any worker starts, exit 9 with
 // the reason: the records directory is where the run's own directory — its
 // snapshot, the state the run is waited on through — is written.
 func TestRunWithoutRecordsDirectoryStartsNothing(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return "", errors.New("records disabled") }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	cli.env.recordsDir = func() (string, error) { return "", errors.New("records disabled") }
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "still work"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "still work"}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "pi-worker: determine records directory: records disabled") {
 		t.Fatalf("run = (%d, %q, %q), want exit 9, no document, the reason", code, stdout, stderr)
 	}
@@ -211,7 +211,7 @@ func TestRunWithoutRecordsDirectoryStartsNothing(t *testing.T) {
 // every platform's pid ceiling, so the process table can never contain
 // it, and kill(pid, 0) finds no process. The end-to-end tests rely on
 // real process liveness — the runlog package's own tests script
-// liveness through their seam instead — so the records here carry pids
+// liveness through their own environment instead — so the records here carry pids
 // the test chose, never one read out of a record.
 const deadPID = 1 << 30
 
@@ -266,16 +266,15 @@ func writeRecordFile(t *testing.T, dir, runID string, pid int, finishOutcome str
 // is the only test that proves the whole chain from runCommand through
 // runlog.Interrupted into the on-disk marker.
 func TestRunWarnsAboutInterruptedRunOnceEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
 	recordPath := writeRecordFile(t, logDir, "20260830T101500Z-1", deadPID, "")
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -287,7 +286,7 @@ func TestRunWarnsAboutInterruptedRunOnceEndToEnd(t *testing.T) {
 		t.Fatalf("marker missing after the first run: %v", err)
 	}
 
-	code, _, stderr = runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr = cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("second exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -303,18 +302,17 @@ func TestRunWarnsAboutInterruptedRunOnceEndToEnd(t *testing.T) {
 // not an interruption, and a finished run is never one, whatever its
 // outcome.
 func TestRunSilentAboutAliveAndFinishedRecordsEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
 	writeRecordFile(t, logDir, "20260830T101500Z-1", os.Getpid(), "")
 	writeRecordFile(t, logDir, "20260830T102000Z-2", deadPID, "cancelled")
 	writeRecordFile(t, logDir, "20260830T103000Z-3", deadPID, "completed")
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -330,17 +328,16 @@ func TestRunSilentAboutAliveAndFinishedRecordsEndToEnd(t *testing.T) {
 // the warning appears exactly once across two runs, carrying the full
 // record path.
 func TestRunWarnsOnceForInterruptedRunAfterStillRunningEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
 	writeRecordFile(t, logDir, "20260830T101500Z-1", os.Getpid(), "")
 	recordPath := writeRecordFile(t, logDir, "20260830T103000Z-2", deadPID, "")
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -349,7 +346,7 @@ func TestRunWarnsOnceForInterruptedRunAfterStillRunningEndToEnd(t *testing.T) {
 		t.Fatalf("stderr = %q, want the single warning %q", got, wantWarning)
 	}
 
-	code, _, stderr = runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr = cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("second exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -362,19 +359,18 @@ func TestRunWarnsOnceForInterruptedRunAfterStillRunningEndToEnd(t *testing.T) {
 // interrupted records and asserts the CLI prints five path lines and
 // one summary line naming the remainder and the records directory.
 func TestRunWarnsFiveInterruptedRunsPlusCountEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
 	paths := make([]string, 0, 7)
 	for i := 0; i < 7; i++ {
 		paths = append(paths, writeRecordFile(t, logDir, fmt.Sprintf("20260830T10%02d00Z-%d", i+10, i), deadPID, ""))
 	}
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -395,8 +391,9 @@ func TestRunWarnsFiveInterruptedRunsPlusCountEndToEnd(t *testing.T) {
 // code is unchanged and each failure is one warning in the existing
 // style: a records problem never fails a run.
 func TestRunInterruptedCheckFailureWarnsAndContinues(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	for _, test := range []struct {
 		name  string
 		err   error
@@ -406,11 +403,9 @@ func TestRunInterruptedCheckFailureWarnsAndContinues(t *testing.T) {
 		{name: "marker unwritable", err: errors.New("marker unwritable"), paths: []string{"/tmp/interrupted.jsonl"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			originalInterrupted := runlogInterrupted
-			runlogInterrupted = func(string) ([]string, error) { return test.paths, test.err }
-			t.Cleanup(func() { runlogInterrupted = originalInterrupted })
+			cli.env.interrupted = func(string) ([]string, error) { return test.paths, test.err }
 
-			code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+			code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 			if code != 0 {
 				t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 			}
@@ -432,20 +427,17 @@ func TestRunInterruptedCheckFailureWarnsAndContinues(t *testing.T) {
 // path and the pids — while stdout carries only the run's own JSON
 // document.
 func TestRunWarnsAboutLeftoverProcessesEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 	recordPath := filepath.Join(logDir, "20260830T101500Z-1.jsonl")
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
 		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: []int{4111, 4112}}}, nil
 	}
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -463,12 +455,11 @@ func TestRunWarnsAboutLeftoverProcessesEndToEnd(t *testing.T) {
 // five path lines and one summary line naming the remainder and the
 // records directory.
 func TestRunWarnsFiveLeftoverRunsPlusCountEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 	leftovers := make([]runlog.Leftover, 0, 6)
 	for i := 0; i < 6; i++ {
 		leftovers = append(leftovers, runlog.Leftover{
@@ -477,11 +468,9 @@ func TestRunWarnsFiveLeftoverRunsPlusCountEndToEnd(t *testing.T) {
 			PIDs:  []int{4100 + i},
 		})
 	}
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return leftovers, nil }
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return leftovers, nil }
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -500,24 +489,21 @@ func TestRunWarnsFiveLeftoverRunsPlusCountEndToEnd(t *testing.T) {
 // asserts the warning line lists ten, comma-separated, and summarizes
 // the rest inside the same parentheses, verbatim.
 func TestRunWarnsCapsLeftoverPidsAtTenEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 	recordPath := filepath.Join(logDir, "20260830T101500Z-1.jsonl")
 	pids := make([]int, 14)
 	for i := range pids {
 		pids[i] = i + 1
 	}
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
 		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: pids}}, nil
 	}
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -533,17 +519,14 @@ func TestRunWarnsCapsLeftoverPidsAtTenEndToEnd(t *testing.T) {
 // run still proceeds to start its record: a records problem never
 // fails a run.
 func TestRunLeftoverCheckFailureWarnsAndContinues(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return nil, errors.New("process table unreadable") }
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return nil, errors.New("process table unreadable") }
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -559,17 +542,14 @@ func TestRunLeftoverCheckFailureWarnsAndContinues(t *testing.T) {
 // leftover-process scan scripted to no runs at all and asserts nothing
 // is printed: no leftovers is no warning.
 func TestRunSilentWithNoLeftoversEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return nil, nil }
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return nil, nil }
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -584,19 +564,16 @@ func TestRunSilentWithNoLeftoversEndToEnd(t *testing.T) {
 // nothing is printed: a run with no pids is skipped silently, never
 // printed with an empty list.
 func TestRunSilentAboutLeftoverWithNoPidsEndToEnd(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
-	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
 		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: filepath.Join(logDir, "20260830T101500Z-1.jsonl")}}, nil
 	}
-	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}

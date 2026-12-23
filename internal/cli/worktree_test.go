@@ -143,6 +143,7 @@ func repoSnapshot(t *testing.T, repo string) string {
 // rule: a bad name is a usage error like every other one, exiting 2
 // with the rejection text and the usage block, before anything runs.
 func TestParseRunArgsRejectsInvalidWorktreeNames(t *testing.T) {
+	cli := newTestCLI()
 	rejected := []string{
 		"Foo",
 		"a/b",
@@ -154,7 +155,7 @@ func TestParseRunArgsRejectsInvalidWorktreeNames(t *testing.T) {
 	}
 	for _, name := range rejected {
 		t.Run("rejected "+name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, []string{"run", "--worktree", name, "--task", "work"}, "")
+			code, stdout, stderr := cli.run(t, []string{"run", "--worktree", name, "--task", "work"}, "")
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2 (stderr %q)", code, stderr)
 			}
@@ -179,8 +180,9 @@ func TestParseRunArgsAcceptsValidWorktreeNames(t *testing.T) {
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	for _, name := range []string{"x", "version-compare", "run-2"} {
 		t.Run("accepted "+name, func(t *testing.T) {
-			useFakePi(t, backgroundHappyScript("done"))
-			code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", name}, "")
+			cli := newTestCLI()
+			cli.useFakePi(t, backgroundHappyScript("done"))
+			code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", name}, "")
 			if code != 0 {
 				t.Fatalf("exit = %d, stderr = %q", code, stderr)
 			}
@@ -198,11 +200,12 @@ func TestParseRunArgsAcceptsValidWorktreeNames(t *testing.T) {
 // creation line verbatim — the only trace a killed run leaves, so it
 // gets its own assertion (trap 6).
 func TestRunWorktreeCreatesPrivateCheckout(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	metaPath := filepath.Join(t.TempDir(), "meta.json")
 	t.Setenv("FAKEPI_META", metaPath)
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -233,9 +236,10 @@ func TestRunWorktreeCreatesPrivateCheckout(t *testing.T) {
 // existing exact-key assertion in json_contract_test, which must stay
 // green unmodified.
 func TestRunJSONWorktreeObject(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe", "--json"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -261,15 +265,16 @@ func TestRunJSONWorktreeObject(t *testing.T) {
 // worker starts, and it removes nothing: the checkout that took the
 // name is still there afterwards.
 func TestRunWorktreeRefusesTakenName(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	useFakePi(t, backgroundHappyScript("done"))
-	if code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	if code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
 		t.Fatalf("first run exit = %d, stderr = %q", code, stderr)
 	}
 	// The fake Pi log as the first run left it, so the assertion below
 	// really proves the refused run never reached Pi.
 	firstRun := fakePiLog(t)
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 2 {
 		t.Fatalf("second run exit = %d, want 2 (stderr %q)", code, stderr)
 	}
@@ -299,9 +304,10 @@ func TestRunWorktreeRefusesTakenName(t *testing.T) {
 // built from the product's own prefix — and the refusal removes
 // nothing: the branch that took the name is still there afterwards.
 func TestRunWorktreeRefusesLeftoverBranch(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	useFakePi(t, backgroundHappyScript("done"))
-	if code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	if code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
 		t.Fatalf("first run exit = %d, stderr = %q", code, stderr)
 	}
 	firstRun := fakePiLog(t)
@@ -312,7 +318,7 @@ func TestRunWorktreeRefusesLeftoverBranch(t *testing.T) {
 	if !gitRefExists(t, repo, "refs/heads/run/probe") {
 		t.Fatalf("test setup: branch run/probe must still exist")
 	}
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 2 {
 		t.Fatalf("second run exit = %d, want 2 (stderr %q)", code, stderr)
 	}
@@ -341,15 +347,14 @@ func TestRunWorktreeRefusesLeftoverBranch(t *testing.T) {
 // The record-directory assertion is what pins that the refusal happens
 // before the run record is written: nothing may claim the run started.
 func TestRunWorktreeRefusesGitCollision(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	gitRun(t, repo, "branch", "run")
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
-	originalDir := runlogDir
-	runlogDir = func() (string, error) { return logDir, nil }
-	t.Cleanup(func() { runlogDir = originalDir })
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2 (stderr %q)", code, stderr)
 	}
@@ -422,6 +427,7 @@ func TestRunWorktreePreparationExitPrecedence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			cli := newTestCLI()
 			repo := canonicalRepo(t, newGitWorkspace(t))
 			if test.name == "refusal" {
 				path := filepath.Join(repo, ".pi-worker", "worktrees", "probe")
@@ -429,8 +435,8 @@ func TestRunWorktreePreparationExitPrecedence(t *testing.T) {
 					t.Fatalf("make leftover worktree directory: %v", err)
 				}
 			}
-			useFakePi(t, backgroundHappyScript("done"))
-			code, stdout, stderr := runCLIWithContext(t, test.context(), []string{
+			cli.useFakePi(t, backgroundHappyScript("done"))
+			code, stdout, stderr := cli.runContext(t, test.context(), []string{
 				"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe",
 			}, "")
 			if code != test.wantCode {
@@ -452,9 +458,10 @@ func TestRunWorktreePreparationExitPrecedence(t *testing.T) {
 // TestRunWorktreeLeftBehind pins that nothing is ever removed: the
 // checkout and its branch still exist after the run finished.
 func TestRunWorktreeLeftBehind(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
-	useFakePi(t, backgroundHappyScript("done"))
-	if code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	if code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, ""); code != 0 {
 		t.Fatalf("run exit = %d, stderr = %q", code, stderr)
 	}
 	checkout := filepath.Join(repo, ".pi-worker", "worktrees", "probe")
@@ -472,12 +479,13 @@ func TestRunWorktreeLeftBehind(t *testing.T) {
 // run with the same name would silently get a fresh start instead of
 // the refusal a leftover earns.
 func TestRunWorktreeFailedRunKeepsCheckout(t *testing.T) {
+	cli := newTestCLI()
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	// Pi refuses the prompt, so the worker fails.
 	failing := backgroundHappyScript("done")
 	failing.Triggers["prompt"] = []script.Step{{Response: &script.Response{Success: false, Error: "agent failed"}}}
-	useFakePi(t, failing)
-	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	cli.useFakePi(t, failing)
+	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 5 {
 		t.Fatalf("exit = %d, want 5 (stderr %q)", code, stderr)
 	}
@@ -494,8 +502,9 @@ func TestRunWorktreeFailedRunKeepsCheckout(t *testing.T) {
 // refusal: --worktree exits 2 with the work-tree message, alone, with
 // no usage block and no JSON document.
 func TestRunWorktreeRequiresGitWorkTree(t *testing.T) {
+	cli := newTestCLI()
 	chdirPlain(t)
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--worktree", "probe"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2 (stderr %q)", code, stderr)
 	}

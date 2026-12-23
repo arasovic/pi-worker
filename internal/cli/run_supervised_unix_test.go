@@ -64,12 +64,13 @@ func killRunProcesses(t *testing.T, supervisorPID, piPID int) {
 // child, the child stays a zombie that still passes the liveness check and
 // the wait never ends.
 func TestRunReportsAKilledSupervisorAtOnce(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	manager := useFakePi(t, heldHappyScript("never finished", 60_000))
+	manager := cli.useFakePi(t, heldHappyScript("never finished", 60_000))
 	pidFile := filepath.Join(t.TempDir(), "pi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidFile)
 
-	r := startInFlightRun(context.Background(), []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
+	r := cli.startInFlightRun(context.Background(), []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
 	runID := r.runID(t)
 	waitForRequestLog(t, os.Getenv("FAKEPI_LOG"), "prompt")
 	piPID := readPIDFile(t, pidFile)
@@ -101,12 +102,13 @@ func TestRunReportsAKilledSupervisorAtOnce(t *testing.T) {
 // TestRunReportsAnUnreadableRunAsAFailure requires that a `run` whose stored
 // state can no longer be read exits 9 with no document.
 func TestRunReportsAnUnreadableRunAsAFailure(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	manager := useFakePi(t, heldHappyScript("never finished", 60_000))
+	manager := cli.useFakePi(t, heldHappyScript("never finished", 60_000))
 	pidFile := filepath.Join(t.TempDir(), "pi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidFile)
 
-	r := startInFlightRun(context.Background(), []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
+	r := cli.startInFlightRun(context.Background(), []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
 	runID := r.runID(t)
 	waitForRequestLog(t, os.Getenv("FAKEPI_LOG"), "prompt")
 	piPID := readPIDFile(t, pidFile)

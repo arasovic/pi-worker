@@ -37,9 +37,9 @@ func TestRunsWorkerAnswerRunningActivity(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := runsWorkerAnswer(background.WorkerSnapshot{Activity: tt.activity})
+			got := workerAnswer(background.WorkerSnapshot{Activity: tt.activity})
 			if got != tt.want {
-				t.Fatalf("runsWorkerAnswer = %q, want %q", got, tt.want)
+				t.Fatalf("workerAnswer = %q, want %q", got, tt.want)
 			}
 		})
 	}
@@ -53,8 +53,8 @@ func TestRunsWorkerAnswerFinishedUnchanged(t *testing.T) {
 		Activity: &pi.Activity{LastEventAt: at, LastTool: "bash", ToolCalls: 34},
 		Result:   &pi.WorkerResult{Explanation: "the answer\nwrapped"},
 	}
-	if got := runsWorkerAnswer(worker); got != "the answer wrapped" {
-		t.Fatalf("runsWorkerAnswer = %q, want the finished worker's own answer", got)
+	if got := workerAnswer(worker); got != "the answer wrapped" {
+		t.Fatalf("workerAnswer = %q, want the finished worker's own answer", got)
 	}
 }
 
@@ -64,11 +64,11 @@ func TestRunsWorkerAnswerFinishedUnchanged(t *testing.T) {
 func renderRunsSnapshotText(t *testing.T, snap background.Snapshot) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if code := renderRunsSnapshot(&stdout, &stderr, false, snap, ""); code != 0 {
-		t.Fatalf("renderRunsSnapshot = %d, want 0; stderr = %q", code, stderr.String())
+	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(false, snap, ""); code != 0 {
+		t.Fatalf("printSnapshot = %d, want 0; stderr = %q", code, stderr.String())
 	}
 	if stderr.Len() != 0 {
-		t.Fatalf("renderRunsSnapshot stderr = %q, want empty", stderr.String())
+		t.Fatalf("printSnapshot stderr = %q, want empty", stderr.String())
 	}
 	return stdout.String()
 }
@@ -131,8 +131,8 @@ func TestRenderRunsSnapshotPrintsTimedOutWarningAndReportStart(t *testing.T) {
 	if !strings.HasSuffix(shown, "\u2026") {
 		t.Fatalf("report line = %q, want it cut with an ellipsis", reportLine)
 	}
-	if got := utf8.RuneCountInString(strings.TrimSuffix(shown, "\u2026")); got != runsReportStartRunes {
-		t.Fatalf("report line shows %d runes before the ellipsis, want %d", got, runsReportStartRunes)
+	if got := utf8.RuneCountInString(strings.TrimSuffix(shown, "\u2026")); got != shownReportRunes {
+		t.Fatalf("report line shows %d runes before the ellipsis, want %d", got, shownReportRunes)
 	}
 	if !strings.Contains(out, "full text: pi-worker runs status 20260926T222744Z-7099 --json\n") {
 		t.Fatalf("stdout = %q, want the full-text pointer with the run id", out)
@@ -154,7 +154,7 @@ func TestRenderRunsSnapshotReportAtOrUnderLimitHasNoEllipsisOrFullText(t *testin
 		report string
 	}{
 		{name: "shorter than the limit", report: "a brief wrap-up report"},
-		{name: "exactly the limit", report: strings.Repeat("a", runsReportStartRunes)},
+		{name: "exactly the limit", report: strings.Repeat("a", shownReportRunes)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			out := renderRunsSnapshotText(t, timeoutRunsSnapshot(1, tt.report))
@@ -176,7 +176,7 @@ func TestRenderRunsSnapshotReportAtOrUnderLimitHasNoEllipsisOrFullText(t *testin
 // splits a rune: a multibyte report cut at the limit stays valid UTF-8 and
 // shows exactly the limit's worth of runes before the ellipsis.
 func TestRenderRunsSnapshotReportCutOnRuneBoundary(t *testing.T) {
-	report := strings.Repeat("\u6f22", runsReportStartRunes+20)
+	report := strings.Repeat("\u6f22", shownReportRunes+20)
 	out := renderRunsSnapshotText(t, timeoutRunsSnapshot(1, report))
 	reportLine, ok := lineWithPrefix(out, "worker 1 report: ")
 	if !ok {
@@ -190,8 +190,8 @@ func TestRenderRunsSnapshotReportCutOnRuneBoundary(t *testing.T) {
 	if !utf8.ValidString(prefix) {
 		t.Fatalf("report prefix %q is not valid UTF-8; the cut split a rune", prefix)
 	}
-	if got := utf8.RuneCountInString(prefix); got != runsReportStartRunes {
-		t.Fatalf("report prefix = %d runes, want %d", got, runsReportStartRunes)
+	if got := utf8.RuneCountInString(prefix); got != shownReportRunes {
+		t.Fatalf("report prefix = %d runes, want %d", got, shownReportRunes)
 	}
 }
 
@@ -271,7 +271,7 @@ func TestRenderRunsSnapshotExtraLinesFollowWorkerOrderAndFullTextOnce(t *testing
 					Status:             pi.StatusTimedOut,
 					Error:              "timed out",
 					Warning:            "warning one",
-					PartialExplanation: strings.Repeat("a", runsReportStartRunes+1),
+					PartialExplanation: strings.Repeat("a", shownReportRunes+1),
 				},
 			},
 			{
@@ -280,7 +280,7 @@ func TestRenderRunsSnapshotExtraLinesFollowWorkerOrderAndFullTextOnce(t *testing
 				Result: &pi.WorkerResult{
 					Status:             pi.StatusError,
 					Error:              "boom",
-					PartialExplanation: strings.Repeat("b", runsReportStartRunes+1),
+					PartialExplanation: strings.Repeat("b", shownReportRunes+1),
 				},
 			},
 		},
@@ -306,10 +306,10 @@ func TestRenderRunsSnapshotExtraLinesFollowWorkerOrderAndFullTextOnce(t *testing
 // human lines never leak into the --json document: it stays the stored
 // snapshot, byte for byte.
 func TestRenderRunsSnapshotJSONIsUnchangedByExtraLines(t *testing.T) {
-	snap := timeoutRunsSnapshot(1, strings.Repeat("x", runsReportStartRunes+5))
+	snap := timeoutRunsSnapshot(1, strings.Repeat("x", shownReportRunes+5))
 	var stdout, stderr bytes.Buffer
-	if code := renderRunsSnapshot(&stdout, &stderr, true, snap, ""); code != 0 {
-		t.Fatalf("renderRunsSnapshot --json = %d, stderr = %q", code, stderr.String())
+	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(true, snap, ""); code != 0 {
+		t.Fatalf("printSnapshot --json = %d, stderr = %q", code, stderr.String())
 	}
 	want, err := json.Marshal(snap)
 	if err != nil {
@@ -378,7 +378,7 @@ func TestRunsWaitExitsByStoredOutcome(t *testing.T) {
 		}},
 	}
 	var stdout, stderr bytes.Buffer
-	code := runsRenderWaited(&stdout, &stderr, runsOptions{}, snap, "")
+	code := newTestCLI().app(nil, &stdout, &stderr).printWaited(runsOptions{}, snap)
 	if !strings.HasSuffix(stdout.String(), "outcome=internal-error\n") {
 		t.Fatalf("stdout = %q, want it to end with outcome=internal-error", stdout.String())
 	}
@@ -412,16 +412,14 @@ func TestRunsRenderPrintsTheRunError(t *testing.T) {
 	tableOnly := snap
 	tableOnly.Result = nil
 
-	for name, render := range map[string]func(stdout, stderr *bytes.Buffer){
-		"result": func(stdout, stderr *bytes.Buffer) { runsRenderWaited(stdout, stderr, runsOptions{}, snap, "") },
-		"table":  func(stdout, stderr *bytes.Buffer) { renderRunsSnapshot(stdout, stderr, false, tableOnly, "") },
-		"json": func(stdout, stderr *bytes.Buffer) {
-			runsRenderWaited(stdout, stderr, runsOptions{json: true}, snap, "")
-		},
+	for name, render := range map[string]func(a *app){
+		"result": func(a *app) { a.printWaited(runsOptions{}, snap) },
+		"table":  func(a *app) { a.printSnapshot(false, tableOnly, "") },
+		"json":   func(a *app) { a.printWaited(runsOptions{json: true}, snap) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
-			render(&stdout, &stderr)
+			render(newTestCLI().app(nil, &stdout, &stderr))
 			if !strings.HasPrefix(stderr.String(), wantLine) || strings.Count(stderr.String(), wantLine) != 1 {
 				t.Fatalf("stderr = %q, want it to start with %q once", stderr.String(), wantLine)
 			}

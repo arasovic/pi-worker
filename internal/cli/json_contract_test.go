@@ -55,8 +55,9 @@ func requireJSONArray(t *testing.T, value any, name string) []any {
 }
 
 func TestPublicJSONDocumentShapes(t *testing.T) {
+	cli := newTestCLI()
 	t.Run("version", func(t *testing.T) {
-		code, stdout, stderr := runCLI(t, []string{"version", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"version", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("version = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -64,8 +65,9 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("models", func(t *testing.T) {
-		installFakeCatalog(t, &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
-		code, stdout, stderr := runCLI(t, []string{"models", "--json"}, "")
+		cli := newTestCLI()
+		cli.useCatalog(&fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
+		code, stdout, stderr := cli.run(t, []string{"models", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("models = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -76,8 +78,9 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("doctor", func(t *testing.T) {
-		installDoctorDependencies(t, readyDoctorDependencies())
-		code, stdout, stderr := runCLI(t, []string{"doctor", "--json"}, "")
+		cli := newTestCLI()
+		cli.useDoctor(readyDoctorDependencies())
+		code, stdout, stderr := cli.run(t, []string{"doctor", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("doctor = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -88,12 +91,13 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("config show", func(t *testing.T) {
+		cli := newTestCLI()
 		path := filepath.Join(t.TempDir(), "config.json")
 		if err := config.Save(path, config.Config{SchemaVersion: 2, MaxModelWorkers: 3}); err != nil {
 			t.Fatal(err)
 		}
-		installConfigPath(t, path)
-		code, stdout, stderr := runCLI(t, []string{"config", "show", "--json"}, "")
+		cli.useConfigPath(path)
+		code, stdout, stderr := cli.run(t, []string{"config", "show", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("config show = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -101,8 +105,9 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("skill receipt path", func(t *testing.T) {
-		installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
-		code, stdout, stderr := runCLI(t, []string{"skill", "receipt-path", "--json"}, "")
+		cli := newTestCLI()
+		cli.useReceiptPath(filepath.Join(t.TempDir(), "skill-install.json"))
+		code, stdout, stderr := cli.run(t, []string{"skill", "receipt-path", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("skill receipt-path = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -110,8 +115,9 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("skill status", func(t *testing.T) {
-		installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
-		code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+		cli := newTestCLI()
+		cli.useReceiptPath(filepath.Join(t.TempDir(), "skill-install.json"))
+		code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 		if code != 3 || stderr != "" {
 			t.Fatalf("skill status = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -125,8 +131,7 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 		assertExactJSONKeys(t, external, "state", "targets")
 		requireJSONArray(t, external["targets"], "externalInspection.targets")
 
-		original := inspectSkillReceipt
-		inspectSkillReceipt = func(string) (skillinstall.Inspection, error) {
+		cli.env.inspectReceipt = func(string) (skillinstall.Inspection, error) {
 			return skillinstall.Inspection{
 				SchemaVersion:    skillinstall.SchemaVersion,
 				ReceiptPath:      "/receipt.json",
@@ -143,8 +148,7 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 				},
 			}, nil
 		}
-		t.Cleanup(func() { inspectSkillReceipt = original })
-		code, stdout, stderr = runCLI(t, []string{"skill", "status", "--json"}, "")
+		code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
 		if code != 3 || stderr != "" {
 			t.Fatalf("skill status with versions = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -153,10 +157,11 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("runs list", func(t *testing.T) {
+		cli := newTestCLI()
 		dir := t.TempDir()
-		withRunlogDir(t, dir)
+		cli.useRecordsDir(t, dir)
 		writeListRecord(t, dir, "20260830T101500Z-1", deadPID, "2026-08-30T10:15:00Z", "/ws", 1, true, "completed", "")
-		code, stdout, stderr := runCLI(t, []string{"runs", "list", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"runs", "list", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("runs list = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -167,10 +172,11 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("runs prune", func(t *testing.T) {
+		cli := newTestCLI()
 		dir := t.TempDir()
-		withRunlogDir(t, dir)
+		cli.useRecordsDir(t, dir)
 		writeListRecord(t, dir, "20260830T101500Z-1", deadPID, "2026-08-30T10:15:00Z", "/ws", 1, true, "completed", "")
-		code, stdout, stderr := runCLI(t, []string{"runs", "prune", "--keep", "0", "--yes", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"runs", "prune", "--keep", "0", "--yes", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("runs prune = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -182,6 +188,7 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 	})
 
 	t.Run("run", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
 		// The fake Pi offers no max thinking level but does offer high, so the
 		// worker falls back to the nearest available level and warns, and it
@@ -195,8 +202,8 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 		}
 		fakePi.Triggers["get_available_thinking_levels"] = []script.Step{{Response: &script.Response{Success: true, Data: json.RawMessage(`{"levels":["off","medium","high"]}`)}}}
 		fakePi.Triggers["set_thinking_level"] = []script.Step{{Response: &script.Response{Success: true}}}
-		useFakePi(t, fakePi)
-		code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--thinking", "max", "--task", "work", "--json"}, "")
+		cli.useFakePi(t, fakePi)
+		code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--thinking", "max", "--task", "work", "--json"}, "")
 		if code != 0 || withoutRunLine(t, stderr) != "pi-worker: worker 1: requested thinking=max unavailable; continuing with nearest available thinking=high\n" {
 			t.Fatalf("run = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -222,7 +229,7 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prepareWorktree alpha: %v", err)
 		}
-		code, stdout, stderr := runCLI(t, []string{"worktrees", "list", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"worktrees", "list", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("worktrees list = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -250,7 +257,7 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("prepareWorktree: %v", err)
 		}
-		code, stdout, stderr := runCLI(t, []string{"worktrees", "remove", "probe", "--yes", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", "probe", "--yes", "--json"}, "")
 		if code != 0 || stderr != "" {
 			t.Fatalf("worktrees remove = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -271,15 +278,15 @@ func TestPublicJSONDocumentShapes(t *testing.T) {
 // runWhileFakePiHolds runs args against a fake Pi that holds its prompt,
 // calls during once the worker is in flight, and returns what the run
 // printed: during changes the workspace the way a worker's tools would.
-func runWhileFakePiHolds(t *testing.T, args []string, during func()) (int, string, string) {
+func (cli *testCLI) runWhileFakePiHolds(t *testing.T, args []string, during func()) (int, string, string) {
 	t.Helper()
-	useFakePi(t, heldHappyScript("done", 2000))
+	cli.useFakePi(t, heldHappyScript("done", 2000))
 	var code int
 	var stdout, stderr string
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		code, stdout, stderr = runCLI(t, args, "")
+		code, stdout, stderr = cli.run(t, args, "")
 	}()
 	waitForRequestLog(t, os.Getenv("FAKEPI_LOG"), "prompt")
 	during()
@@ -288,8 +295,9 @@ func runWhileFakePiHolds(t *testing.T, args []string, during func()) (int, strin
 }
 
 func TestRunJSONGitObjectExactKeysWithBranchAndStash(t *testing.T) {
+	cli := newTestCLI()
 	repo := newGitWorkspace(t)
-	code, stdout, stderr := runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--json"}, func() {
+	code, stdout, stderr := cli.runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--json"}, func() {
 		gitRun(t, repo, "checkout", "-q", "-b", "feature")
 		if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("stashed\n"), 0o644); err != nil {
 			t.Errorf("write file: %v", err)
@@ -340,9 +348,10 @@ func TestRunJSONGitObjectExactKeysWithBranchAndStash(t *testing.T) {
 }
 
 func TestRunJSONGitObjectExactKeysOmitsDetachedBranch(t *testing.T) {
+	cli := newTestCLI()
 	repo := newGitWorkspace(t)
 	gitRun(t, repo, "checkout", "--detach", "HEAD")
-	code, stdout, stderr := runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--json"}, func() {
+	code, stdout, stderr := cli.runWhileFakePiHolds(t, []string{"run", "--model", "acme/m-1", "--task", "work", "--json"}, func() {
 		if err := os.WriteFile(filepath.Join(repo, "file.txt"), []byte("two\n"), 0o644); err != nil {
 			t.Errorf("write file: %v", err)
 			return

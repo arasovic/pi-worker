@@ -59,7 +59,7 @@ func TestPruneSymlinkRecordByTheLinkNotTheTarget(t *testing.T) {
 	// The same link, selected under an outcome that is never spared: a gate
 	// that refused it by type would leave it forever, and one that followed
 	// it would destroy the target.
-	h.ListRecords = func(string) ([]runlog.Run, error) {
+	h.listRecords = func(string) ([]runlog.Run, error) {
 		return []runlog.Run{{RunID: runID, Outcome: "completed", Path: linkPath}}, nil
 	}
 	results := deleteAll(planAndPin(t, h, 0))

@@ -27,18 +27,18 @@ type runArtifact struct {
 // one. The artifacts map keeps every place an id was found, each path
 // once, directories first, so a prune of the run removes all of them.
 func (h *History) listRunInventory(dir, bgRoot string) ([]runlog.Run, map[string][]runArtifact, error) {
-	flatRuns, err := h.ListRecords(dir)
+	flatRuns, err := h.listRecords(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list runs: %w", err)
 	}
 	// The directory reader skips everything that is not a directory
 	// named by a run id, so the flat records and reported.json inside
 	// the records directory are not read twice.
-	dirRuns, err := h.ListRunDirs(dir)
+	dirRuns, err := h.listRunDirs(dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list run directories: %w", err)
 	}
-	bgRuns, err := h.ListRunDirs(bgRoot)
+	bgRuns, err := h.listRunDirs(bgRoot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list background runs: %w", err)
 	}

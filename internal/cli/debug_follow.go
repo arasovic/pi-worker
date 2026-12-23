@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/background"
 )
 
 // debugFollowInterval is how often followDebugLog looks for new debug lines.
@@ -63,4 +65,13 @@ func followDebugLog(path string, w io.Writer) (stop func()) {
 		close(quit)
 		<-done
 	}
+}
+
+// streamDebugLog copies a run's debug log to stderr while enabled, until the
+// returned function is called.
+func (a *app) streamDebugLog(enabled bool, manager *background.Manager, runID string) (stop func()) {
+	if !enabled {
+		return func() {}
+	}
+	return followDebugLog(manager.DebugLogPath(runID), a.stderr)
 }

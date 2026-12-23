@@ -13,16 +13,16 @@ type History struct {
 	Records string
 	// Legacy is where older versions kept background run directories.
 	Legacy string
-	// ListRecords reads the flat records of a directory, ListRunDirs its run
-	// directories.
-	ListRecords func(dir string) ([]runlog.Run, error)
-	ListRunDirs func(root string) ([]runlog.Run, error)
+	// listRecords reads the flat records of a directory, listRunDirs its run
+	// directories. Tests replace them to list what the readers never would.
+	listRecords func(dir string) ([]runlog.Run, error)
+	listRunDirs func(root string) ([]runlog.Run, error)
 }
 
 // New returns the history of the runs under records and legacy. It touches
 // nothing.
 func New(records, legacy string) *History {
-	return &History{Records: records, Legacy: legacy, ListRecords: runlog.List, ListRunDirs: background.ListRuns}
+	return &History{Records: records, Legacy: legacy, listRecords: runlog.List, listRunDirs: background.ListRuns}
 }
 
 // List returns one entry per run id, newest first. The slice is never nil and

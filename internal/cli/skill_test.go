@@ -21,15 +21,16 @@ const (
 )
 
 func TestSkillReceiptPathOutputsPathForHumanAndJSON(t *testing.T) {
+	cli := newTestCLI()
 	receiptPath := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, receiptPath)
+	cli.useReceiptPath(receiptPath)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "receipt-path"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "receipt-path"}, "")
 	if code != 0 || stdout != receiptPath+"\n" || stderr != "" {
 		t.Fatalf("receipt-path = (%d, %q, %q)", code, stdout, stderr)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"skill", "receipt-path", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"skill", "receipt-path", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("receipt-path --json = (%d, %q)", code, stderr)
 	}
@@ -49,7 +50,8 @@ func TestSkillReceiptPathOutputsPathForHumanAndJSON(t *testing.T) {
 }
 
 func TestSkillReceiptPathRejectsDuplicateOrUnknownFlagsAndArguments(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
+	cli := newTestCLI()
+	cli.useReceiptPath(filepath.Join(t.TempDir(), "skill-install.json"))
 
 	for _, args := range [][]string{
 		{"skill", "receipt-path", "--json", "--json"},
@@ -57,7 +59,7 @@ func TestSkillReceiptPathRejectsDuplicateOrUnknownFlagsAndArguments(t *testing.T
 		{"skill", "receipt-path", "extra"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
 				t.Fatalf("receipt-path %v = (%d, %q, %q)", args, code, stdout, stderr)
 			}
@@ -66,10 +68,11 @@ func TestSkillReceiptPathRejectsDuplicateOrUnknownFlagsAndArguments(t *testing.T
 }
 
 func TestSkillReceiptPathRequiresAbsolutePath(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join("relative", "skill-install.json"))
+	cli := newTestCLI()
+	cli.useReceiptPath(filepath.Join("relative", "skill-install.json"))
 	for _, args := range [][]string{{"skill", "receipt-path"}, {"skill", "receipt-path", "--json"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 9 || stdout != "" || !strings.Contains(stderr, "absolute") {
 				t.Fatalf("receipt-path %v = (%d, %q, %q)", args, code, stdout, stderr)
 			}
@@ -78,24 +81,26 @@ func TestSkillReceiptPathRequiresAbsolutePath(t *testing.T) {
 }
 
 func TestSkillReceiptPathFailureFromPathResolverReturnsInternalError(t *testing.T) {
+	cli := newTestCLI()
 	errResolver := errors.New("os.UserConfigDir failure")
-	installSkillReceiptPathFunc(t, func() (string, error) { return "", errResolver })
+	cli.env.receiptPath = func() (string, error) { return "", errResolver }
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "receipt-path"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "receipt-path"}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "determine skill receipt path") {
 		t.Fatalf("receipt-path failure = (%d, %q, %q)", code, stdout, stderr)
 	}
 }
 
 func TestSkillReceiptPathCancellationAfterResolutionDoesNotRenderResult(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	installSkillReceiptPathFunc(t, func() (string, error) {
+	cli.env.receiptPath = func() (string, error) {
 		close(entered)
 		<-release
 		return path, nil
-	})
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	type result struct {
@@ -105,7 +110,7 @@ func TestSkillReceiptPathCancellationAfterResolutionDoesNotRenderResult(t *testi
 	}
 	done := make(chan result, 1)
 	go func() {
-		code, stdout, stderr := runCLIWithContext(t, ctx, []string{"skill", "receipt-path", "--json"}, "")
+		code, stdout, stderr := cli.runContext(t, ctx, []string{"skill", "receipt-path", "--json"}, "")
 		done <- result{code: code, stdout: stdout, stderr: stderr}
 	}()
 	<-entered
@@ -118,6 +123,7 @@ func TestSkillReceiptPathCancellationAfterResolutionDoesNotRenderResult(t *testi
 }
 
 func TestSkillStatusVerifiedOutputsExit0AndCanonicalTarget(t *testing.T) {
+	cli := newTestCLI()
 	installBuildVersion(t, "1")
 	root := t.TempDir()
 	target := filepath.Join(root, "canonical")
@@ -142,9 +148,9 @@ func TestSkillStatusVerifiedOutputsExit0AndCanonicalTarget(t *testing.T) {
 	}
 	path := filepath.Join(root, "skill-install.json")
 	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("status verified json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -173,7 +179,7 @@ func TestSkillStatusVerifiedOutputsExit0AndCanonicalTarget(t *testing.T) {
 		t.Fatalf("external targets = %#v", external["targets"])
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
+	code, stdout, stderr = cli.run(t, []string{"skill", "status"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("status verified human = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -184,6 +190,7 @@ func TestSkillStatusVerifiedOutputsExit0AndCanonicalTarget(t *testing.T) {
 }
 
 func TestSkillStatusHumanOutputBoundsAndFlattensDynamicValues(t *testing.T) {
+	cli := newTestCLI()
 	inspection := skillinstall.Inspection{
 		SchemaVersion:   skillinstall.SchemaVersion,
 		ReceiptPath:     "/receipt\ninjected-" + strings.Repeat("x", 2000),
@@ -200,12 +207,10 @@ func TestSkillStatusHumanOutputBoundsAndFlattensDynamicValues(t *testing.T) {
 			}},
 		},
 	}
-	original := inspectSkillReceipt
-	inspectSkillReceipt = func(string) (skillinstall.Inspection, error) { return inspection, nil }
-	t.Cleanup(func() { inspectSkillReceipt = original })
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
+	cli.env.inspectReceipt = func(string) (skillinstall.Inspection, error) { return inspection, nil }
+	cli.useReceiptPath(filepath.Join(t.TempDir(), "skill-install.json"))
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("skill status = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -220,10 +225,11 @@ func TestSkillStatusHumanOutputBoundsAndFlattensDynamicValues(t *testing.T) {
 }
 
 func TestSkillStatusMissingReceiptPathIsNotReady(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status missing = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -255,6 +261,7 @@ func TestSkillStatusMissingReceiptPathIsNotReady(t *testing.T) {
 
 func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
 	t.Run("missing target", func(t *testing.T) {
+		cli := newTestCLI()
 		root := t.TempDir()
 		receipt := skillinstall.Receipt{
 			SchemaVersion:    skillinstall.SchemaVersion,
@@ -269,16 +276,16 @@ func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
 		}
 		path := filepath.Join(root, "skill-install.json")
 		writeReceiptForSkillTest(t, path, receipt)
-		installSkillReceiptPath(t, path)
+		cli.useReceiptPath(path)
 
-		code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
+		code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
 		if code != 3 || stderr != "" {
 			t.Fatalf("status missing target = (%d, %q, %q)", code, stdout, stderr)
 		}
 		if !strings.Contains(stdout, "status: missing") {
 			t.Fatalf("status output = %q", stdout)
 		}
-		code, stdout, stderr = runCLI(t, []string{"skill", "status", "--json"}, "")
+		code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
 		if code != 3 || stderr != "" {
 			t.Fatalf("status missing target json = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -292,6 +299,7 @@ func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
 	})
 
 	t.Run("hash drift", func(t *testing.T) {
+		cli := newTestCLI()
 		root := t.TempDir()
 		target := filepath.Join(root, "target")
 		writeFileForSkillTest(t, filepath.Join(target, "one.txt"), "one")
@@ -308,9 +316,9 @@ func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
 		}
 		path := filepath.Join(root, "skill-install.json")
 		writeReceiptForSkillTest(t, path, receipt)
-		installSkillReceiptPath(t, path)
+		cli.useReceiptPath(path)
 
-		code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+		code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 		if code != 3 || stderr != "" {
 			t.Fatalf("status drift = (%d, %q, %q)", code, stdout, stderr)
 		}
@@ -325,6 +333,7 @@ func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
 }
 
 func TestSkillStatusBlockedUnmanagedIncludesPathSpecificRecovery(t *testing.T) {
+	cli := newTestCLI()
 	root := t.TempDir()
 	target := filepath.Join(root, "pi-worker")
 	writeFileForSkillTest(t, filepath.Join(target, "tool.txt"), "tool")
@@ -355,9 +364,9 @@ func TestSkillStatusBlockedUnmanagedIncludesPathSpecificRecovery(t *testing.T) {
 	}
 	path := filepath.Join(root, "skill-install.json")
 	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status unmanaged = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -368,7 +377,7 @@ func TestSkillStatusBlockedUnmanagedIncludesPathSpecificRecovery(t *testing.T) {
 		t.Fatalf("path-specific recovery must be rendered once: %q", stdout)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status unmanaged json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -385,6 +394,7 @@ func TestSkillStatusBlockedUnmanagedIncludesPathSpecificRecovery(t *testing.T) {
 }
 
 func TestSkillStatusBlockedDriftedConflictingAndMixedTargetStates(t *testing.T) {
+	cli := newTestCLI()
 	root := t.TempDir()
 	managed := filepath.Join(root, "pi-worker")
 	drifted := filepath.Join(root, "drifted")
@@ -430,9 +440,9 @@ func TestSkillStatusBlockedDriftedConflictingAndMixedTargetStates(t *testing.T) 
 	}
 	path := filepath.Join(root, "skill-install.json")
 	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status mixed json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -457,7 +467,7 @@ func TestSkillStatusBlockedDriftedConflictingAndMixedTargetStates(t *testing.T) 
 	}
 
 	// Human output validates per-target recovery lines.
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
+	code, stdout, stderr = cli.run(t, []string{"skill", "status"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status mixed = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -476,6 +486,7 @@ func TestSkillStatusBlockedDriftedConflictingAndMixedTargetStates(t *testing.T) 
 }
 
 func TestSkillStatusMarkerlessUnmanagedConflictingPathOmitsGlobalRecovery(t *testing.T) {
+	cli := newTestCLI()
 	root := t.TempDir()
 	managed := filepath.Join(root, "pi-worker")
 	writeFileForSkillTest(t, filepath.Join(managed, "tool.txt"), "tool")
@@ -498,9 +509,9 @@ func TestSkillStatusMarkerlessUnmanagedConflictingPathOmitsGlobalRecovery(t *tes
 	}
 	path := filepath.Join(root, "skill-install.json")
 	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status markerless = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -516,6 +527,7 @@ func TestSkillStatusMarkerlessUnmanagedConflictingPathOmitsGlobalRecovery(t *tes
 func TestSkillStatusFailedReceiptExposesOnlyExactSafeRecovery(t *testing.T) {
 	for _, recovery := range [][]string{{skillinstall.SafeRecoveryCommand}, {"arbitrary"}, {skillinstall.SafeRecoveryCommand, "arbitrary"}} {
 		t.Run(strings.Join(recovery, "+"), func(t *testing.T) {
+			cli := newTestCLI()
 			root := t.TempDir()
 			receipt := skillinstall.Receipt{
 				SchemaVersion:    skillinstall.SchemaVersion,
@@ -526,9 +538,9 @@ func TestSkillStatusFailedReceiptExposesOnlyExactSafeRecovery(t *testing.T) {
 			}
 			path := filepath.Join(root, "skill-install.json")
 			writeReceiptForSkillTest(t, path, receipt)
-			installSkillReceiptPath(t, path)
+			cli.useReceiptPath(path)
 
-			code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+			code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 			if code != 3 || stderr != "" {
 				t.Fatalf("status failed = (%d, %q, %q)", code, stdout, stderr)
 			}
@@ -550,6 +562,7 @@ func TestSkillStatusFailedReceiptExposesOnlyExactSafeRecovery(t *testing.T) {
 func TestSkillStatusSkippedAndFailedOutcomesReturnReadyStyleExit3(t *testing.T) {
 	for _, outcome := range []skillinstall.Outcome{skillinstall.OutcomeSkipped, skillinstall.OutcomeFailed} {
 		t.Run(string(outcome), func(t *testing.T) {
+			cli := newTestCLI()
 			root := t.TempDir()
 			receipt := skillinstall.Receipt{
 				SchemaVersion:    skillinstall.SchemaVersion,
@@ -559,9 +572,9 @@ func TestSkillStatusSkippedAndFailedOutcomesReturnReadyStyleExit3(t *testing.T) 
 			}
 			path := filepath.Join(root, "skill-install.json")
 			writeReceiptForSkillTest(t, path, receipt)
-			installSkillReceiptPath(t, path)
+			cli.useReceiptPath(path)
 
-			code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
+			code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
 			if code != 3 || stderr != "" {
 				t.Fatalf("status %s = (%d, %q, %q)", outcome, code, stdout, stderr)
 			}
@@ -573,40 +586,43 @@ func TestSkillStatusSkippedAndFailedOutcomesReturnReadyStyleExit3(t *testing.T) 
 }
 
 func TestSkillStatusMalformedReceiptIsInternalFailure(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
 	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"installerVersion":"1","outcome":"installed"`), 0o600); err != nil {
 		t.Fatalf("write malformed receipt: %v", err)
 	}
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "inspect skill status") {
 		t.Fatalf("malformed status = (%d, %q, %q)", code, stdout, stderr)
 	}
 }
 
 func TestSkillStatusUsageAndCancellationHaveNoStdout(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
+	cli := newTestCLI()
+	cli.useReceiptPath(filepath.Join(t.TempDir(), "skill-install.json"))
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json", "extra"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json", "extra"}, "")
 	if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
 		t.Fatalf("status usage = (%d, %q, %q)", code, stdout, stderr)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	code, stdout, stderr = runCLIWithContext(t, ctx, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr = cli.runContext(t, ctx, []string{"skill", "status", "--json"}, "")
 	if code != 8 || stdout != "" || !strings.Contains(stderr, "skill cancelled") {
 		t.Fatalf("status cancelled = (%d, %q, %q)", code, stdout, stderr)
 	}
 }
 
 func TestSkillStatusCancellationAfterInspectionDoesNotRenderResult(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	installSkillInspector(t, func(string) (skillinstall.Inspection, error) {
+	cli.env.inspectReceipt = func(string) (skillinstall.Inspection, error) {
 		close(entered)
 		<-release
 		return skillinstall.Inspection{
@@ -614,7 +630,7 @@ func TestSkillStatusCancellationAfterInspectionDoesNotRenderResult(t *testing.T)
 			ReceiptPath:   path,
 			Status:        skillinstall.StatusVerified,
 		}, nil
-	})
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	type result struct {
@@ -624,7 +640,7 @@ func TestSkillStatusCancellationAfterInspectionDoesNotRenderResult(t *testing.T)
 	}
 	done := make(chan result, 1)
 	go func() {
-		code, stdout, stderr := runCLIWithContext(t, ctx, []string{"skill", "status", "--json"}, "")
+		code, stdout, stderr := cli.runContext(t, ctx, []string{"skill", "status", "--json"}, "")
 		done <- result{code: code, stdout: stdout, stderr: stderr}
 	}()
 	<-entered
@@ -637,6 +653,7 @@ func TestSkillStatusCancellationAfterInspectionDoesNotRenderResult(t *testing.T)
 }
 
 func TestSkillStatusStaleReportsVersionsAndRecovery(t *testing.T) {
+	cli := newTestCLI()
 	installBuildVersion(t, "v0.6.0")
 	root := t.TempDir()
 	target := filepath.Join(root, "canonical")
@@ -661,9 +678,9 @@ func TestSkillStatusStaleReportsVersionsAndRecovery(t *testing.T) {
 	}
 	path := filepath.Join(root, "skill-install.json")
 	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status stale json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -688,7 +705,7 @@ func TestSkillStatusStaleReportsVersionsAndRecovery(t *testing.T) {
 		t.Fatalf("document versions = (%v, %v)", document["installerVersion"], document["programVersion"])
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
+	code, stdout, stderr = cli.run(t, []string{"skill", "status"}, "")
 	if code != 3 || stderr != "" {
 		t.Fatalf("status stale human = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -703,25 +720,6 @@ func installBuildVersion(t *testing.T, version string) {
 	original := buildinfo.Version
 	buildinfo.Version = version
 	t.Cleanup(func() { buildinfo.Version = original })
-}
-
-func installSkillReceiptPathFunc(t *testing.T, resolver func() (string, error)) {
-	t.Helper()
-	original := resolveSkillReceiptPath
-	resolveSkillReceiptPath = resolver
-	t.Cleanup(func() { resolveSkillReceiptPath = original })
-}
-
-func installSkillReceiptPath(t *testing.T, path string) {
-	t.Helper()
-	installSkillReceiptPathFunc(t, func() (string, error) { return path, nil })
-}
-
-func installSkillInspector(t *testing.T, inspect func(string) (skillinstall.Inspection, error)) {
-	t.Helper()
-	original := inspectSkillReceipt
-	inspectSkillReceipt = inspect
-	t.Cleanup(func() { inspectSkillReceipt = original })
 }
 
 func writeReceiptForSkillTest(t *testing.T, path string, receipt skillinstall.Receipt) {

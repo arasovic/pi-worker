@@ -20,12 +20,13 @@ func writeFile(t *testing.T, path string, content string) {
 }
 
 func TestRunDataMissingFileExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
+	cli := newTestCLI()
 	// A --data file that cannot be read is a usage error, decided in the
 	// same pass that validates the rest of the argv: the run exits 2 and
 	// no worker starts. The rejection names the file, and the error
 	// carries the underlying read failure unchanged.
 	missing := filepath.Join(t.TempDir(), "missing.md")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", missing}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", missing}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -38,6 +39,7 @@ func TestRunDataMissingFileExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
 }
 
 func TestRunDataUnreadableFileExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
+	cli := newTestCLI()
 	// An unreadable file is the same usage error as a missing one: the
 	// read happens up front, so the permission failure exits 2 before the
 	// controller runs.
@@ -49,7 +51,7 @@ func TestRunDataUnreadableFileExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
 	if err := os.Chmod(path, 0); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", path}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", path}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("exit = %d, stdout = %q, want 2 and empty; stderr = %q", code, stdout, stderr)
 	}
@@ -59,6 +61,7 @@ func TestRunDataUnreadableFileExitsTwoBeforeAnyWorkerStarts(t *testing.T) {
 }
 
 func TestRunDataEmptyValueExitsTwo(t *testing.T) {
+	cli := newTestCLI()
 	// --data "" is a usage error: unlike --writes "", it has no "carries
 	// nothing" meaning, because omitting the flag already means that.
 	// Whitespace-only is the same empty value.
@@ -67,7 +70,7 @@ func TestRunDataEmptyValueExitsTwo(t *testing.T) {
 		{"run", "--model", "acme/m-1", "--task", "a", "--data="},
 		{"run", "--model", "acme/m-1", "--task", "a", "--data", "   "},
 	} {
-		code, stdout, stderr := runCLI(t, args, "")
+		code, stdout, stderr := cli.run(t, args, "")
 		if code != 2 || stdout != "" {
 			t.Fatalf("%v: exit = %d, stdout = %q, want 2 and empty; stderr = %q", args, code, stdout, stderr)
 		}
@@ -78,10 +81,11 @@ func TestRunDataEmptyValueExitsTwo(t *testing.T) {
 }
 
 func TestRunDataEmptyElementBetweenCommasExitsTwo(t *testing.T) {
+	cli := newTestCLI()
 	// A comma-separated value with a trimmed-empty element — including a
 	// trailing comma — is a usage error, exactly like --writes.
 	for _, value := range []string{"a.md,,b.md", "a.md,", ", a.md"} {
-		code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "x", "--data", value}, "")
+		code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "x", "--data", value}, "")
 		if code != 2 || stdout != "" {
 			t.Fatalf("--data %q: exit = %d, stdout = %q, want 2 and empty; stderr = %q", value, code, stdout, stderr)
 		}
@@ -92,12 +96,13 @@ func TestRunDataEmptyElementBetweenCommasExitsTwo(t *testing.T) {
 }
 
 func TestRunDataBeforeEveryTaskRejectedWithMultipleTasks(t *testing.T) {
+	cli := newTestCLI()
 	// With more than one task, a --data that precedes them all is
 	// ambiguous — no task can be named — and the run is rejected with the
 	// remedy stated, mirroring --writes.
 	path := filepath.Join(t.TempDir(), "data.md")
 	writeFile(t, path, "issue body")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--data", path, "--task", "a", "--task", "b"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--data", path, "--task", "a", "--task", "b"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -110,13 +115,14 @@ func TestRunDataBeforeEveryTaskRejectedWithMultipleTasks(t *testing.T) {
 }
 
 func TestRunDataTwiceForOneTaskRejected(t *testing.T) {
+	cli := newTestCLI()
 	// At most one --data per task, mirroring --writes: a second one for
 	// the same task is a usage error before any worker starts.
 	first := filepath.Join(t.TempDir(), "one.md")
 	second := filepath.Join(t.TempDir(), "two.md")
 	writeFile(t, first, "one")
 	writeFile(t, second, "two")
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", first, "--data", second}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "a", "--data", first, "--data", second}, "")
 	if code != 2 || stdout != "" {
 		t.Fatalf("exit = %d, stdout = %q, want 2 and empty; stderr = %q", code, stdout, stderr)
 	}
@@ -139,12 +145,13 @@ func requireTaskMaterial(t *testing.T, task run.Task, prompt string, want ...run
 }
 
 func TestRunDataBeforeSingleTaskReachesThatTask(t *testing.T) {
+	cli := newTestCLI()
 	// With exactly one task the ordering rule carries no information: a
 	// --data placed before the --task is that task's declaration and must
 	// reach it, exactly as --writes behaves.
 	path := filepath.Join(t.TempDir(), "data.md")
 	writeFile(t, path, "issue body")
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--data", path, "--task", "summarize"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--data", path, "--task", "summarize"}, "")
 	if len(tasks) != 1 {
 		t.Fatalf("tasks = %#v, want one", tasks)
 	}
@@ -152,13 +159,14 @@ func TestRunDataBeforeSingleTaskReachesThatTask(t *testing.T) {
 }
 
 func TestRunDataWithStdinPromptReachesTheStdinTask(t *testing.T) {
+	cli := newTestCLI()
 	// A prompt on stdin has no --task flag for a positional --data to
 	// follow, so the single-task rule is the only way the feature can be
 	// used in this input mode: the declaration must bind to the stdin
 	// task, exactly as --writes behaves.
 	path := filepath.Join(t.TempDir(), "data.md")
 	writeFile(t, path, "issue body")
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--data", path}, "do it")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--data", path}, "do it")
 	if len(tasks) != 1 {
 		t.Fatalf("tasks = %#v, want one", tasks)
 	}
@@ -166,6 +174,7 @@ func TestRunDataWithStdinPromptReachesTheStdinTask(t *testing.T) {
 }
 
 func TestRunDataJSONCarriesPathAndByteCountNotContent(t *testing.T) {
+	cli := newTestCLI()
 	// The run document reports, per worker, each carried file's path,
 	// byte count, and SHA-256 — and never the content. The byte count is
 	// the length of the content actually read and composed, the hash is
@@ -178,11 +187,11 @@ func TestRunDataJSONCarriesPathAndByteCountNotContent(t *testing.T) {
 	args := []string{"run", "--model", "acme/m-1", "--task", "summarize", "--data", path, "--json"}
 	// The worker, by contrast, receives the task text byte-identical with
 	// the material read up front.
-	_, tasks := mustResolveRun(t, args[1:], "")
+	_, tasks := cli.mustResolveRun(t, args[1:], "")
 	requireTaskMaterial(t, tasks[0], "summarize", run.DataFile{Path: path, Content: []byte(content)})
 
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, args, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, args, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -213,6 +222,7 @@ func TestRunDataJSONCarriesPathAndByteCountNotContent(t *testing.T) {
 }
 
 func TestRunDataSeveralFilesPerTask(t *testing.T) {
+	cli := newTestCLI()
 	// One --data per task, comma-separated value: several files per task
 	// are allowed, one section each in declaration order, and the
 	// document carries one entry per file with its own byte count.
@@ -223,11 +233,11 @@ func TestRunDataSeveralFilesPerTask(t *testing.T) {
 	writeFile(t, first, "aaa")
 	writeFile(t, second, "bbbb")
 	args := []string{"run", "--model", "acme/m-1", "--task", "t", "--data", first + "," + second, "--json"}
-	_, tasks := mustResolveRun(t, args[1:], "")
+	_, tasks := cli.mustResolveRun(t, args[1:], "")
 	requireTaskMaterial(t, tasks[0], "t", run.DataFile{Path: first, Content: []byte("aaa")}, run.DataFile{Path: second, Content: []byte("bbbb")})
 
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, args, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, args, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -248,6 +258,7 @@ func TestRunDataSeveralFilesPerTask(t *testing.T) {
 }
 
 func TestRunDataSeveralTasksEachWithOwnFiles(t *testing.T) {
+	cli := newTestCLI()
 	// Several tasks, each with its own comma-separated --data: every
 	// task carries only its own files and every worker's result records
 	// only its own files. The shared per-run frame token is the
@@ -266,15 +277,15 @@ func TestRunDataSeveralTasksEachWithOwnFiles(t *testing.T) {
 		"--task", "second", "--data", b1,
 		"--json",
 	}
-	_, tasks := mustResolveRun(t, args[1:], "")
+	_, tasks := cli.mustResolveRun(t, args[1:], "")
 	if len(tasks) != 2 {
 		t.Fatalf("tasks = %#v, want two", tasks)
 	}
 	requireTaskMaterial(t, tasks[0], "first", run.DataFile{Path: a1, Content: []byte("one")}, run.DataFile{Path: a2, Content: []byte("two")})
 	requireTaskMaterial(t, tasks[1], "second", run.DataFile{Path: b1, Content: []byte("three")})
 
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, _ := runCLI(t, args, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, _ := cli.run(t, args, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0", code)
 	}
@@ -294,6 +305,7 @@ func TestRunDataSeveralTasksEachWithOwnFiles(t *testing.T) {
 }
 
 func TestRunDataAbsolutePathAccepted(t *testing.T) {
+	cli := newTestCLI()
 	// Absolute paths are allowed: --data reads a file rather than
 	// declaring one, and the material usually sits in a temp directory
 	// outside the workspace. The path is reported as composed.
@@ -301,11 +313,11 @@ func TestRunDataAbsolutePathAccepted(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "spec.md")
 	writeFile(t, path, "spec body")
 	args := []string{"run", "--model", "acme/m-1", "--task", "t", "--data", path, "--json"}
-	_, tasks := mustResolveRun(t, args[1:], "")
+	_, tasks := cli.mustResolveRun(t, args[1:], "")
 	requireTaskMaterial(t, tasks[0], "t", run.DataFile{Path: path, Content: []byte("spec body")})
 
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, args, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, args, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -318,6 +330,7 @@ func TestRunDataAbsolutePathAccepted(t *testing.T) {
 }
 
 func TestRunDataJSONSha256DistinguishesSameLengthFiles(t *testing.T) {
+	cli := newTestCLI()
 	// The --json document carries a sha256 per carried file, so two files
 	// that a byte count cannot tell apart report different hashes, and
 	// the document still carries no content and no material frame
@@ -330,11 +343,11 @@ func TestRunDataJSONSha256DistinguishesSameLengthFiles(t *testing.T) {
 	writeFile(t, second, "bbbb")
 	args := []string{"run", "--model", "acme/m-1", "--task", "t", "--data", first + "," + second, "--json"}
 	// The worker receives both files' material.
-	_, tasks := mustResolveRun(t, args[1:], "")
+	_, tasks := cli.mustResolveRun(t, args[1:], "")
 	requireTaskMaterial(t, tasks[0], "t", run.DataFile{Path: first, Content: []byte("aaaa")}, run.DataFile{Path: second, Content: []byte("bbbb")})
 
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, args, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, args, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

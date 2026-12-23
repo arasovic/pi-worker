@@ -2,12 +2,33 @@ package cli
 
 import "io"
 
-// commandHelp holds the detailed help text for a top-level command, printed
-// by `pi-worker <command> --help`. The text is the offline contract for a
-// command, so it is kept verbatim; a test guards that every flag in main.go
-// appears here.
-var commandHelp = map[string]string{
-	"run": `pi-worker run - hand tasks to Pi workers and report what they did
+// usage is the one-screen answer to a bad command line.
+const usage = `usage: pi-worker version [--json]
+       pi-worker models [--timeout <duration>] [--json] [--debug]
+       pi-worker doctor [--timeout <duration>] [--json] [--debug]
+       pi-worker config show [--json]
+       pi-worker config set default-model <provider/model> [--debug] [--timeout <duration>]
+       pi-worker config set max-model-workers <n>
+       pi-worker skill status [--json]
+       pi-worker skill receipt-path [--json]
+       pi-worker runs list [--json]
+       pi-worker runs prune --keep <n> [--yes] [--json]
+       pi-worker runs status <id> [--json]
+       pi-worker runs wait <id> [--timeout <duration>] [--debug] [--json]
+       pi-worker runs cancel <id> [--json]
+       pi-worker worktrees list [--json]
+       pi-worker worktrees remove <name> [--yes] [--json]
+       pi-worker run [--task <prompt> | --task-file <path>]... [--model <provider/model>] [--thinking <level>] [--data <paths>] [--writes <paths>] [--timeout <duration>] [--verify <command>] [--worktree <name>] [--background] [--json] [--debug] [--no-transcript]
+Details for one command: pi-worker <command> --help
+`
+
+func printUsage(w io.Writer) { io.WriteString(w, usage) }
+
+// The detailed help of each command, printed by "pi-worker <command> --help".
+// It is the command's offline contract: tests check that it names every flag
+// and keeps its lines at 80 bytes.
+const (
+	runHelp = `pi-worker run - hand tasks to Pi workers and report what they did
 
 Usage:
   pi-worker run [--task <prompt> | --task-file <path>]... [flags]
@@ -99,8 +120,9 @@ Workers run bash with your permissions in this workspace; this is not a
 sandbox. Say in the task which git operations are allowed.
 
 Full contract: https://github.com/arasovic/pi-worker/blob/main/docs/usage.md
-`,
-	"runs": `pi-worker runs - list, follow and clean up runs
+`
+
+	runsHelp = `pi-worker runs - list, follow and clean up runs
 
 Usage:
   pi-worker runs list [--json]
@@ -134,8 +156,9 @@ foreground: see pi-worker run --help. status of a run still going exits 0.
 Otherwise: 0 done or declined; 2 bad arguments, an unknown run id, or prune
 refused; 9 the records or the background store cannot be read, a delete
 failed, or status, wait or cancel found no live supervisor.
-`,
-	"worktrees": `pi-worker worktrees - list and remove the checkouts run --worktree made
+`
+
+	worktreesHelp = `pi-worker worktrees - list and remove the checkouts run --worktree made
 
 Usage:
   pi-worker worktrees list [--json]
@@ -154,8 +177,9 @@ remove  deletes one clean, merged worktree, then its branch. There is no
 
 Exit: 0 done or declined; 2 bad arguments, not found, dirty or not merged;
 9 git failed, or the worktree changed after you confirmed: retry.
-`,
-	"models": `pi-worker models - list the model selectors Pi reports
+`
+
+	modelsHelp = `pi-worker models - list the model selectors Pi reports
 
 Usage:
   pi-worker models [--timeout <duration>] [--json] [--debug]
@@ -177,8 +201,9 @@ Flags:
 
 Exit: 0 listed; 2 bad arguments; 3 Pi is missing or unavailable, or the
 catalog is empty; 7 timeout; 8 cancelled; 9 Pi answered with malformed data.
-`,
-	"doctor": `pi-worker doctor - check that this machine is ready to run workers
+`
+
+	doctorHelp = `pi-worker doctor - check that this machine is ready to run workers
 
 Usage:
   pi-worker doctor [--timeout <duration>] [--json] [--debug]
@@ -198,8 +223,9 @@ Flags:
 
 Exit: 0 ready, warnings allowed; 2 bad arguments; 3 not ready; 7 timeout;
 8 cancelled; 9 internal failure.
-`,
-	"config": `pi-worker config - show or set the personal defaults
+`
+
+	configHelp = `pi-worker config - show or set the personal defaults
 
 Usage:
   pi-worker config show [--json]
@@ -221,8 +247,9 @@ Exit: 0 done; 2 bad arguments; 3 Pi is missing or unavailable, or the
 selector is not in the catalog; 7 timeout; 8 cancelled; 9 the configuration
 cannot be read or written, a read through a dangling config.json link, or
 a write through any config.json link.
-`,
-	"skill": `pi-worker skill - report on the installed agent skill
+`
+
+	skillHelp = `pi-worker skill - report on the installed agent skill
 
 Usage:
   pi-worker skill status [--json]
@@ -238,8 +265,9 @@ receipt-path  prints where that receipt is stored
 
 Exit: 0 verified; 2 bad arguments; 3 missing, drifted, stale or incomplete;
 9 the receipt cannot be read.
-`,
-	"version": `pi-worker version - print which build this is
+`
+
+	versionHelp = `pi-worker version - print which build this is
 
 Usage:
   pi-worker version [--json]
@@ -247,33 +275,5 @@ Usage:
 
 --json prints one document with version, commit and buildDate. A source
 build reports dev, unknown and unknown.
-`,
-}
-
-// printCommandHelp writes the detailed help for command to w. An unknown
-// command writes nothing; the caller decides how to report it.
-func printCommandHelp(w io.Writer, command string) {
-	text, ok := commandHelp[command]
-	if !ok {
-		return
-	}
-	io.WriteString(w, text)
-}
-
-// wantsHelp reports whether the first argument is -h or --help. Only the
-// first argument counts, so a prompt such as `--task --help` is never taken
-// for a help request.
-func wantsHelp(args []string) bool {
-	return len(args) > 0 && (args[0] == "-h" || args[0] == "--help")
-}
-
-// subcommandArgs returns the arguments after a command's subcommand, so a
-// help request placed after it (config set --help) is found. It is nil when
-// there is no subcommand, so the caller's wantsHelp on the command arguments
-// still sees a leading help flag.
-func subcommandArgs(args []string) []string {
-	if len(args) > 2 {
-		return args[2:]
-	}
-	return nil
-}
+`
+)

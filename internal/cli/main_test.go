@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,69 +51,25 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
-	originalRunVersionProbe := runVersionProbe
-	runVersionProbe = func(context.Context) (string, error) { return piversion.VerifiedVersion, nil }
-	// Point the runlogDir seam at a parent temporary directory so no test
-	// that reaches the recorder writes into the user's real records
-	// directory. Each invocation of the seam now creates and returns a
-	// fresh child inside that parent, preventing run-ID collisions
-	// between test invocations in the same process and second. Tests that
-	// intentionally need shared history already override the seam
-	// themselves. The redirect is restored on the same path where the
-	// fakepi build directory is removed below.
-	runlogParent, err := os.MkdirTemp("", "pi-worker-cli-runlog-parent-*")
+	// One scratch tree holds everything a command line under test reads or
+	// writes, so that no test touches the user's files: an absent config file,
+	// an absent older background directory and, for each command line, a fresh
+	// records directory, so that run ids from one second never collide.
+	scratch, err := os.MkdirTemp("", "pi-worker-cli-*")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "create runlog parent directory: %v\n", err)
+		fmt.Fprintf(os.Stderr, "create scratch directory: %v\n", err)
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
-	originalRunlogDir := runlogDir
-	runlogDir = func() (string, error) {
-		return os.MkdirTemp(runlogParent, "pi-worker-cli-runlog-*")
-	}
-	// Point the userConfigPath seam at one temporary directory for the
-	// whole package test run too, so no test that reaches the run
-	// configuration reads the user's real config.json: the file is left
-	// absent here, so the loader reports the not-exist error and callers
-	// fall back to config.Empty() defaults, and any admission
-	// state derived beside the config file stays under the system
-	// temporary directory with the fake-Pi and runlog resources. Tests
-	// that need a real on-disk config install their own path over this
-	// redirect. The seam is restored on the same path where the other
-	// temporary directories are removed below.
-	configDir, err := os.MkdirTemp("", "pi-worker-cli-config-*")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "create config directory: %v\n", err)
-		os.RemoveAll(dir)
-		os.RemoveAll(runlogParent)
-		os.Exit(1)
-	}
-	originalUserConfigPath := userConfigPath
-	userConfigPath = func() (string, error) { return filepath.Join(configDir, "config.json"), nil }
-	// Point the older background directory at a path that does not exist
-	// under the same temporary tree, so no test that builds the default
-	// Manager or lists runs reads the user's real directory.
-	originalBackgroundRoot := backgroundRoot
-	backgroundRoot = func() (string, error) { return filepath.Join(configDir, "background"), nil }
+	testMachine = systemEnvironment()
+	testMachine.probeVersion = func(context.Context) (string, error) { return piversion.VerifiedVersion, nil }
+	testMachine.recordsDir = func() (string, error) { return os.MkdirTemp(scratch, "records-*") }
+	testMachine.configPath = func() (string, error) { return filepath.Join(scratch, "config.json"), nil }
+	testMachine.legacyRoot = func() (string, error) { return filepath.Join(scratch, "background"), nil }
 	code := m.Run()
-	runVersionProbe = originalRunVersionProbe
-	runlogDir = originalRunlogDir
-	userConfigPath = originalUserConfigPath
-	backgroundRoot = originalBackgroundRoot
 	os.RemoveAll(dir)
-	os.RemoveAll(runlogParent)
-	os.RemoveAll(configDir)
+	os.RemoveAll(scratch)
 	os.Exit(code)
-}
-
-func runCLI(t *testing.T, args []string, stdin string) (int, string, string) {
-	t.Helper()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	ran := separateRunSeconds(args)
-	code := Main(args, strings.NewReader(stdin), &stdout, &stderr)
-	ran(code)
-	return code, stdout.String(), stderr.String()
 }
 
 // lastRunSecond is the second the latest in-process `run` command that may
@@ -140,19 +97,6 @@ func separateRunSeconds(args []string) func(code int) {
 			lastRunSecond = time.Now().Truncate(time.Second)
 		}
 	}
-}
-
-// runCLIWithContext drives the private Main seam with an explicit parent
-// context so cancellation tests are deterministic and never send a real
-// signal to the test process.
-func runCLIWithContext(t *testing.T, ctx context.Context, args []string, stdin string) (int, string, string) {
-	t.Helper()
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	ran := separateRunSeconds(args)
-	code := mainWithContext(ctx, args, strings.NewReader(stdin), &stdout, &stderr)
-	ran(code)
-	return code, stdout.String(), stderr.String()
 }
 
 // requireChangesTail asserts that human run output carries the
@@ -213,9 +157,9 @@ func withBuildInfo(t *testing.T, version, commit, buildDate string) {
 // starts. The records directory — where every run keeps its own directory —
 // is this test's own, and the production Manager is built from it with the
 // admission root and limit the run resolved, as it is in production. The
-// returned Manager reads that state; a test that moves runlogDir afterwards
-// moves the runs it starts with it.
-func useFakePi(t *testing.T, scriptConfig *script.Script) *background.Manager {
+// returned Manager reads that state; a test that moves the records directory
+// afterwards moves the runs it starts with it.
+func (cli *testCLI) useFakePi(t *testing.T, scriptConfig *script.Script) *background.Manager {
 	t.Helper()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("fake-Pi runs need a platform that can host a role process")
@@ -229,13 +173,9 @@ func useFakePi(t *testing.T, scriptConfig *script.Script) *background.Manager {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	withRunlogDir(t, root)
-	originalPi, originalRole := backgroundPiExecutable, backgroundRoleExecutable
-	backgroundPiExecutable = fakePiBin
-	backgroundRoleExecutable = roleBin
-	t.Cleanup(func() {
-		backgroundPiExecutable, backgroundRoleExecutable = originalPi, originalRole
-	})
+	cli.useRecordsDir(t, root)
+	cli.env.piExecutable = fakePiBin
+	cli.env.roleExecutable = roleBin
 	return reader
 }
 
@@ -312,13 +252,13 @@ func fakePiRequestOrder(t *testing.T, logPath string) string {
 // mustResolveRun resolves a run command line — args without the leading
 // "run" — the way `run` does before anything starts, and fails the test on
 // a rejection.
-func mustResolveRun(t *testing.T, args []string, stdin string) (runOptions, []run.Task) {
+func (cli *testCLI) mustResolveRun(t *testing.T, args []string, stdin string) (runOptions, []run.Task) {
 	t.Helper()
-	opts, tasks, err := resolveRunInput(args, strings.NewReader(stdin))
+	request, err := cli.app(strings.NewReader(stdin), io.Discard, io.Discard).readRunRequest(args)
 	if err != nil {
-		t.Fatalf("resolveRunInput(%q): %v", args, err)
+		t.Fatalf("readRunRequest(%q): %v", args, err)
 	}
-	return opts, tasks
+	return request.opts, request.tasks
 }
 
 // renderRun prints result the way `run` prints a finished run: it assigns
@@ -328,8 +268,8 @@ func renderRun(t *testing.T, result run.Result, jsonOutput bool) (int, string, s
 	outcome, code := runOutcome(result)
 	result.Outcome = outcome
 	var stdout, stderr bytes.Buffer
-	if err := printRunDocument(result, jsonOutput, &stdout, &stderr); err != nil {
-		t.Fatalf("printRunDocument: %v", err)
+	if failed := newTestCLI().app(nil, &stdout, &stderr).printResult(result, jsonOutput); failed != 0 {
+		t.Fatalf("printResult = %d", failed)
 	}
 	return code, stdout.String(), stderr.String()
 }
@@ -340,7 +280,7 @@ func finishedRun(status contracts.RunStatus, workers ...pi.WorkerResult) run.Res
 	return run.Result{SchemaVersion: contracts.SchemaVersion, Status: status, Workers: workers, Changes: &run.Changes{}}
 }
 
-func installProcessVersionProbe(t *testing.T, output, childStderr string, exitCode int) string {
+func (cli *testCLI) installProcessVersionProbe(t *testing.T, output, childStderr string, exitCode int) string {
 	t.Helper()
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "version.log")
@@ -359,9 +299,7 @@ func installProcessVersionProbe(t *testing.T, output, childStderr string, exitCo
 	} else {
 		t.Setenv("PATH", dir+string(os.PathListSeparator)+oldPath)
 	}
-	original := runVersionProbe
-	runVersionProbe = defaultRunVersionProbe
-	t.Cleanup(func() { runVersionProbe = original })
+	cli.env.probeVersion = probePiVersion
 	return logPath
 }
 
@@ -507,9 +445,10 @@ func decodeRunOutput(t *testing.T, stdout string) runOutput {
 }
 
 func TestMainVersion(t *testing.T) {
+	cli := newTestCLI()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Main([]string{"version"}, strings.NewReader(""), &stdout, &stderr)
+	code := cli.main([]string{"version"}, strings.NewReader(""), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("code = %d, want 0; stderr = %q", code, stderr.String())
 	}
@@ -519,8 +458,9 @@ func TestMainVersion(t *testing.T) {
 }
 
 func TestVersionCommandUsesInjectedIdentity(t *testing.T) {
+	cli := newTestCLI()
 	withBuildInfo(t, "v0.1.0", "0123456789abcdef0123456789abcdef01234567", "2026-08-11T00:00:00Z")
-	code, stdout, stderr := runCLI(t, []string{"version"}, "")
+	code, stdout, stderr := cli.run(t, []string{"version"}, "")
 	if code != 0 {
 		t.Fatalf("code = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -531,8 +471,9 @@ func TestVersionCommandUsesInjectedIdentity(t *testing.T) {
 }
 
 func TestVersionCommandWithContextUsesInjectedIdentity(t *testing.T) {
+	cli := newTestCLI()
 	withBuildInfo(t, "v0.1.0", "0123456789abcdef0123456789abcdef01234567", "2026-08-11T00:00:00Z")
-	code, stdout, stderr := runCLIWithContext(t, context.Background(), []string{"version"}, "")
+	code, stdout, stderr := cli.runContext(t, context.Background(), []string{"version"}, "")
 	if code != 0 {
 		t.Fatalf("code = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -543,8 +484,9 @@ func TestVersionCommandWithContextUsesInjectedIdentity(t *testing.T) {
 }
 
 func TestVersionJSONIsOneCompleteDocument(t *testing.T) {
+	cli := newTestCLI()
 	withBuildInfo(t, "v0.1.0", "0123456789abcdef0123456789abcdef01234567", "2026-08-11T00:00:00Z")
-	code, stdout, stderr := runCLI(t, []string{"version", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"version", "--json"}, "")
 	if code != 0 || stderr != "" || strings.Count(strings.TrimSpace(stdout), "\n") != 0 {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -565,7 +507,8 @@ func TestVersionJSONIsOneCompleteDocument(t *testing.T) {
 }
 
 func TestVersionJSONRepresentsSourceBuildExplicitly(t *testing.T) {
-	code, stdout, stderr := runCLIWithContext(t, context.Background(), []string{"version", "--json"}, "")
+	cli := newTestCLI()
+	code, stdout, stderr := cli.runContext(t, context.Background(), []string{"version", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -576,13 +519,14 @@ func TestVersionJSONRepresentsSourceBuildExplicitly(t *testing.T) {
 }
 
 func TestVersionRejectsInvalidArguments(t *testing.T) {
+	cli := newTestCLI()
 	for _, args := range [][]string{
 		{"version", "--unknown"},
 		{"version", "--json", "--json"},
 		{"version", "--json=true"},
 		{"version", "extra"},
 	} {
-		code, stdout, stderr := runCLI(t, args, "")
+		code, stdout, stderr := cli.run(t, args, "")
 		if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
 			t.Fatalf("args = %v, exit = %d, stdout = %q, stderr = %q", args, code, stdout, stderr)
 		}
@@ -590,7 +534,8 @@ func TestVersionRejectsInvalidArguments(t *testing.T) {
 }
 
 func TestRunUsageErrors(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
 	emptyFile := filepath.Join(t.TempDir(), "empty.txt")
 	if err := os.WriteFile(emptyFile, []byte("   \n"), 0o600); err != nil {
 		t.Fatalf("write empty file: %v", err)
@@ -640,7 +585,7 @@ func TestRunUsageErrors(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, test.args, test.stdin)
+			code, stdout, stderr := cli.run(t, test.args, test.stdin)
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 			}
@@ -660,9 +605,10 @@ func TestRunUsageErrors(t *testing.T) {
 // the diagnosis and the two remedy lines naming both halves of the fix,
 // and must not reprint the synopsis.
 func TestRunMissingModelAnswersWithRemedyNotUsage(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
 
-	code, stdout, stderr := runCLI(t, []string{"run"}, "do it")
+	code, stdout, stderr := cli.run(t, []string{"run"}, "do it")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -692,12 +638,13 @@ func TestRunMissingModelAnswersWithRemedyNotUsage(t *testing.T) {
 // request encoder used to reject as an internal failure must be caught
 // where the rest of the command line is resolved.
 func TestRunRejectsNonUTF8TaskFile(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
 	taskFile := filepath.Join(t.TempDir(), "task.bin")
 	if err := os.WriteFile(taskFile, []byte("\xff\xfe bad"), 0o600); err != nil {
 		t.Fatalf("write task file: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task-file", taskFile}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task-file", taskFile}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -715,15 +662,16 @@ func TestRunRejectsNonUTF8TaskFile(t *testing.T) {
 // TestRunBackgroundRejectsNonUTF8TaskFile pins the defect: the same task
 // file exits 9 with --background when the check only lives in the start
 // request encoder. With the check in resolveTasks the rejection happens
-// before the background command runs, so no supervisor seam is needed
+// before the background command runs, so no fake supervisor is needed
 // and stdout stays empty.
 func TestRunBackgroundRejectsNonUTF8TaskFile(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
 	taskFile := filepath.Join(t.TempDir(), "task.bin")
 	if err := os.WriteFile(taskFile, []byte("\xff\xfe bad"), 0o600); err != nil {
 		t.Fatalf("write task file: %v", err)
 	}
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task-file", taskFile}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task-file", taskFile}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -742,8 +690,9 @@ func TestRunBackgroundRejectsNonUTF8TaskFile(t *testing.T) {
 // same encoding rule as a task file: it is one of the three input
 // mechanisms, so a bad byte on stdin is the same usage error.
 func TestRunRejectsNonUTF8Stdin(t *testing.T) {
-	installConfigPath(t, filepath.Join(t.TempDir(), "config.json"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1"}, "\xff\xfe bad")
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1"}, "\xff\xfe bad")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -756,9 +705,10 @@ func TestRunRejectsNonUTF8Stdin(t *testing.T) {
 }
 
 func TestRunUsageShowsWritesFlag(t *testing.T) {
+	cli := newTestCLI()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Main([]string{}, strings.NewReader(""), &stdout, &stderr)
+	code := cli.main([]string{}, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -768,9 +718,10 @@ func TestRunUsageShowsWritesFlag(t *testing.T) {
 }
 
 func TestRunWritesSuppressesSharedWorkspaceWarningWhenEveryTaskDeclares(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", "src/b"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", "src/b"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -781,9 +732,10 @@ func TestRunWritesSuppressesSharedWorkspaceWarningWhenEveryTaskDeclares(t *testi
 }
 
 func TestRunWritesKeepsSharedWorkspaceWarningWhenNoTaskDeclares(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -809,14 +761,11 @@ func TestRunBackgroundWritesKeepsSharedWorkspaceWarningWhenNoTaskDeclares(t *tes
 	if err != nil {
 		t.Fatalf("background.NewManager: %v", err)
 	}
-	originalManager, originalRole := newBackgroundManager, backgroundRoleExecutable
-	newBackgroundManager = func(string, int) (*background.Manager, error) { return manager, nil }
-	backgroundRoleExecutable = filepath.Join(t.TempDir(), "no-such-supervisor")
-	t.Cleanup(func() {
-		newBackgroundManager, backgroundRoleExecutable = originalManager, originalRole
-	})
+	cli := newTestCLI()
+	cli.useManager(manager)
+	cli.env.roleExecutable = filepath.Join(t.TempDir(), "no-such-supervisor")
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
 	if code == 0 {
 		t.Fatalf("exit = 0 for a start whose supervisor could not be spawned; stdout = %q", stdout)
 	}
@@ -829,6 +778,7 @@ func TestRunBackgroundWritesKeepsSharedWorkspaceWarningWhenNoTaskDeclares(t *tes
 }
 
 func TestRunWritesWithTaskFilesSuppressesWarning(t *testing.T) {
+	cli := newTestCLI()
 	firstPath := filepath.Join(t.TempDir(), "task-1.txt")
 	secondPath := filepath.Join(t.TempDir(), "task-2.txt")
 	if err := os.WriteFile(firstPath, []byte("first task"), 0o600); err != nil {
@@ -838,14 +788,14 @@ func TestRunWritesWithTaskFilesSuppressesWarning(t *testing.T) {
 		t.Fatalf("write task file: %v", err)
 	}
 	args := []string{"--model", "acme/m-1", "--task-file", firstPath, "--writes", "internal/run,docs/a.md", "--task-file", secondPath, "--writes", "internal/cli"}
-	_, tasks := mustResolveRun(t, args, "")
+	_, tasks := cli.mustResolveRun(t, args, "")
 	if len(tasks) != 2 || tasks[0].Prompt != "first task" || tasks[1].Prompt != "second task" {
 		t.Fatalf("tasks = %#v, want the two task files in order", tasks)
 	}
 
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, append([]string{"run"}, args...), "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, append([]string{"run"}, args...), "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -856,7 +806,8 @@ func TestRunWritesWithTaskFilesSuppressesWarning(t *testing.T) {
 }
 
 func TestRunWritesOverlapRejectedBeforeAnyWorkerStarts(t *testing.T) {
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", "src/a/b.go"}, "")
+	cli := newTestCLI()
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", "src/a/b.go"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -874,11 +825,12 @@ func TestRunWritesOverlapRejectedBeforeAnyWorkerStarts(t *testing.T) {
 }
 
 func TestRunWritesWhitespaceAroundCommasDoesNotDefeatOverlapCheck(t *testing.T) {
+	cli := newTestCLI()
 	// "docs/a.md, src/x" must reach validation as the same paths as
 	// "docs/a.md,src/x": the space after the comma is formatting, not part
 	// of the path, so the overlap with task two's "src/x" is still rejected
 	// before any worker starts, as a usage error exiting 2.
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "docs/a.md, src/x", "--task", "two", "--writes", "src/x"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "docs/a.md, src/x", "--task", "two", "--writes", "src/x"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -896,6 +848,7 @@ func TestRunWritesWhitespaceAroundCommasDoesNotDefeatOverlapCheck(t *testing.T) 
 }
 
 func TestRunRejectedWritesDeclarationsExitTwoWithUnchangedControllerMessage(t *testing.T) {
+	cli := newTestCLI()
 	// A bad --writes declaration used to fail the controller's validate
 	// and exit 9 as an internal failure. The CLI now validates the
 	// declaration in resolveRunInput, so the rejection is a usage error
@@ -935,7 +888,7 @@ func TestRunRejectedWritesDeclarationsExitTwoWithUnchangedControllerMessage(t *t
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, test.args, "")
+			code, stdout, stderr := cli.run(t, test.args, "")
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 			}
@@ -969,7 +922,7 @@ func TestParseRunArgsEmptyWritesDeclaresEmptySet(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseRunArgs(%q): %v, want a declared empty set", args, err)
 			}
-			if len(opts.writes) != 1 || !opts.writes[0].Declared || len(opts.writes[0].Paths) != 0 {
+			if declaration, ok := opts.writes.of(0); !ok || len(opts.writes.byTask) != 1 || !declaration.Declared || len(declaration.Paths) != 0 {
 				t.Fatalf("writes = %#v, want one declared empty entry for %q", opts.writes, args)
 			}
 		}
@@ -985,14 +938,14 @@ func TestParseRunArgsEmptyWritesDeclaresEmptySet(t *testing.T) {
 	}
 	// A --writes before any task is no longer a parse error: with
 	// exactly one task — a flag or a stdin prompt — its target is
-	// unambiguous, and the decision is deferred to resolveRunInput, where
+	// unambiguous, and the decision is deferred to readRunRequest, where
 	// the final task count is known.
 	opts, err := parseRunArgs([]string{"--writes", "src/a"})
 	if err != nil {
 		t.Fatalf("parseRunArgs rejected a leading --writes: %v", err)
 	}
-	if len(opts.writesPending) != 1 || len(opts.writesPending[0].Paths) != 1 || opts.writesPending[0].Paths[0] != "src/a" {
-		t.Fatalf("writesPending = %#v, want the pending src/a declaration", opts.writesPending)
+	if pending := opts.writes.leading; len(pending) != 1 || len(pending[0].Paths) != 1 || pending[0].Paths[0] != "src/a" {
+		t.Fatalf("leading writes = %#v, want the pending src/a declaration", pending)
 	}
 	if _, err := parseRunArgs([]string{"--writes", ""}); err != nil {
 		t.Fatalf("parseRunArgs rejected a leading --writes \"\": %v", err)
@@ -1000,6 +953,7 @@ func TestParseRunArgsEmptyWritesDeclaresEmptySet(t *testing.T) {
 }
 
 func TestRunWritesBeforeSingleTaskReachesThatTask(t *testing.T) {
+	cli := newTestCLI()
 	// With exactly one task the ordering rule carries no information, so
 	// a --writes placed before the --task or --task-file is that task's
 	// declaration and must reach it. The "writes: ok" verdict on a clean
@@ -1010,12 +964,12 @@ func TestRunWritesBeforeSingleTaskReachesThatTask(t *testing.T) {
 		t.Fatalf("write task file: %v", err)
 	}
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	for _, args := range [][]string{
 		{"run", "--model", "acme/m-1", "--writes", "file.txt", "--task", "go"},
 		{"run", "--model", "acme/m-1", "--writes", "file.txt", "--task-file", taskFile},
 	} {
-		code, stdout, stderr := runCLI(t, args, "")
+		code, stdout, stderr := cli.run(t, args, "")
 		if code != 0 {
 			t.Fatalf("%v: exit = %d, want 0; stderr = %q", args, code, stderr)
 		}
@@ -1033,13 +987,14 @@ func TestRunWritesBeforeSingleTaskReachesThatTask(t *testing.T) {
 }
 
 func TestRunWritesWithStdinPromptReachesTheStdinTask(t *testing.T) {
+	cli := newTestCLI()
 	// A prompt on stdin has no --task flag for a positional --writes to
 	// follow, so the single-task rule is the only way the documented
 	// feature can be used at all in this input mode: the declaration
 	// must bind to the stdin task.
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--writes", "file.txt"}, "do it")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--writes", "file.txt"}, "do it")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1053,7 +1008,7 @@ func TestRunWritesWithStdinPromptReachesTheStdinTask(t *testing.T) {
 	if stdout != want {
 		t.Fatalf("stdout = %q, want %q", stdout, want)
 	}
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--writes", "file.txt"}, "do it")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--writes", "file.txt"}, "do it")
 	if len(tasks) != 1 || tasks[0].Prompt != "do it" {
 		t.Fatalf("tasks = %#v, want the stdin prompt", tasks)
 	}
@@ -1063,11 +1018,12 @@ func TestRunWritesWithStdinPromptReachesTheStdinTask(t *testing.T) {
 }
 
 func TestRunWritesBeforeMultipleTasksRejectedWithRemedy(t *testing.T) {
+	cli := newTestCLI()
 	// A --writes that precedes more than one task has no knowable
 	// target, so the run stays rejected — but the message must say what
 	// to do, not only what is wrong: the declaration has to name its
 	// task by following it.
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--writes", "src/a", "--task", "one", "--task", "two"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--writes", "src/a", "--task", "one", "--task", "two"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -1083,6 +1039,7 @@ func TestRunWritesBeforeMultipleTasksRejectedWithRemedy(t *testing.T) {
 }
 
 func TestRunWritesTwiceForSingleTaskStillRejectedInAnyPosition(t *testing.T) {
+	cli := newTestCLI()
 	// The once-per-task limit is unchanged: a declaration that arrives
 	// twice for the same task is rejected with the existing error,
 	// whatever positions the two occurrences took — pending colliding
@@ -1096,7 +1053,7 @@ func TestRunWritesTwiceForSingleTaskStillRejectedInAnyPosition(t *testing.T) {
 		{args: []string{"run", "--model", "acme/m-1", "--writes", "src/a", "--writes", "src/b", "--task", "one"}},
 		{args: []string{"run", "--model", "acme/m-1", "--writes", "src/a", "--writes", "src/b"}, stdin: "do it"},
 	} {
-		code, stdout, stderr := runCLI(t, test.args, test.stdin)
+		code, stdout, stderr := cli.run(t, test.args, test.stdin)
 		if code != 2 {
 			t.Fatalf("%v: exit = %d, want 2; stderr = %q", test.args, code, stderr)
 		}
@@ -1110,12 +1067,13 @@ func TestRunWritesTwiceForSingleTaskStillRejectedInAnyPosition(t *testing.T) {
 }
 
 func TestRunWritesNothingDeclarationAcceptedBeforeSingleTask(t *testing.T) {
+	cli := newTestCLI()
 	// --writes "" behaves identically wherever it appears: placed before
 	// the single task it must still declare the writes-nothing set,
 	// which the "writes: ok" verdict on a clean workspace proves.
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--writes", "", "--task", "go"}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--writes", "", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1132,12 +1090,13 @@ func TestRunWritesNothingDeclarationAcceptedBeforeSingleTask(t *testing.T) {
 }
 
 func TestRunWritesEmptySetSuppressesSharedWorkspaceWarning(t *testing.T) {
+	cli := newTestCLI()
 	// A task that declared --writes "" has declared: the run is fully
 	// contracted, so the shared-workspace warning must stay suppressed
 	// even though that task declared no paths at all.
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", ""}, "")
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--writes", "src/a", "--task", "two", "--writes", ""}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1148,7 +1107,8 @@ func TestRunWritesEmptySetSuppressesSharedWorkspaceWarning(t *testing.T) {
 }
 
 func TestRunSuccessHuman(t *testing.T) {
-	opts, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "fix the bug"}, "")
+	cli := newTestCLI()
+	opts, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "fix the bug"}, "")
 	if len(tasks) != 1 || tasks[0].Model != "acme/m-1" || tasks[0].Prompt != "fix the bug" {
 		t.Fatalf("tasks = %#v", tasks)
 	}
@@ -1157,10 +1117,10 @@ func TestRunSuccessHuman(t *testing.T) {
 	}
 
 	workspace := newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("All done."))
+	cli.useFakePi(t, backgroundHappyScript("All done."))
 	metaPath := filepath.Join(t.TempDir(), "meta.json")
 	t.Setenv("FAKEPI_META", metaPath)
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "fix the bug"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "fix the bug"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1173,7 +1133,7 @@ func TestRunSuccessHuman(t *testing.T) {
 	}
 
 	// The default execution budget is the one the worker ran under.
-	code, stdout, stderr = runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "fix the bug", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "fix the bug", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("json exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1183,7 +1143,8 @@ func TestRunSuccessHuman(t *testing.T) {
 }
 
 func TestRunThinkingPropagatesAndLabelsHumanOutput(t *testing.T) {
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking=max", "--task", "fix the bug"}, "")
+	cli := newTestCLI()
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking=max", "--task", "fix the bug"}, "")
 	if len(tasks) != 1 || tasks[0].ThinkingLevel != pi.ThinkingMax {
 		t.Fatalf("tasks = %#v, want thinking max", tasks)
 	}
@@ -1201,6 +1162,7 @@ func TestRunThinkingPropagatesAndLabelsHumanOutput(t *testing.T) {
 }
 
 func TestRunAcceptsEveryDocumentedThinkingLevel(t *testing.T) {
+	cli := newTestCLI()
 	for _, level := range []pi.ThinkingLevel{
 		pi.ThinkingOff,
 		pi.ThinkingMinimal,
@@ -1211,7 +1173,7 @@ func TestRunAcceptsEveryDocumentedThinkingLevel(t *testing.T) {
 		pi.ThinkingMax,
 	} {
 		t.Run(string(level), func(t *testing.T) {
-			_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking", string(level), "--task", "go"}, "")
+			_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking", string(level), "--task", "go"}, "")
 			if got := tasks[0].ThinkingLevel; got != level {
 				t.Fatalf("thinking = %q, want %q", got, level)
 			}
@@ -1220,10 +1182,11 @@ func TestRunAcceptsEveryDocumentedThinkingLevel(t *testing.T) {
 }
 
 func TestRunPerTaskModelsReachOwnWorkers(t *testing.T) {
+	cli := newTestCLI()
 	// Three tasks, three different models, one run: every worker
 	// receives its own task's model, asserted per worker rather than in
 	// aggregate.
-	_, tasks := mustResolveRun(t, []string{"--task", "one", "--model", "acme/m-1", "--task", "two", "--model", "acme/m-2", "--task", "three", "--model", "acme/m-3"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--task", "one", "--model", "acme/m-1", "--task", "two", "--model", "acme/m-2", "--task", "three", "--model", "acme/m-3"}, "")
 	if len(tasks) != 3 {
 		t.Fatalf("tasks = %#v, want three", tasks)
 	}
@@ -1235,9 +1198,10 @@ func TestRunPerTaskModelsReachOwnWorkers(t *testing.T) {
 }
 
 func TestRunTaskThinkingLevelsDoNotLeak(t *testing.T) {
+	cli := newTestCLI()
 	// Two tasks on the same model at different thinking levels: the
 	// levels bind to their own tasks and do not leak into one another.
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--thinking", "low", "--task", "two", "--thinking", "max"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--thinking", "low", "--task", "two", "--thinking", "max"}, "")
 	if got := tasks[0].ThinkingLevel; got != pi.ThinkingLow {
 		t.Fatalf("worker 1 thinking = %q, want low", got)
 	}
@@ -1247,9 +1211,10 @@ func TestRunTaskThinkingLevelsDoNotLeak(t *testing.T) {
 }
 
 func TestRunTaskWithoutModelFallsBackToRunLevelModel(t *testing.T) {
+	cli := newTestCLI()
 	// A task with no --model of its own falls back to the run-level
 	// --model; a task with its own keeps it.
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two", "--model", "acme/m-2"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two", "--model", "acme/m-2"}, "")
 	if got := tasks[0].Model; got != "acme/m-1" {
 		t.Fatalf("worker 1 model = %q, want the run-level acme/m-1", got)
 	}
@@ -1259,18 +1224,20 @@ func TestRunTaskWithoutModelFallsBackToRunLevelModel(t *testing.T) {
 }
 
 func TestRunTaskThinkingOffStaysOff(t *testing.T) {
+	cli := newTestCLI()
 	// A task --thinking of "off" is an explicit level, not unset: it
 	// must not fall back to the run-level thinking.
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking", "max", "--task", "go", "--thinking", "off"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--thinking", "max", "--task", "go", "--thinking", "off"}, "")
 	if got := tasks[0].ThinkingLevel; got != pi.ThinkingOff {
 		t.Fatalf("thinking = %q, want off", got)
 	}
 }
 
 func TestRunModelBeforeTasksIsRunLevelAcrossTasks(t *testing.T) {
+	cli := newTestCLI()
 	// A --model that precedes every task keeps its run-level meaning on
 	// a multi-task run: every worker runs with it.
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two"}, "")
 	if len(tasks) != 2 {
 		t.Fatalf("tasks = %#v, want two", tasks)
 	}
@@ -1282,9 +1249,10 @@ func TestRunModelBeforeTasksIsRunLevelAcrossTasks(t *testing.T) {
 }
 
 func TestRunSecondModelForSameTaskRejectedBeforeAnyWorkerStarts(t *testing.T) {
+	cli := newTestCLI()
 	// A second --model bound to the same task is rejected with the
 	// task-naming error, before any worker starts.
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--model", "acme/m-2", "--model", "acme/m-3"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--model", "acme/m-2", "--model", "acme/m-3"}, "")
 	if code != 2 {
 		t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 	}
@@ -1297,6 +1265,7 @@ func TestRunSecondModelForSameTaskRejectedBeforeAnyWorkerStarts(t *testing.T) {
 }
 
 func TestRunInvalidPerTaskModelUsesRunLevelErrorText(t *testing.T) {
+	cli := newTestCLI()
 	// An invalid per-task model is rejected with the same error text as
 	// an invalid run-level one, before any worker starts.
 	tests := []struct {
@@ -1318,11 +1287,11 @@ func TestRunInvalidPerTaskModelUsesRunLevelErrorText(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			runLevelCode, runLevelStdout, runLevelStderr := runCLI(t, []string{"run", "--model", test.value, "--task", "go"}, "")
+			runLevelCode, runLevelStdout, runLevelStderr := cli.run(t, []string{"run", "--model", test.value, "--task", "go"}, "")
 			if runLevelCode != 2 || runLevelStdout != "" {
 				t.Fatalf("invalid run-level model = (%d, %q, %q)", runLevelCode, runLevelStdout, runLevelStderr)
 			}
-			code, stdout, taskStderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--model", test.value}, "")
+			code, stdout, taskStderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--model", test.value}, "")
 			if code != 2 || stdout != "" {
 				t.Fatalf("invalid per-task model = (%d, %q, %q)", code, stdout, taskStderr)
 			}
@@ -1337,6 +1306,7 @@ func TestRunInvalidPerTaskModelUsesRunLevelErrorText(t *testing.T) {
 }
 
 func TestRunNameRuleAcceptsColonAndSpaceInId(t *testing.T) {
+	cli := newTestCLI()
 	// The name rule is structural only: it accepts a name whose id carries
 	// a colon or a space, because those are id contents. Whether the name
 	// is usable is the catalog's answer, which the worker gives at run
@@ -1344,7 +1314,7 @@ func TestRunNameRuleAcceptsColonAndSpaceInId(t *testing.T) {
 	// name before any worker starts.
 	for _, value := range []string{"acme/m-1:free", "acme/mo del"} {
 		t.Run(value, func(t *testing.T) {
-			_, tasks := mustResolveRun(t, []string{"--model", value, "--task", "go", "--json"}, "")
+			_, tasks := cli.mustResolveRun(t, []string{"--model", value, "--task", "go", "--json"}, "")
 			if len(tasks) != 1 || tasks[0].Model != value {
 				t.Fatalf("tasks = %#v, want model %q", tasks, value)
 			}
@@ -1363,6 +1333,7 @@ func TestRunNameRuleAcceptsColonAndSpaceInId(t *testing.T) {
 }
 
 func TestRunNameRuleRejectsEmptyHalves(t *testing.T) {
+	cli := newTestCLI()
 	// A name with no slash, an empty provider, or an empty id is still
 	// refused by the name rule before any worker starts.
 	for _, test := range []struct {
@@ -1374,7 +1345,7 @@ func TestRunNameRuleRejectsEmptyHalves(t *testing.T) {
 		{name: "empty id", value: "acme/"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, []string{"run", "--model", test.value, "--task", "go"}, "")
+			code, stdout, stderr := cli.run(t, []string{"run", "--model", test.value, "--task", "go"}, "")
 			if code != 2 {
 				t.Fatalf("exit = %d, want 2; stderr = %q", code, stderr)
 			}
@@ -1389,19 +1360,20 @@ func TestRunNameRuleRejectsEmptyHalves(t *testing.T) {
 }
 
 func TestRunInventedColonNameRefusedByCatalogNotByFormat(t *testing.T) {
+	cli := newTestCLI()
 	// An invented name carrying a colon passes the name rule — a colon in
 	// an id is not a format error — so `run` must refuse it with the
 	// catalog-membership answer, not a name-format answer. The real worker
 	// drives the whole path: the catalog offers only the plain entry, the
 	// requested colon name is not in it, and the run exits 3 with "not in
 	// the available catalog" on stderr.
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1:free", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1:free", "--task", "go", "--json"}, "")
 	if code != 3 {
 		t.Fatalf("exit = %d, want 3; stderr = %q", code, stderr)
 	}
@@ -1472,14 +1444,15 @@ func TestRunSuccessJSON(t *testing.T) {
 }
 
 func TestRunVerifiedPiVersionProbesOnceBeforeWorkers(t *testing.T) {
-	logPath := installProcessVersionProbe(t, piversion.VerifiedVersion+"\n", "", 0)
+	cli := newTestCLI()
+	logPath := cli.installProcessVersionProbe(t, piversion.VerifiedVersion+"\n", "", 0)
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("ok"))
+	cli.useFakePi(t, backgroundHappyScript("ok"))
 	// The version probe and every fake Pi append to the same log, so the
 	// log's order is the order they ran in.
 	t.Setenv("FAKEPI_LOG", logPath)
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--task", "two", "--task", "three"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "one", "--task", "two", "--task", "three"}, "")
 	if code != 0 || stdout == "" || strings.Contains(stderr, "Pi version") {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -1499,11 +1472,12 @@ func TestRunVerifiedPiVersionProbesOnceBeforeWorkers(t *testing.T) {
 }
 
 func TestRunUnverifiedPiVersionWarnsOnceAndKeepsJSONClean(t *testing.T) {
-	logPath := installProcessVersionProbe(t, "0.99.0\n", "child-secret-must-not-leak", 0)
+	cli := newTestCLI()
+	logPath := cli.installProcessVersionProbe(t, "0.99.0\n", "child-secret-must-not-leak", 0)
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("JSON answer"))
+	cli.useFakePi(t, backgroundHappyScript("JSON answer"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1521,11 +1495,12 @@ func TestRunUnverifiedPiVersionWarnsOnceAndKeepsJSONClean(t *testing.T) {
 }
 
 func TestRunMalformedPiVersionWarnsAndKeepsJSONClean(t *testing.T) {
-	installProcessVersionProbe(t, "pi 0.84.1\n", "", 0)
+	cli := newTestCLI()
+	cli.installProcessVersionProbe(t, "pi 0.84.1\n", "", 0)
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("ok"))
+	cli.useFakePi(t, backgroundHappyScript("ok"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 || strings.Count(stderr, "pi-worker: warning: Pi version") != 1 {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -1536,13 +1511,14 @@ func TestRunMalformedPiVersionWarnsAndKeepsJSONClean(t *testing.T) {
 }
 
 func TestRunPiVersionProbeFailureKeepsExistingExitCode(t *testing.T) {
-	installProcessVersionProbe(t, "probe-output-secret", "child-stderr-secret", 7)
+	cli := newTestCLI()
+	cli.installProcessVersionProbe(t, "probe-output-secret", "child-stderr-secret", 7)
 	newGitWorkspace(t)
 	// The fake Pi's catalog offers acme/m-1 only, so the worker for
 	// acme/m-2 is unavailable: the run's own readiness exit.
-	useFakePi(t, backgroundHappyScript("ok"))
+	cli.useFakePi(t, backgroundHappyScript("ok"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-2", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-2", "--task", "go", "--json"}, "")
 	if code != 3 {
 		t.Fatalf("exit = %d, want existing readiness exit 3; stderr = %q", code, stderr)
 	}
@@ -1556,26 +1532,29 @@ func TestRunPiVersionProbeFailureKeepsExistingExitCode(t *testing.T) {
 }
 
 func TestRunTaskFile(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "task.txt")
 	if err := os.WriteFile(path, []byte("fix from file"), 0o600); err != nil {
 		t.Fatalf("write task file: %v", err)
 	}
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task-file", path}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task-file", path}, "")
 	if len(tasks) != 1 || tasks[0].Prompt != "fix from file" {
 		t.Fatalf("tasks = %#v, want the task file's text", tasks)
 	}
 }
 
 func TestRunStdinTask(t *testing.T) {
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1"}, "task from stdin")
+	cli := newTestCLI()
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1"}, "task from stdin")
 	if len(tasks) != 1 || tasks[0].Prompt != "task from stdin" {
 		t.Fatalf("tasks = %#v, want the stdin text", tasks)
 	}
 }
 
 func TestRunThreeTasksHumanSuccessIsOrderedAndConcurrent(t *testing.T) {
+	cli := newTestCLI()
 	args := []string{"--model", "acme/m-1", "--task", "one", "--task", "two", "--task", "three"}
-	_, tasks := mustResolveRun(t, args, "")
+	_, tasks := cli.mustResolveRun(t, args, "")
 	for i, want := range []string{"one", "two", "three"} {
 		if tasks[i].Prompt != want {
 			t.Fatalf("worker %d prompt = %q, want %q", i+1, tasks[i].Prompt, want)
@@ -1595,8 +1574,8 @@ func TestRunThreeTasksHumanSuccessIsOrderedAndConcurrent(t *testing.T) {
 	requireChangesTail(t, stdout, "worker 1: first done\nworker 2: second done\nworker 3: third done\n")
 
 	newGitWorkspace(t)
-	useFakePi(t, heldHappyScript("done", 1500))
-	code, stdout, stderr = runCLI(t, append([]string{"run"}, args...), "")
+	cli.useFakePi(t, heldHappyScript("done", 1500))
+	code, stdout, stderr = cli.run(t, append([]string{"run"}, args...), "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1612,6 +1591,7 @@ func TestRunThreeTasksHumanSuccessIsOrderedAndConcurrent(t *testing.T) {
 }
 
 func TestRunRepeatedTaskFilesPreserveInputOrder(t *testing.T) {
+	cli := newTestCLI()
 	firstPath := filepath.Join(t.TempDir(), "task-1.txt")
 	secondPath := filepath.Join(t.TempDir(), "task-2.txt")
 	if err := os.WriteFile(firstPath, []byte("first task"), 0o600); err != nil {
@@ -1621,12 +1601,12 @@ func TestRunRepeatedTaskFilesPreserveInputOrder(t *testing.T) {
 		t.Fatalf("write task file: %v", err)
 	}
 
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task-file", firstPath, "--task-file", secondPath}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task-file", firstPath, "--task-file", secondPath}, "")
 	if len(tasks) != 2 || tasks[0].Prompt != "first task" || tasks[1].Prompt != "second task" {
 		t.Fatalf("tasks = %#v, want the two task files in order", tasks)
 	}
 	var warnings bytes.Buffer
-	warnSharedWorkspace(tasks, &warnings)
+	newTestCLI().app(nil, nil, &warnings).warnSharedWorkspace(tasks)
 	if count := strings.Count(warnings.String(), "pi-worker: warning:"); count != 1 {
 		t.Fatalf("stderr warning count = %d, want 1", count)
 	}
@@ -1641,9 +1621,10 @@ func TestRunRepeatedTaskFilesPreserveInputOrder(t *testing.T) {
 }
 
 func TestRunTwoTaskJSONResultOrder(t *testing.T) {
-	_, tasks := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two", "--json"}, "")
+	cli := newTestCLI()
+	_, tasks := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "one", "--task", "two", "--json"}, "")
 	var warnings bytes.Buffer
-	warnSharedWorkspace(tasks, &warnings)
+	newTestCLI().app(nil, nil, &warnings).warnSharedWorkspace(tasks)
 	if strings.Count(warnings.String(), "pi-worker: warning:") != 1 {
 		t.Fatalf("stderr = %q", warnings.String())
 	}
@@ -1725,9 +1706,10 @@ func TestRunExitCodes(t *testing.T) {
 	// catalog offers acme/m-1 only, so the worker for acme/m-2 is
 	// unavailable.
 	t.Run("failed run measures its changes", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript("ok"))
-		code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-2", "--task", "x"}, "")
+		cli.useFakePi(t, backgroundHappyScript("ok"))
+		code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-2", "--task", "x"}, "")
 		if code != 3 {
 			t.Fatalf("exit = %d, want 3; stderr = %q", code, stderr)
 		}
@@ -1829,7 +1811,8 @@ func TestRunStatusErrorAndUnavailableExitCode9(t *testing.T) {
 }
 
 func TestRunTimeoutFlag(t *testing.T) {
-	opts, _ := mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "x", "--timeout", "250ms"}, "")
+	cli := newTestCLI()
+	opts, _ := cli.mustResolveRun(t, []string{"--model", "acme/m-1", "--task", "x", "--timeout", "250ms"}, "")
 	if opts.timeout != 250*time.Millisecond {
 		t.Fatalf("timeout = %v, want 250ms", opts.timeout)
 	}
@@ -1837,8 +1820,8 @@ func TestRunTimeoutFlag(t *testing.T) {
 	// The fake Pi holds its prompt far longer than the requested budget,
 	// so the run ends on the budget, not on the worker's answer.
 	newGitWorkspace(t)
-	useFakePi(t, heldHappyScript("ok", 10000))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "x", "--timeout", "250ms", "--json"}, "")
+	cli.useFakePi(t, heldHappyScript("ok", 10000))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "x", "--timeout", "250ms", "--json"}, "")
 	if code != 7 {
 		t.Fatalf("exit = %d, want 7; stderr = %q", code, stderr)
 	}
@@ -1925,9 +1908,10 @@ func TestRunCompletedHumanOutputUnchanged(t *testing.T) {
 }
 
 func TestRunUsageShowsDebugAndThinkingFlags(t *testing.T) {
+	cli := newTestCLI()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Main([]string{}, strings.NewReader(""), &stdout, &stderr)
+	code := cli.main([]string{}, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d, want 2", code)
 	}
@@ -1940,9 +1924,10 @@ func TestRunUsageShowsDebugAndThinkingFlags(t *testing.T) {
 }
 
 func TestMainUsageIncludesSkillCommands(t *testing.T) {
+	cli := newTestCLI()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := Main([]string{}, strings.NewReader(""), &stdout, &stderr)
+	code := cli.main([]string{}, strings.NewReader(""), &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("code = %d", code)
 	}
@@ -1955,10 +1940,10 @@ func TestMainUsageIncludesSkillCommands(t *testing.T) {
 }
 
 // TestMainNamesUnknownTopLevelCommand pins that an unknown top-level
-// command is named before the usage text on stderr, through both the
-// public Main entry point and the private mainWithContext test seam. An
-// empty argv is not an unknown command: it prints usage alone.
+// command is named before the usage text on stderr. An empty argv is not an
+// unknown command: it prints usage alone.
 func TestMainNamesUnknownTopLevelCommand(t *testing.T) {
+	cli := newTestCLI()
 	tests := []struct {
 		name string
 		args []string
@@ -1971,54 +1956,42 @@ func TestMainNamesUnknownTopLevelCommand(t *testing.T) {
 		{name: "unknown word", args: []string{"bogus"}, wantLine: "pi-worker: unknown command \"bogus\"\n"},
 		{name: "empty argv", args: []string{}},
 	}
-	helpers := []struct {
-		name string
-		run  func(*testing.T, []string) (int, string, string)
-	}{
-		{name: "Main", run: func(t *testing.T, args []string) (int, string, string) {
-			return runCLI(t, args, "")
-		}},
-		{name: "mainWithContext", run: func(t *testing.T, args []string) (int, string, string) {
-			return runCLIWithContext(t, context.Background(), args, "")
-		}},
-	}
-	for _, helper := range helpers {
-		for _, tc := range tests {
-			t.Run(helper.name+"/"+tc.name, func(t *testing.T) {
-				code, stdout, stderr := helper.run(t, tc.args)
-				if code != 2 {
-					t.Fatalf("code = %d, want 2; stderr = %q", code, stderr)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stdout, stderr := cli.run(t, tc.args, "")
+			if code != 2 {
+				t.Fatalf("code = %d, want 2; stderr = %q", code, stderr)
+			}
+			if stdout != "" {
+				t.Fatalf("stdout = %q, want empty", stdout)
+			}
+			if !strings.Contains(stderr, "usage: pi-worker version [--json]") {
+				t.Fatalf("stderr = %q, want the usage text", stderr)
+			}
+			if tc.wantLine == "" {
+				if strings.Contains(stderr, "unknown command") {
+					t.Fatalf("stderr = %q, want no unknown command diagnostic", stderr)
 				}
-				if stdout != "" {
-					t.Fatalf("stdout = %q, want empty", stdout)
-				}
-				if !strings.Contains(stderr, "usage: pi-worker version [--json]") {
-					t.Fatalf("stderr = %q, want the usage text", stderr)
-				}
-				if tc.wantLine == "" {
-					if strings.Contains(stderr, "unknown command") {
-						t.Fatalf("stderr = %q, want no unknown command diagnostic", stderr)
-					}
-					return
-				}
-				if !strings.HasPrefix(stderr, tc.wantLine) {
-					t.Fatalf("stderr = %q, want it to start with %q", stderr, tc.wantLine)
-				}
-			})
-		}
+				return
+			}
+			if !strings.HasPrefix(stderr, tc.wantLine) {
+				t.Fatalf("stderr = %q, want it to start with %q", stderr, tc.wantLine)
+			}
+		})
 	}
 }
 
 func TestMainAcceptsConventionalVersionAndHelpFlags(t *testing.T) {
+	cli := newTestCLI()
 	helpers := []struct {
 		name string
 		run  func(*testing.T, []string) (int, string, string)
 	}{
 		{name: "Main", run: func(t *testing.T, args []string) (int, string, string) {
-			return runCLI(t, args, "")
+			return cli.run(t, args, "")
 		}},
 		{name: "mainWithContext", run: func(t *testing.T, args []string) (int, string, string) {
-			return runCLIWithContext(t, context.Background(), args, "")
+			return cli.runContext(t, context.Background(), args, "")
 		}},
 	}
 	for _, helper := range helpers {
@@ -2080,6 +2053,7 @@ func TestMainAcceptsConventionalVersionAndHelpFlags(t *testing.T) {
 }
 
 func TestMainSupportsSkillStatusCommand(t *testing.T) {
+	cli := newTestCLI()
 	root := t.TempDir()
 	target := filepath.Join(root, "target")
 	writeFileForSkillTest(t, filepath.Join(target, "skill.txt"), "skill")
@@ -2101,15 +2075,16 @@ func TestMainSupportsSkillStatusCommand(t *testing.T) {
 			},
 		}},
 	})
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
-	code, _, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
+	code, _, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit = %d; stderr = %q", code, stderr)
 	}
 }
 
 func TestMainCancelsSkillCommandsCleanly(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
 	writeReceiptForSkillTest(t, path, skillinstall.Receipt{
 		SchemaVersion:    skillinstall.SchemaVersion,
@@ -2117,11 +2092,11 @@ func TestMainCancelsSkillCommandsCleanly(t *testing.T) {
 		SkillsVersion:    "1",
 		Outcome:          skillinstall.OutcomeInstalled,
 	})
-	installSkillReceiptPath(t, path)
+	cli.useReceiptPath(path)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	code, stdout, _ := runCLIWithContext(t, ctx, []string{"skill", "status", "--json"}, "")
+	code, stdout, _ := cli.runContext(t, ctx, []string{"skill", "status", "--json"}, "")
 	if code != 8 || stdout != "" {
 		t.Fatalf("exit = %d, stdout = %q", code, stdout)
 	}
@@ -2578,6 +2553,7 @@ func TestRunExitCodePrecedence(t *testing.T) {
 }
 
 func TestRunConfiguredMaxModelWorkersSerializesForegroundTasks(t *testing.T) {
+	cli := newTestCLI()
 	// Save schema-2 config with MaxModelWorkers 1 and install it so the
 	// admission gate derived beside the config file is test-scoped.
 	configDir := t.TempDir()
@@ -2585,14 +2561,14 @@ func TestRunConfiguredMaxModelWorkersSerializesForegroundTasks(t *testing.T) {
 	if err := config.Save(configPath, config.Config{SchemaVersion: 2, MaxModelWorkers: 1}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, configPath)
+	cli.useConfigPath(configPath)
 
 	// Each fake Pi holds its prompt, so a second worker admitted while the
 	// first is still in flight would reach its prompt before the first
 	// asked for its answer.
 	newGitWorkspace(t)
-	useFakePi(t, heldHappyScript("done", 300))
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "first", "--task", "second"}, "")
+	cli.useFakePi(t, heldHappyScript("done", 300))
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "first", "--task", "second"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}

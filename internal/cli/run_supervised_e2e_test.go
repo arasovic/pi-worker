@@ -27,11 +27,11 @@ type inFlightRun struct {
 	stderr lockedBuffer
 }
 
-func startInFlightRun(ctx context.Context, args []string) *inFlightRun {
+func (cli *testCLI) startInFlightRun(ctx context.Context, args []string) *inFlightRun {
 	r := &inFlightRun{done: make(chan struct{})}
 	go func() {
 		defer close(r.done)
-		r.code = mainWithContext(ctx, args, strings.NewReader(""), &r.stdout, &r.stderr)
+		r.code = cli.execute(ctx, args, strings.NewReader(""), &r.stdout, &r.stderr)
 	}()
 	return r
 }
@@ -123,13 +123,14 @@ func TestRunPrintsWhatRunsWaitPrintsForTheSameRun(t *testing.T) {
 		{name: "verification failed", extra: writeAlwaysFailingVerifyCommand},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			cli := newTestCLI()
 			newGitWorkspace(t)
-			useFakePi(t, backgroundHappyScript("done"))
+			cli.useFakePi(t, backgroundHappyScript("done"))
 			args := append([]string{"run", "--model", "acme/m-1", "--task", "go"}, test.extra(t)...)
 
-			runCode, runStdout, runStderr := runCLI(t, args, "")
+			runCode, runStdout, runStderr := cli.run(t, args, "")
 			runID := runIDFromRunLine(t, runStderr)
-			waitCode, waitStdout, waitStderr := runCLI(t, []string{"runs", "wait", runID}, "")
+			waitCode, waitStdout, waitStderr := cli.run(t, []string{"runs", "wait", runID}, "")
 
 			if runCode != waitCode {
 				t.Fatalf("run exit = %d, runs wait exit = %d", runCode, waitCode)
@@ -148,10 +149,11 @@ func TestRunPrintsWhatRunsWaitPrintsForTheSameRun(t *testing.T) {
 // document the supervisor stored for the run, and that the run line names
 // that run, exactly once.
 func TestRunJSONIsTheStoredResult(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	manager := useFakePi(t, backgroundHappyScript("done"))
+	manager := cli.useFakePi(t, backgroundHappyScript("done"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -167,8 +169,8 @@ func TestRunJSONIsTheStoredResult(t *testing.T) {
 		t.Fatalf("stored run = %+v, want the terminal run %s with a result", snap, runID)
 	}
 	var want, discard bytes.Buffer
-	if err := printRunDocument(*snap.Result, true, &want, &discard); err != nil {
-		t.Fatalf("render stored result: %v", err)
+	if failed := cli.app(nil, &want, &discard).printResult(*snap.Result, true); failed != 0 {
+		t.Fatalf("render stored result: %d", failed)
 	}
 	if stdout != want.String() {
 		t.Fatalf("stdout = %q\nwant the stored result %q", stdout, want.String())
@@ -179,8 +181,9 @@ func TestRunJSONIsTheStoredResult(t *testing.T) {
 // waiting `run` only: `run --background` already reports the run it
 // accepted.
 func TestRunBackgroundPrintsNoRunLine(t *testing.T) {
-	manager := setupBackgroundCLI(t, "done")
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go"}, "")
+	cli := newTestCLI()
+	manager := cli.setupBackgroundCLI(t, "done")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -195,10 +198,11 @@ func TestRunBackgroundPrintsNoRunLine(t *testing.T) {
 // debug lines every worker of the run writes to stderr, labelled by worker,
 // prints no debug-log path line, and keeps --json stdout one document.
 func TestRunDebugStreamsTheRunsDebugLog(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--json", "--debug", "--model", "acme/m-1", "--task", "a", "--task", "b", "--task", "c"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--debug", "--model", "acme/m-1", "--task", "a", "--task", "b", "--task", "c"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -220,12 +224,13 @@ func TestRunDebugStreamsTheRunsDebugLog(t *testing.T) {
 // verification command still running when the run's --timeout expires ends
 // the run timed out, exit 7, with the stored result document printed.
 func TestRunVerifyPastTheTimeoutExitsSevenWithADocument(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	verify := strings.Join(cliVerifyHelperArgs(t, "0", "0"), " ")
 	t.Setenv("PI_WORKER_CLI_VERIFY_SLEEP_MS", "10000")
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--json", "--timeout", "3s", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--timeout", "3s", "--model", "acme/m-1", "--task", "go", "--verify", verify}, "")
 	if code != 7 {
 		t.Fatalf("exit = %d, want timed-out 7 (not verification 6); stderr = %q", code, stderr)
 	}
@@ -241,10 +246,11 @@ func TestRunVerifyPastTheTimeoutExitsSevenWithADocument(t *testing.T) {
 // verification command that cannot start fails the run as an internal
 // error, exit 9, with the error on stderr and the stored document printed.
 func TestRunVerifyThatCannotStartExitsNineWithADocument(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go", "--verify", "pi-worker-no-such-command"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go", "--verify", "pi-worker-no-such-command"}, "")
 	if code != 9 {
 		t.Fatalf("exit = %d, want 9 (not verification 6); stderr = %q", code, stderr)
 	}
@@ -264,8 +270,9 @@ func TestRunVerifyThatCannotStartExitsNineWithADocument(t *testing.T) {
 func TestRunCtrlCCancelsTheRunAndWaitsForIt(t *testing.T) {
 	for _, jsonMode := range []bool{true, false} {
 		t.Run(fmt.Sprintf("json=%v", jsonMode), func(t *testing.T) {
+			cli := newTestCLI()
 			newGitWorkspace(t)
-			manager := useFakePi(t, heldHappyScript("done", 60_000))
+			manager := cli.useFakePi(t, heldHappyScript("done", 60_000))
 			pidFile := filepath.Join(t.TempDir(), "pi.pid")
 			t.Setenv("FAKEPI_PIDFILE", pidFile)
 			args := []string{"run", "--model", "acme/m-1", "--task", "go"}
@@ -275,7 +282,7 @@ func TestRunCtrlCCancelsTheRunAndWaitsForIt(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			r := startInFlightRun(ctx, args)
+			r := cli.startInFlightRun(ctx, args)
 			runID := r.runID(t)
 			waitForRequestLog(t, os.Getenv("FAKEPI_LOG"), "prompt")
 			piPID := readPIDFile(t, pidFile)
@@ -309,14 +316,15 @@ func TestRunCtrlCCancelsTheRunAndWaitsForIt(t *testing.T) {
 // interrupt while the verification command runs cancels the run and prints
 // the cancelled document.
 func TestRunCtrlCDuringVerificationExitsEightWithADocument(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	verify := strings.Join(cliVerifyHelperArgs(t, "0", "0"), " ")
 	t.Setenv("PI_WORKER_CLI_VERIFY_SLEEP_MS", "30000")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	r := startInFlightRun(ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go", "--verify", verify})
+	r := cli.startInFlightRun(ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go", "--verify", verify})
 	r.runID(t)
 	waitForRequestLog(t, os.Getenv("FAKEPI_LOG"), "get_last_assistant_text")
 	time.Sleep(time.Second)
@@ -335,12 +343,13 @@ func TestRunCtrlCDuringVerificationExitsEightWithADocument(t *testing.T) {
 // an interrupt before the supervisor accepts the run exits 8 with nothing on
 // stdout, no run line, and no worker started.
 func TestRunCancelledBeforeAcceptanceExitsEightWithoutADocument(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
+	cli.useFakePi(t, backgroundHappyScript("done"))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	code, stdout, stderr := runCLIWithContext(t, ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
+	code, stdout, stderr := cli.runContext(t, ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 8 {
 		t.Fatalf("exit = %d, want 8; stderr = %q", code, stderr)
 	}
@@ -359,18 +368,15 @@ func TestRunCancelledBeforeAcceptanceExitsEightWithoutADocument(t *testing.T) {
 // platform without supervised runs exits 9 with its own message and starts
 // nothing.
 func TestRunRefusedWhereNoSupervisedRunCanExist(t *testing.T) {
-	original := backgroundSupportsRuns
-	backgroundSupportsRuns = func() bool { return false }
-	t.Cleanup(func() { backgroundSupportsRuns = original })
+	cli := newTestCLI()
+	cli.env.supportsRuns = func() bool { return false }
 	managerBuilt := false
-	originalManager := newBackgroundManager
-	newBackgroundManager = func(string, int) (*background.Manager, error) {
+	cli.env.newManager = func(string, string, string, int) (*background.Manager, error) {
 		managerBuilt = true
 		return nil, errors.New("unexpected")
 	}
-	t.Cleanup(func() { newBackgroundManager = originalManager })
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 9 || stdout != "" || stderr != "pi-worker: run is not supported on this platform\n" {
 		t.Fatalf("run = (%d, %q, %q), want exit 9 with only the platform message", code, stdout, stderr)
 	}
@@ -385,23 +391,23 @@ func TestRunRefusedWhereNoSupervisedRunCanExist(t *testing.T) {
 // the run with exit 9 before any worker starts.
 func TestRunGivesTheSupervisorTheResolvedAdmission(t *testing.T) {
 	t.Run("passes root and limit", func(t *testing.T) {
+		cli := newTestCLI()
 		configPath := filepath.Join(t.TempDir(), "config.json")
 		if err := config.Save(configPath, config.Config{SchemaVersion: 2, MaxModelWorkers: 1}); err != nil {
 			t.Fatal(err)
 		}
-		installConfigPath(t, configPath)
+		cli.useConfigPath(configPath)
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript("done"))
+		cli.useFakePi(t, backgroundHappyScript("done"))
 		var gotRoot string
 		gotMax := -1
-		wrapped := newBackgroundManager
-		newBackgroundManager = func(admissionRoot string, maxModelWorkers int) (*background.Manager, error) {
+		wrapped := cli.env.newManager
+		cli.env.newManager = func(records, legacy, admissionRoot string, maxModelWorkers int) (*background.Manager, error) {
 			gotRoot, gotMax = admissionRoot, maxModelWorkers
-			return wrapped(admissionRoot, maxModelWorkers)
+			return wrapped(records, legacy, admissionRoot, maxModelWorkers)
 		}
-		t.Cleanup(func() { newBackgroundManager = wrapped })
 
-		code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
+		code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 		if code != 0 {
 			t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 		}
@@ -411,15 +417,14 @@ func TestRunGivesTheSupervisorTheResolvedAdmission(t *testing.T) {
 	})
 
 	t.Run("manager failure starts nothing", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript("done"))
-		wrapped := newBackgroundManager
-		newBackgroundManager = func(string, int) (*background.Manager, error) {
+		cli.useFakePi(t, backgroundHappyScript("done"))
+		cli.env.newManager = func(string, string, string, int) (*background.Manager, error) {
 			return nil, errors.New("admission unavailable")
 		}
-		t.Cleanup(func() { newBackgroundManager = wrapped })
 
-		code, stdout, stderr := runCLI(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
+		code, stdout, stderr := cli.run(t, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"}, "")
 		if code != 9 || stdout != "" || !strings.Contains(stderr, "pi-worker: admission unavailable") {
 			t.Fatalf("run = (%d, %q, %q), want exit 9, no document, the error", code, stdout, stderr)
 		}
@@ -440,10 +445,11 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 	answer := strings.Repeat("x", answerBytes)
 
 	t.Run("three workers exceed the ceiling", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript(answer))
+		cli.useFakePi(t, backgroundHappyScript(answer))
 
-		code, stdout, stderr := runCLI(t, []string{
+		code, stdout, stderr := cli.run(t, []string{
 			"run", "--json", "--model", "acme/m-1",
 			"--task", "a", "--task", "b", "--task", "c",
 		}, "")
@@ -479,9 +485,9 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 			t.Fatalf("stderr = %q, want the size reason", stderr)
 		}
 
-		root, err := runlogDir()
+		root, err := cli.env.recordsDir()
 		if err != nil {
-			t.Fatalf("runlogDir: %v", err)
+			t.Fatalf("records directory: %v", err)
 		}
 		snapPath := filepath.Join(root, runID, "snapshot.json")
 		info, err := os.Stat(snapPath)
@@ -492,7 +498,7 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 			t.Fatalf("snapshot is %d bytes, want at most 32 MiB", info.Size())
 		}
 
-		statusCode, statusStdout, statusStderr := runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+		statusCode, statusStdout, statusStderr := cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 		if statusCode != 9 {
 			t.Fatalf("runs status exit = %d, want 9; stderr = %q", statusCode, statusStderr)
 		}
@@ -502,11 +508,12 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 	})
 
 	t.Run("an earlier failure keeps its outcome", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript(answer))
+		cli.useFakePi(t, backgroundHappyScript(answer))
 		verify := strings.Join(cliVerifyHelperArgs(t, "3", "2"), " ")
 
-		code, stdout, stderr := runCLI(t, []string{
+		code, stdout, stderr := cli.run(t, []string{
 			"run", "--json", "--model", "acme/m-1",
 			"--task", "a", "--task", "b", "--task", "c",
 			"--verify", verify,
@@ -537,9 +544,9 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 			t.Fatalf("stderr = %q, want the size reason", stderr)
 		}
 
-		root, err := runlogDir()
+		root, err := cli.env.recordsDir()
 		if err != nil {
-			t.Fatalf("runlogDir: %v", err)
+			t.Fatalf("records directory: %v", err)
 		}
 		snapPath := filepath.Join(root, runID, "snapshot.json")
 		info, err := os.Stat(snapPath)
@@ -550,7 +557,7 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 			t.Fatalf("snapshot is %d bytes, want at most 32 MiB", info.Size())
 		}
 
-		statusCode, statusStdout, statusStderr := runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+		statusCode, statusStdout, statusStderr := cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 		if statusCode != 6 {
 			t.Fatalf("runs status exit = %d, want 6; stderr = %q", statusCode, statusStderr)
 		}
@@ -560,10 +567,11 @@ func TestLargeValidResultsEndReadable(t *testing.T) {
 	})
 
 	t.Run("one worker under the ceiling keeps its answer", func(t *testing.T) {
+		cli := newTestCLI()
 		newGitWorkspace(t)
-		useFakePi(t, backgroundHappyScript(answer))
+		cli.useFakePi(t, backgroundHappyScript(answer))
 
-		code, stdout, stderr := runCLI(t, []string{
+		code, stdout, stderr := cli.run(t, []string{
 			"run", "--json", "--model", "acme/m-1", "--task", "a",
 		}, "")
 		if code != 0 {

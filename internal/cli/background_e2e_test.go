@@ -81,7 +81,7 @@ func backgroundHappyScript(finalText string) *script.Script {
 // setupBackgroundCLI points one background run at a scratch workspace, a
 // scratch state root, the built binary and the fake Pi, and returns the
 // Manager that reads the same state the command wrote.
-func setupBackgroundCLI(t *testing.T, finalText string) *background.Manager {
+func (cli *testCLI) setupBackgroundCLI(t *testing.T, finalText string) *background.Manager {
 	t.Helper()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("background runs need a platform that can host a role process")
@@ -101,14 +101,10 @@ func setupBackgroundCLI(t *testing.T, finalText string) *background.Manager {
 
 	// The records directory is the Manager's root, as it is in production:
 	// every reader of the records directory sees the runs it starts.
-	withRunlogDir(t, root)
-	originalManager, originalPi, originalRole := newBackgroundManager, backgroundPiExecutable, backgroundRoleExecutable
-	newBackgroundManager = func(string, int) (*background.Manager, error) { return manager, nil }
-	backgroundPiExecutable = fakePiBin
-	backgroundRoleExecutable = roleBin
-	t.Cleanup(func() {
-		newBackgroundManager, backgroundPiExecutable, backgroundRoleExecutable = originalManager, originalPi, originalRole
-	})
+	cli.useRecordsDir(t, root)
+	cli.useManager(manager)
+	cli.env.piExecutable = fakePiBin
+	cli.env.roleExecutable = roleBin
 	return manager
 }
 
@@ -117,9 +113,10 @@ func setupBackgroundCLI(t *testing.T, finalText string) *background.Manager {
 // going, and the run it started reaches its terminal state on its own,
 // after the command that started it has returned.
 func TestRunBackgroundReturnsAcceptedAndTheRunFinishesAfterwards(t *testing.T) {
-	manager := setupBackgroundCLI(t, "background answer")
+	cli := newTestCLI()
+	manager := cli.setupBackgroundCLI(t, "background answer")
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -154,10 +151,11 @@ func TestRunBackgroundReturnsAcceptedAndTheRunFinishesAfterwards(t *testing.T) {
 // is the run's own stored state with each task's prompt left out — the caller
 // has just sent it — not a second shape invented for the command.
 func TestRunBackgroundJSONIsTheAcceptedSnapshot(t *testing.T) {
-	manager := setupBackgroundCLI(t, "background answer")
+	cli := newTestCLI()
+	manager := cli.setupBackgroundCLI(t, "background answer")
 	const taskText = "accept-marker-7f3a"
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", taskText, "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", taskText, "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -224,11 +222,12 @@ func TestRunBackgroundJSONIsTheAcceptedSnapshot(t *testing.T) {
 // TestRunBackgroundRefusedStartExitsNonZero requires that a start nobody
 // accepted is reported as a failure with its reason, never as an accepted run.
 func TestRunBackgroundRefusedStartExitsNonZero(t *testing.T) {
-	setupBackgroundCLI(t, "never runs")
+	cli := newTestCLI()
+	cli.setupBackgroundCLI(t, "never runs")
 
 	// A worktree name in a directory that is not a repository cannot be
 	// prepared, so the start is refused before any supervisor exists.
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--worktree", "nope", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--worktree", "nope", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code == 0 {
 		t.Fatalf("exit = 0 for a start that could not be made; stdout = %q", stdout)
 	}
@@ -245,19 +244,18 @@ func TestRunBackgroundRefusedStartExitsNonZero(t *testing.T) {
 // before the accepted line: the Pi version, an interrupted earlier run, and
 // the processes an earlier run may have left running.
 func TestRunBackgroundPrintsThePreRunWarnings(t *testing.T) {
-	manager := setupBackgroundCLI(t, "background answer")
+	cli := newTestCLI()
+	manager := cli.setupBackgroundCLI(t, "background answer")
 	logDir := t.TempDir()
 	leftoverPath := filepath.Join(logDir, "20260830T100000Z-2.jsonl")
-	originalDir, originalLeftovers, originalProbe := runlogDir, runlogLeftovers, runVersionProbe
-	runlogDir = func() (string, error) { return logDir, nil }
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
+	cli.env.recordsDir = func() (string, error) { return logDir, nil }
+	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
 		return []runlog.Leftover{{RunID: "20260830T100000Z-2", Path: leftoverPath, PIDs: []int{4111}}}, nil
 	}
-	runVersionProbe = func(context.Context) (string, error) { return "", errors.New("pi unavailable") }
-	t.Cleanup(func() { runlogDir, runlogLeftovers, runVersionProbe = originalDir, originalLeftovers, originalProbe })
+	cli.env.probeVersion = func(context.Context) (string, error) { return "", errors.New("pi unavailable") }
 	interruptedPath := writeRecordFile(t, logDir, "20260830T101500Z-1", deadPID, "")
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}

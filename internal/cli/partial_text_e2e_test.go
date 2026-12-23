@@ -19,7 +19,8 @@ import (
 // delivers them to the worker's handler, and the document carries what
 // the handler accumulated.
 func TestRunJSONCarriesPartialTextWhenRunEndsWithoutFinalText(t *testing.T) {
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli := newTestCLI()
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -38,7 +39,7 @@ func TestRunJSONCarriesPartialTextWhenRunEndsWithoutFinalText(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--timeout", "3s"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--timeout", "3s"}, "")
 	if code != 7 {
 		t.Fatalf("exit = %d, want 7 (timed out); stderr = %q", code, stderr)
 	}
@@ -70,7 +71,8 @@ func TestRunJSONCarriesPartialTextWhenRunEndsWithoutFinalText(t *testing.T) {
 // deltas would leave the accumulator empty and make this test pass
 // whether the guard works or not.
 func TestRunJSONOmitsPartialTextWhenRunCompletes(t *testing.T) {
-	useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
+	cli := newTestCLI()
+	cli.useFakePi(t, &script.Script{Triggers: map[string][]script.Step{
 		"get_available_models": {
 			{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"m-1"}]}`)}},
 		},
@@ -90,7 +92,7 @@ func TestRunJSONOmitsPartialTextWhenRunCompletes(t *testing.T) {
 		},
 	}})
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 || withoutRunLine(t, stderr) != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

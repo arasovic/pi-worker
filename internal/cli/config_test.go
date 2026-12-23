@@ -39,50 +39,45 @@ func (c *countingCatalog) List(_ context.Context, req pi.CatalogRequest) ([]pi.M
 	return append([]pi.ModelProjection(nil), c.models...), c.err
 }
 
-func installConfigPath(t *testing.T, path string) {
-	t.Helper()
-	original := userConfigPath
-	userConfigPath = func() (string, error) { return path, nil }
-	t.Cleanup(func() { userConfigPath = original })
-}
-
-// installCLIConfigPath redirects the real user-config path seam to a
-// hermetic location and returns the config.json path there.
-func installCLIConfigPath(t *testing.T) string {
+// useTempConfigPath points the config path into a directory of the test's own
+// and returns it.
+func (cli *testCLI) useTempConfigPath(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	return path
 }
 
-func runCLIReader(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
+func (cli *testCLI) runReader(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := Main(args, stdin, &stdout, &stderr)
+	code := cli.main(args, stdin, &stdout, &stderr)
 	return code, stdout.String(), stderr.String()
 }
 
 func TestConfigShowHumanOutput(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/model", MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "show"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
 	if code != 0 || stdout != "default-model: acme/model\nmax-model-workers: 3\n" || stderr != "" {
 		t.Fatalf("config show = (%d, %q, %q)", code, stdout, stderr)
 	}
 }
 
 func TestConfigShowJSONIsSingleDocument(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, config.Config{SchemaVersion: 2, MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "show", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "show", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("config show --json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -97,31 +92,34 @@ func TestConfigShowJSONIsSingleDocument(t *testing.T) {
 
 func TestConfigShowReportsMissingMalformedAndDanglingLinkConfig(t *testing.T) {
 	t.Run("missing", func(t *testing.T) {
+		cli := newTestCLI()
 		path := filepath.Join(t.TempDir(), "config.json")
-		installConfigPath(t, path)
+		cli.useConfigPath(path)
 
-		code, stdout, stderr := runCLI(t, []string{"config", "show"}, "")
+		code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
 		if code != 0 || stdout != "default-model: \nmax-model-workers: 3\n" || stderr != "" {
 			t.Fatalf("config show missing = (%d, %q, %q)", code, stdout, stderr)
 		}
 
-		code, stdout, stderr = runCLI(t, []string{"config", "show", "--json"}, "")
+		code, stdout, stderr = cli.run(t, []string{"config", "show", "--json"}, "")
 		if code != 0 || stdout != "{\"schemaVersion\":2,\"defaultModel\":\"\",\"maxModelWorkers\":3}\n" || stderr != "" {
 			t.Fatalf("config show missing JSON = (%d, %q, %q)", code, stdout, stderr)
 		}
 	})
 	t.Run("malformed", func(t *testing.T) {
+		cli := newTestCLI()
 		path := filepath.Join(t.TempDir(), "config.json")
 		if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"unexpected":true}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		installConfigPath(t, path)
-		code, _, stderr := runCLI(t, []string{"config", "show"}, "")
+		cli.useConfigPath(path)
+		code, _, stderr := cli.run(t, []string{"config", "show"}, "")
 		if code != 9 || stderr == "" {
 			t.Fatalf("config show malformed = (%d, %q)", code, stderr)
 		}
 	})
 	t.Run("dangling link", func(t *testing.T) {
+		cli := newTestCLI()
 		// A dangling final-component link is not a missing configuration: the
 		// path holds a broken link a person must repair, and reading through
 		// it must fail clearly instead of reporting an empty default. The
@@ -131,13 +129,13 @@ func TestConfigShowReportsMissingMalformedAndDanglingLinkConfig(t *testing.T) {
 		if err := os.Symlink(missingTarget, path); err != nil {
 			t.Fatal(err)
 		}
-		installConfigPath(t, path)
+		cli.useConfigPath(path)
 
 		for _, args := range [][]string{
 			{"config", "show"},
 			{"config", "show", "--json"},
 		} {
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
 				t.Fatalf("config show dangling link = (%d, %q, %q), want a clear dangling-link failure", code, stdout, stderr)
 			}
@@ -153,6 +151,7 @@ func TestConfigShowReportsMissingMalformedAndDanglingLinkConfig(t *testing.T) {
 }
 
 func TestConfigShowReadsThroughSymlinkedConfigPath(t *testing.T) {
+	cli := newTestCLI()
 	// Reads keep resolving the link: show reports the target's document even
 	// though config set refuses to write through the same path.
 	target := filepath.Join(t.TempDir(), "pi-worker.json")
@@ -163,15 +162,16 @@ func TestConfigShowReadsThroughSymlinkedConfigPath(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "show"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
 	if code != 0 || stdout != "default-model: acme/linked\nmax-model-workers: 3\n" || stderr != "" {
 		t.Fatalf("config show through a symlink = (%d, %q, %q)", code, stdout, stderr)
 	}
 }
 
 func TestConfigSetRefusesSymlinkedConfigPath(t *testing.T) {
+	cli := newTestCLI()
 	// The dotfiles arrangement from the report: config.json links to a file
 	// elsewhere that holds the current value. The catalog offers the model, so
 	// the refusal is the write guard's, not the catalog's.
@@ -187,10 +187,10 @@ func TestConfigSetRefusesSymlinkedConfigPath(t *testing.T) {
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
 		t.Fatalf("config set over a symlink = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -207,12 +207,13 @@ func TestConfigSetRefusesSymlinkedConfigPath(t *testing.T) {
 }
 
 func TestConfigSetValidatesExactSyntaxAndLiveCatalog(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model", "--timeout", "1s"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model", "--timeout", "1s"}, "")
 	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -226,27 +227,29 @@ func TestConfigSetValidatesExactSyntaxAndLiveCatalog(t *testing.T) {
 }
 
 func TestConfigSetRejectsInvalidSyntaxBeforeCatalog(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, _, stderr := runCLI(t, []string{"config", "set", "default-model", "acme"}, "")
+	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme"}, "")
 	if code != 2 || stderr == "" || catalog.calls != 0 {
 		t.Fatalf("config set invalid = (%d, %q), calls=%d", code, stderr, catalog.calls)
 	}
 }
 
 func TestConfigSetUnavailableDoesNotChangeConfig(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "other"}}})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "other"}}})
 
-	code, _, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model"}, "")
+	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
 	if code != 3 || stderr == "" {
 		t.Fatalf("config set unavailable = (%d, %q)", code, stderr)
 	}
@@ -257,15 +260,16 @@ func TestConfigSetUnavailableDoesNotChangeConfig(t *testing.T) {
 }
 
 func TestConfigSetCatalogOfferedColonIdIsSaved(t *testing.T) {
+	cli := newTestCLI()
 	// A routing-provider catalog offers "acme/model:free". The name rule
 	// accepts its shape, the catalog contains the name, so the default is
 	// written exactly as named.
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model:free"}}}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
 	if code != 0 || stdout != "default-model: acme/model:free\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -276,6 +280,7 @@ func TestConfigSetCatalogOfferedColonIdIsSaved(t *testing.T) {
 }
 
 func TestConfigSetInventedColonNameFailsCatalogMembership(t *testing.T) {
+	cli := newTestCLI()
 	// An invented name carrying a colon passes the shape rule but is not
 	// in the catalog: the catalog-membership check refuses it with the
 	// not-in-the-available-catalog answer (exit 3), never a name-format
@@ -285,10 +290,10 @@ func TestConfigSetInventedColonNameFailsCatalogMembership(t *testing.T) {
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
 
-	code, _, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
+	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
 	if code != 3 || !strings.Contains(stderr, "not in the available catalog") {
 		t.Fatalf("config set = (%d, %q), want the catalog-membership answer", code, stderr)
 	}
@@ -299,20 +304,21 @@ func TestConfigSetInventedColonNameFailsCatalogMembership(t *testing.T) {
 }
 
 func TestConfigSetCancellationAfterCatalogDoesNotChangeConfig(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	ctx, cancel := context.WithCancel(context.Background())
-	installFakeCatalog(t, &cancellingCatalog{
+	cli.useCatalog(&cancellingCatalog{
 		cancel: cancel,
 		models: []pi.ModelProjection{{Provider: "acme", ID: "model"}},
 	})
 	var stdout, stderr bytes.Buffer
 
-	code := mainWithContext(ctx, []string{"config", "set", "default-model", "acme/model"}, strings.NewReader(""), &stdout, &stderr)
+	code := cli.execute(ctx, []string{"config", "set", "default-model", "acme/model"}, strings.NewReader(""), &stdout, &stderr)
 
 	if code != 8 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "cancelled") {
 		t.Fatalf("cancelled config set = (%d, %q, %q)", code, stdout.String(), stderr.String())
@@ -324,12 +330,13 @@ func TestConfigSetCancellationAfterCatalogDoesNotChangeConfig(t *testing.T) {
 }
 
 func TestConfigSetDebugStaysOnStderrAndCallsCatalogOnce(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model", "--debug"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model", "--debug"}, "")
 	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" || catalog.calls != 1 || catalog.req.Debug == nil {
 		t.Fatalf("config set --debug = (%d, %q, %q), calls=%d debug=%v", code, stdout, stderr, catalog.calls, catalog.req.Debug != nil)
 	}
@@ -359,6 +366,7 @@ func TestMalformedConfigRejectsEveryValidRunBeforeWorkerStarts(t *testing.T) {
 		{name: "run explicit json", args: []string{"run", "--model", "acme/explicit", "--task", "work", "--json"}, configData: malformed, wantCode: 9, wantConfig: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			cli := newTestCLI()
 			path := filepath.Join(t.TempDir(), "config.json")
 			if test.configData != nil {
 				if err := os.WriteFile(path, test.configData, 0o600); err != nil {
@@ -366,14 +374,12 @@ func TestMalformedConfigRejectsEveryValidRunBeforeWorkerStarts(t *testing.T) {
 				}
 			}
 			configCalls := 0
-			original := userConfigPath
-			userConfigPath = func() (string, error) {
+			cli.env.configPath = func() (string, error) {
 				configCalls++
 				return path, nil
 			}
-			t.Cleanup(func() { userConfigPath = original })
 
-			code, stdout, stderr := runCLI(t, test.args, "")
+			code, stdout, stderr := cli.run(t, test.args, "")
 			if code != test.wantCode {
 				t.Fatalf("exit = %d, want %d; stdout=%q stderr=%q", code, test.wantCode, stdout, stderr)
 			}
@@ -397,19 +403,21 @@ func TestMalformedConfigRejectsEveryValidRunBeforeWorkerStarts(t *testing.T) {
 }
 
 func TestRunModelUsesSavedDefaultWhenOmitted(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	_, tasks := mustResolveRun(t, []string{"--task", "work"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--task", "work"}, "")
 	if len(tasks) != 1 || tasks[0].Model != "acme/default" {
 		t.Fatalf("tasks = %#v, want the configured default model", tasks)
 	}
 }
 
 func TestRunModelDanglingConfigLinkFailsClearlyWithoutLaunchingOrTouchingLink(t *testing.T) {
+	cli := newTestCLI()
 	// A run needing the configured default reads through a dangling final
 	// link: it must fail clearly — exit 9 like an invalid config, never the
 	// missing-model usage error (2) meant for a genuinely absent file — and
@@ -420,9 +428,9 @@ func TestRunModelDanglingConfigLinkFailsClearlyWithoutLaunchingOrTouchingLink(t 
 	if err := os.Symlink(missingTarget, path); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--task", "work"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--task", "work"}, "")
 	if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
 		t.Fatalf("run dangling link = (%d, %q, %q), want a clear dangling-link failure", code, stdout, stderr)
 	}
@@ -439,15 +447,16 @@ func TestRunModelDanglingConfigLinkFailsClearlyWithoutLaunchingOrTouchingLink(t 
 }
 
 func TestRunModelDefaultAppliesToEveryTaskWithoutItsOwn(t *testing.T) {
+	cli := newTestCLI()
 	// With neither a task nor a run --model, the configured defaultModel
 	// applies to every task on a multi-task run, not only to the first.
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	_, tasks := mustResolveRun(t, []string{"--task", "one", "--task", "two"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--task", "one", "--task", "two"}, "")
 	if len(tasks) != 2 {
 		t.Fatalf("tasks = %#v, want two", tasks)
 	}
@@ -459,6 +468,7 @@ func TestRunModelDefaultAppliesToEveryTaskWithoutItsOwn(t *testing.T) {
 }
 
 func TestRunThinkingUsesSavedModelWithoutPersistingEffort(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
@@ -467,9 +477,9 @@ func TestRunThinkingUsesSavedModelWithoutPersistingEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	_, tasks := mustResolveRun(t, []string{"--thinking", "max", "--task", "work"}, "")
+	_, tasks := cli.mustResolveRun(t, []string{"--thinking", "max", "--task", "work"}, "")
 	if len(tasks) != 1 || tasks[0].Model != "acme/default" || tasks[0].ThinkingLevel != pi.ThinkingMax {
 		t.Fatalf("tasks = %#v", tasks)
 	}
@@ -488,20 +498,19 @@ func TestRunModelExplicitEmptySelectorNeverFallsBack(t *testing.T) {
 		{name: "separate argument form", args: []string{"run", "--model", "", "--task", "work"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			cli := newTestCLI()
 			path := filepath.Join(t.TempDir(), "config.json")
 			if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
-			original := userConfigPath
-			userConfigPath = func() (string, error) {
+			cli.env.configPath = func() (string, error) {
 				calls++
 				return path, nil
 			}
-			t.Cleanup(func() { userConfigPath = original })
 			stdin := &errReader{}
 
-			code, stdout, stderr := runCLIReader(t, test.args, stdin)
+			code, stdout, stderr := cli.runReader(t, test.args, stdin)
 			if code != 2 || stdout != "" || stderr == "" {
 				t.Fatalf("run explicit empty selector = (%d, %q, %q)", code, stdout, stderr)
 			}
@@ -524,16 +533,17 @@ func TestRunModelAbsentOrEmptyDefaultFailsBeforeReadingStdin(t *testing.T) {
 		{name: "empty", write: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			cli := newTestCLI()
 			path := filepath.Join(t.TempDir(), "config.json")
 			if test.write {
 				if err := config.Save(path, config.Config{SchemaVersion: 2, MaxModelWorkers: 3}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			installConfigPath(t, path)
+			cli.useConfigPath(path)
 			var stdout, stderr bytes.Buffer
 			stdin := &errReader{}
-			code := Main([]string{"run"}, stdin, &stdout, &stderr)
+			code := cli.main([]string{"run"}, stdin, &stdout, &stderr)
 			if code != 2 {
 				t.Fatalf("run missing default code = %d", code)
 			}
@@ -565,16 +575,17 @@ func TestConfigSyntaxRejectsInvalidForms(t *testing.T) {
 }
 
 func TestConfigSetCatalogFailurePreservesConfig(t *testing.T) {
+	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
 	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{err: errors.New("catalog unavailable")})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{err: errors.New("catalog unavailable")})
 	// No --timeout: the fake catalog fails immediately, and a short deadline
 	// would race that failure and turn exit 9 into exit 7.
-	code, _, _ := runCLI(t, []string{"config", "set", "default-model", "acme/model"}, "")
+	code, _, _ := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
 	got, err := config.Load(path)
 	if code != 9 || err != nil || got != before {
 		t.Fatalf("failed catalog = code %d, config %#v, error %v", code, got, err)
@@ -582,6 +593,7 @@ func TestConfigSetCatalogFailurePreservesConfig(t *testing.T) {
 }
 
 func TestConfigSetMissingExecutableExits3WithoutWritingConfig(t *testing.T) {
+	cli := newTestCLI()
 	// This catches treating catalog startup as an internal error or writing a
 	// new default model after the read-only availability check failed.
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -589,10 +601,10 @@ func TestConfigSetMissingExecutableExits3WithoutWritingConfig(t *testing.T) {
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, pi.NewCatalog(filepath.Join(t.TempDir(), "missing-pi")))
+	cli.useConfigPath(path)
+	cli.useCatalog(pi.NewCatalog(filepath.Join(t.TempDir(), "missing-pi")))
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
 	if code != 3 || stdout != "" || !strings.Contains(stderr, "pi not ready") {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
@@ -605,6 +617,7 @@ func TestConfigSetMissingExecutableExits3WithoutWritingConfig(t *testing.T) {
 // --- issue #167: max-model-workers CLI tests ---
 
 func TestConfigSetMaxModelWorkersPreservesDefaultModelNoCatalog(t *testing.T) {
+	cli := newTestCLI()
 	// Setting max-model-workers on an existing schema-2 config updates only
 	// that field and never touches the catalog.
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -612,11 +625,11 @@ func TestConfigSetMaxModelWorkersPreservesDefaultModelNoCatalog(t *testing.T) {
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "max-model-workers", "7"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
 	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -630,13 +643,14 @@ func TestConfigSetMaxModelWorkersPreservesDefaultModelNoCatalog(t *testing.T) {
 }
 
 func TestConfigSetMaxModelWorkersMissingConfig(t *testing.T) {
+	cli := newTestCLI()
 	// Setting max-model-workers when no config file exists creates a schema-2
 	// document with an empty DefaultModel and the requested positive value.
 	path := filepath.Join(t.TempDir(), "config.json")
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{})
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "max-model-workers", "7"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
 	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -647,6 +661,7 @@ func TestConfigSetMaxModelWorkersMissingConfig(t *testing.T) {
 }
 
 func TestConfigSetMaxModelWorkersSchema1PreservesDefaultModel(t *testing.T) {
+	cli := newTestCLI()
 	// Setting max-model-workers on raw schema-1 JSON reads the defaultModel,
 	// saves a schema-2 document, and preserves that value.
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -654,10 +669,10 @@ func TestConfigSetMaxModelWorkersSchema1PreservesDefaultModel(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &countingCatalog{})
+	cli.useConfigPath(path)
+	cli.useCatalog(&countingCatalog{})
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "max-model-workers", "7"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
 	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -668,6 +683,7 @@ func TestConfigSetMaxModelWorkersSchema1PreservesDefaultModel(t *testing.T) {
 }
 
 func TestConfigSetDefaultModelPreservesMaxModelWorkers(t *testing.T) {
+	cli := newTestCLI()
 	// Setting default-model on a schema-2 config with MaxModelWorkers=7
 	// preserves that value after catalog validation.
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -675,11 +691,11 @@ func TestConfigSetDefaultModelPreservesMaxModelWorkers(t *testing.T) {
 	if err := config.Save(path, before); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "new"}}}
-	installFakeCatalog(t, catalog)
+	cli.useCatalog(catalog)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/new"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/new"}, "")
 	if code != 0 || stdout != "default-model: acme/new\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -705,6 +721,7 @@ func (c *savingCatalog) List(_ context.Context, _ pi.CatalogRequest) ([]pi.Model
 }
 
 func TestConfigSetDefaultModelDoesNotRevertConcurrentMaxModelWorkers(t *testing.T) {
+	cli := newTestCLI()
 	// The first config set loads the document, then a slow catalog query runs;
 	// meanwhile a second setter saves a new maxModelWorkers. Saving the copy
 	// loaded before the query would silently revert that value. The second
@@ -713,13 +730,13 @@ func TestConfigSetDefaultModelDoesNotRevertConcurrentMaxModelWorkers(t *testing.
 	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
-	installFakeCatalog(t, &savingCatalog{
+	cli.useConfigPath(path)
+	cli.useCatalog(&savingCatalog{
 		path: path,
 		cfg:  config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 11},
 	})
 
-	code, stdout, stderr := runCLI(t, []string{"config", "set", "default-model", "acme/model"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
 	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -741,15 +758,16 @@ func TestConfigSetInvalidExistingConfigFailsBeforeCatalog(t *testing.T) {
 		{name: "max-model-workers", args: []string{"config", "set", "max-model-workers", "7"}},
 	} {
 		t.Run(setter.name, func(t *testing.T) {
+			cli := newTestCLI()
 			path := filepath.Join(t.TempDir(), "config.json")
 			if err := os.WriteFile(path, before, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			installConfigPath(t, path)
+			cli.useConfigPath(path)
 			catalog := &countingCatalog{}
-			installFakeCatalog(t, catalog)
+			cli.useCatalog(catalog)
 
-			code, stdout, stderr := runCLI(t, setter.args, "")
+			code, stdout, stderr := cli.run(t, setter.args, "")
 			if code != 9 || stdout != "" || stderr == "" || catalog.calls != 0 {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q, catalog calls = %d", code, stdout, stderr, catalog.calls)
 			}
@@ -762,6 +780,7 @@ func TestConfigSetInvalidExistingConfigFailsBeforeCatalog(t *testing.T) {
 }
 
 func TestConfigShowSchema1EffectiveDocumentWithoutRewrite(t *testing.T) {
+	cli := newTestCLI()
 	// Raw schema-1 config show exposes the effective schema-2 document
 	// without rewriting the source bytes.
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -769,9 +788,9 @@ func TestConfigShowSchema1EffectiveDocumentWithoutRewrite(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	installConfigPath(t, path)
+	cli.useConfigPath(path)
 
-	code, stdout, stderr := runCLI(t, []string{"config", "show"}, "")
+	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
 	if code != 0 || stdout != "default-model: acme/v1\nmax-model-workers: 3\n" || stderr != "" {
 		t.Fatalf("config show = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -780,7 +799,7 @@ func TestConfigShowSchema1EffectiveDocumentWithoutRewrite(t *testing.T) {
 		t.Fatalf("source bytes changed: %q, %v", after, err)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"config", "show", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"config", "show", "--json"}, "")
 	if code != 0 || stderr != "" {
 		t.Fatalf("config show --json = (%d, %q, %q)", code, stdout, stderr)
 	}
@@ -816,12 +835,13 @@ func TestConfigSetMaxModelWorkersRejectsBadSyntax(t *testing.T) {
 		{name: "--timeout=value", args: []string{"config", "set", "max-model-workers", "7", "--timeout=1s"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			cli := newTestCLI()
 			path := filepath.Join(t.TempDir(), "config.json")
-			installConfigPath(t, path)
+			cli.useConfigPath(path)
 			catalog := &countingCatalog{}
-			installFakeCatalog(t, catalog)
+			cli.useCatalog(catalog)
 
-			code, stdout, stderr := runCLI(t, tt.args, "")
+			code, stdout, stderr := cli.run(t, tt.args, "")
 			if code != 2 || stdout != "" || stderr == "" || catalog.calls != 0 {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q, catalog calls = %d", code, stdout, stderr, catalog.calls)
 			}
@@ -833,40 +853,40 @@ func TestConfigSetMaxModelWorkersRejectsBadSyntax(t *testing.T) {
 }
 
 func TestResolveRunInputAbsentConfigWithExplicitModelAndTask(t *testing.T) {
-	// Absent config: configuredRunSettings returns configpkg.Empty()
+	cli := newTestCLI()
+	// Absent config: the settings are those of an empty configuration
 	// defaults (MaxModelWorkers 3) and an admission root beside the config
 	// path. An explicit --model bypasses the default-model resolution, so
 	// the empty default is not an error.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
 	configCalls := 0
-	original := userConfigPath
-	userConfigPath = func() (string, error) {
+	cli.env.configPath = func() (string, error) {
 		configCalls++
 		return path, nil
 	}
-	t.Cleanup(func() { userConfigPath = original })
 
-	opts, tasks, err := resolveRunInput([]string{"--model", "acme/explicit", "--task", "work"}, strings.NewReader(""))
+	request, err := cli.app(strings.NewReader(""), io.Discard, io.Discard).readRunRequest([]string{"--model", "acme/explicit", "--task", "work"})
 	if err != nil {
-		t.Fatalf("resolveRunInput: %v", err)
+		t.Fatalf("readRunRequest: %v", err)
 	}
 	if configCalls != 1 {
 		t.Fatalf("config path resolved %d times, want 1", configCalls)
 	}
-	if opts.maxModelWorkers != 3 {
-		t.Fatalf("maxModelWorkers = %d, want 3", opts.maxModelWorkers)
+	if request.settings.maxModelWorkers != 3 {
+		t.Fatalf("maxModelWorkers = %d, want 3", request.settings.maxModelWorkers)
 	}
 	wantRoot := filepath.Join(dir, "admission")
-	if opts.admissionRoot != wantRoot {
-		t.Fatalf("admissionRoot = %q, want %q", opts.admissionRoot, wantRoot)
+	if request.settings.admissionRoot != wantRoot {
+		t.Fatalf("admissionRoot = %q, want %q", request.settings.admissionRoot, wantRoot)
 	}
-	if len(tasks) != 1 || tasks[0].Model != "acme/explicit" {
-		t.Fatalf("tasks = %#v, want one task with model acme/explicit", tasks)
+	if len(request.tasks) != 1 || request.tasks[0].Model != "acme/explicit" {
+		t.Fatalf("tasks = %#v, want one task with model acme/explicit", request.tasks)
 	}
 }
 
 func TestResolveRunInputSavedConfigDefaultModelAndMaxModelWorkers(t *testing.T) {
+	cli := newTestCLI()
 	// A saved config with defaultModel "acme/default" and MaxModelWorkers 5
 	// flows into the run options: the default model applies to the task and
 	// the machine limit is available.
@@ -876,28 +896,26 @@ func TestResolveRunInputSavedConfigDefaultModelAndMaxModelWorkers(t *testing.T) 
 		t.Fatal(err)
 	}
 	configCalls := 0
-	original := userConfigPath
-	userConfigPath = func() (string, error) {
+	cli.env.configPath = func() (string, error) {
 		configCalls++
 		return path, nil
 	}
-	t.Cleanup(func() { userConfigPath = original })
 
-	opts, tasks, err := resolveRunInput([]string{"--task", "work"}, strings.NewReader(""))
+	request, err := cli.app(strings.NewReader(""), io.Discard, io.Discard).readRunRequest([]string{"--task", "work"})
 	if err != nil {
-		t.Fatalf("resolveRunInput: %v", err)
+		t.Fatalf("readRunRequest: %v", err)
 	}
 	if configCalls != 1 {
 		t.Fatalf("config path resolved %d times, want 1", configCalls)
 	}
-	if opts.maxModelWorkers != 5 {
-		t.Fatalf("maxModelWorkers = %d, want 5", opts.maxModelWorkers)
+	if request.settings.maxModelWorkers != 5 {
+		t.Fatalf("maxModelWorkers = %d, want 5", request.settings.maxModelWorkers)
 	}
 	wantRoot := filepath.Join(dir, "admission")
-	if opts.admissionRoot != wantRoot {
-		t.Fatalf("admissionRoot = %q, want %q", opts.admissionRoot, wantRoot)
+	if request.settings.admissionRoot != wantRoot {
+		t.Fatalf("admissionRoot = %q, want %q", request.settings.admissionRoot, wantRoot)
 	}
-	if len(tasks) != 1 || tasks[0].Model != "acme/default" {
-		t.Fatalf("tasks = %#v, want one task with model acme/default", tasks)
+	if len(request.tasks) != 1 || request.tasks[0].Model != "acme/default" {
+		t.Fatalf("tasks = %#v, want one task with model acme/default", request.tasks)
 	}
 }

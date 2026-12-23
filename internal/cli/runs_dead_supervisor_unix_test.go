@@ -28,9 +28,10 @@ const deadSupervisorHold = 2 * time.Minute
 // the next start as an interrupted earlier run, naming its run directory: its
 // snapshot is not terminal and its owner lock is free.
 func TestRunBackgroundReportsAKilledSupervisorAsAnInterruptedRun(t *testing.T) {
-	manager, recordsDir := setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
+	cli := newTestCLI()
+	manager, recordsDir := cli.setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -48,7 +49,7 @@ func TestRunBackgroundReportsAKilledSupervisorAsAnInterruptedRun(t *testing.T) {
 	// it must answer well inside the drain and gets the ordinary script.
 	setupFakePiScript(t, backgroundHappyScript("second run"))
 
-	code, stdout, stderr = runCLI(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr = cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("second run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -142,11 +143,12 @@ func ownerLockHolders(t *testing.T, path string) (pids []int, ok bool) {
 // lock is free at once, runs list reports the run interrupted, runs wait
 // exits 9 saying the supervisor is gone, and the worker is cleaned up.
 func TestRunDirectoryOwnerLockEndToEnd(t *testing.T) {
-	manager, root := setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
+	cli := newTestCLI()
+	manager, root := cli.setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
 	legacyRoot := filepath.Join(t.TempDir(), "background")
-	withBackgroundRoot(t, legacyRoot)
+	cli.useLegacyRoot(legacyRoot)
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -200,7 +202,7 @@ func TestRunDirectoryOwnerLockEndToEnd(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "list", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "list", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("runs list = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -214,7 +216,7 @@ func TestRunDirectoryOwnerLockEndToEnd(t *testing.T) {
 		t.Fatalf("runs list = %+v, want %s interrupted at %s", document.Runs, runID, runDir)
 	}
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID, "--timeout", "30s"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID, "--timeout", "30s"}, "")
 	if code != 9 || !strings.Contains(stderr, "pi-worker: runs wait "+runID+": supervisor is no longer there; the run was interrupted and will not finish") {
 		t.Fatalf("runs wait = (%d, %q, %q), want exit 9 with the supervisor-is-gone line", code, stdout, stderr)
 	}
@@ -237,8 +239,9 @@ func TestRunDirectoryOwnerLockEndToEnd(t *testing.T) {
 // non-terminal state, say the supervisor is gone, and exit 9 — with the wait
 // returning at once instead of running out its bound.
 func TestRunsDeadSupervisorStatusAndWaitReportInterrupted(t *testing.T) {
-	manager, _ := setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
-	code, stdout, stderr := runCLI(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
+	cli := newTestCLI()
+	manager, _ := cli.setupBackgroundRun(t, slowBackgroundScript("never finished", deadSupervisorHold))
+	code, stdout, stderr := cli.run(t, []string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, "")
 	if code != 0 {
 		t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -249,7 +252,7 @@ func TestRunsDeadSupervisorStatusAndWaitReportInterrupted(t *testing.T) {
 
 	killSupervisorOnceRunning(t, manager, runID)
 
-	code, stdout, stderr = runCLI(t, []string{"runs", "status", runID, "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "status", runID, "--json"}, "")
 	if code != 9 {
 		t.Fatalf("runs status = (%d, %q, %q), want exit 9", code, stdout, stderr)
 	}
@@ -265,7 +268,7 @@ func TestRunsDeadSupervisorStatusAndWaitReportInterrupted(t *testing.T) {
 	}
 
 	started := time.Now()
-	code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID, "--timeout", "30s", "--json"}, "")
+	code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID, "--timeout", "30s", "--json"}, "")
 	elapsed := time.Since(started)
 	if code != 9 {
 		t.Fatalf("runs wait = (%d, %q, %q), want exit 9, not 7", code, stdout, stderr)

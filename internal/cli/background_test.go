@@ -16,18 +16,18 @@ import (
 // stays internal.
 func TestBackgroundStartExitCodeOversizedRequestIsUsage(t *testing.T) {
 	oversized := fmt.Errorf("start: %w", background.ErrStartRequestTooLarge)
-	if got, want := backgroundStartExitCode(oversized), 2; got != want {
+	if got, want := startExitCode(oversized), 2; got != want {
 		t.Fatalf("oversized start exit code = %d, want %d", got, want)
 	}
-	if got, want := backgroundStartExitCode(oversized), contracts.ExitCode(contracts.RunFailed, &contracts.RunError{Kind: contracts.ErrorUsage}); got != want {
+	if got, want := startExitCode(oversized), contracts.ExitCode(contracts.RunFailed, &contracts.RunError{Kind: contracts.ErrorUsage}); got != want {
 		t.Fatalf("oversized start exit code = %d, want the usage exit code %d", got, want)
 	}
 
 	plain := errors.New("start: injected internal failure")
-	if got, want := backgroundStartExitCode(plain), 9; got != want {
+	if got, want := startExitCode(plain), 9; got != want {
 		t.Fatalf("plain start failure exit code = %d, want %d", got, want)
 	}
-	if got, want := backgroundStartExitCode(plain), contracts.ExitCode(contracts.RunFailed, &contracts.RunError{Kind: contracts.ErrorInternal}); got != want {
+	if got, want := startExitCode(plain), contracts.ExitCode(contracts.RunFailed, &contracts.RunError{Kind: contracts.ErrorInternal}); got != want {
 		t.Fatalf("plain start failure exit code = %d, want the internal exit code %d", got, want)
 	}
 }

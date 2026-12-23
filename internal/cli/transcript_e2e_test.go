@@ -51,14 +51,15 @@ func requireNoTranscript(t *testing.T, document map[string]any, runDir string) {
 // TestRunKeepsTheWorkerTranscript requires that a plain run keeps each
 // worker's Pi session in its run directory and reports it as transcript.
 func TestRunKeepsTheWorkerTranscript(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	root, err := runlogDir()
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	root, err := cli.env.recordsDir()
 	if err != nil {
-		t.Fatalf("runlogDir: %v", err)
+		t.Fatalf("records directory: %v", err)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
 	if code != 0 {
 		t.Fatalf("run = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -68,14 +69,15 @@ func TestRunKeepsTheWorkerTranscript(t *testing.T) {
 // TestRunNoTranscriptKeepsNothing requires that --no-transcript keeps the
 // session in a temporary directory: no worker directory, no field.
 func TestRunNoTranscriptKeepsNothing(t *testing.T) {
+	cli := newTestCLI()
 	newGitWorkspace(t)
-	useFakePi(t, backgroundHappyScript("done"))
-	root, err := runlogDir()
+	cli.useFakePi(t, backgroundHappyScript("done"))
+	root, err := cli.env.recordsDir()
 	if err != nil {
-		t.Fatalf("runlogDir: %v", err)
+		t.Fatalf("records directory: %v", err)
 	}
 
-	code, stdout, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--no-transcript"}, "")
+	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json", "--no-transcript"}, "")
 	if code != 0 {
 		t.Fatalf("run --no-transcript = (%d, %q, %q), want 0", code, stdout, stderr)
 	}
@@ -86,7 +88,8 @@ func TestRunNoTranscriptKeepsNothing(t *testing.T) {
 // background run keeps the transcript the same way, that runs wait reports
 // it, and that --no-transcript travels with run --background too.
 func TestBackgroundRunTranscriptIsReportedByRunsWait(t *testing.T) {
-	_, root := setupBackgroundRun(t, backgroundHappyScript("done"))
+	cli := newTestCLI()
+	_, root := cli.setupBackgroundRun(t, backgroundHappyScript("done"))
 	for _, tc := range []struct {
 		name  string
 		extra []string
@@ -97,12 +100,12 @@ func TestBackgroundRunTranscriptIsReportedByRunsWait(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append([]string{"run", "--background", "--json", "--model", "acme/m-1", "--task", "go", "--timeout", "5m"}, tc.extra...)
-			code, stdout, stderr := runCLI(t, args, "")
+			code, stdout, stderr := cli.run(t, args, "")
 			if code != 0 {
 				t.Fatalf("run --background = (%d, %q, %q), want 0", code, stdout, stderr)
 			}
 			runID, _ := decodeJSONObject(t, stdout)["runId"].(string)
-			code, stdout, stderr = runCLI(t, []string{"runs", "wait", runID, "--json", "--timeout", "90s"}, "")
+			code, stdout, stderr = cli.run(t, []string{"runs", "wait", runID, "--json", "--timeout", "90s"}, "")
 			if code != 0 {
 				t.Fatalf("runs wait = (%d, %q, %q), want 0", code, stdout, stderr)
 			}
