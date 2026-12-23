@@ -31,6 +31,7 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		name   string
 		before step
 		run    []step
+		ctime  bool // needs the change time, which is read on darwin and linux
 	}{
 		{name: "skip-worktree already set", before: skipWorktree},
 		{name: "assume-unchanged already set", before: gitStep("update-index", "--assume-unchanged", "--", "file.txt")},
@@ -41,7 +42,7 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		{name: "fileMode turned off", run: []step{fileModeOff, rewriteTracked}},
 		{name: "info/exclude rewritten", run: []step{
 			func(t *testing.T, dir string) { write(t, dir, exclude, "hidden.txt\n") }, hide}},
-		{name: "info/exclude rewritten at the same size and time",
+		{name: "info/exclude rewritten at the same size and time", ctime: true,
 			before: func(t *testing.T, dir string) { write(t, dir, exclude, "aaaaaa.tmp\n") },
 			run:    []step{func(t *testing.T, dir string) { rewrite(t, dir, exclude, "hidden.txt\n") }, hide}},
 		{name: "excludesFile pointed elsewhere",
@@ -66,7 +67,7 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			if test.name == "info/exclude rewritten at the same size and time" && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+			if test.ctime && runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 				t.Skip("the change time is read on darwin and linux only")
 			}
 			dir := newRepo(t)
