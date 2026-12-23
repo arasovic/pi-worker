@@ -14,39 +14,24 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// workerHostSchemaVersion is the only wire schema version accepted and
-// produced for a worker-host execution request.
+// requestSchemaVersion is the only version of the request frame.
 const requestSchemaVersion = 1
 
-// workerHostRequest is one task handed to a private same-binary
-// worker-host child: everything the child host needs to execute exactly
-// one worker invocation in a private workspace without deriving anything
-// from its parent. The prompt is already composed by the run/supervisor
-// layer — the host carries no data metadata and no admission state, and
-// it never enqueues a ticket.
+// request is the one task a host runs. It carries everything the host needs.
 type request struct {
-	// workerID is the positive worker identity the parent assigned;
-	// it labels process-start notifications only and never appears in
-	// results or JSON documents beyond this private wire.
-	workerID         int
+	workerID         int // labels the progress frames
 	workspace        string
 	model            string
 	thinkingLevel    pi.ThinkingLevel
 	prompt           string
 	piExecutable     string
 	executionTimeout time.Duration
-	// debugLog, when set, is the run's debug file the host appends its
-	// sanitized debug lines to, and debugStart is the origin of their
-	// elapsed stamps. Both are set or neither is.
-	debugLog   string
-	debugStart time.Time
-	// transcriptDir, when set, is <runDir>/worker-<workerID>: the host
-	// creates it and Pi keeps this worker's session there. Empty means the
-	// run keeps no transcript.
-	transcriptDir string
+	debugLog         string // debugLog and debugStart are set together or not at all
+	debugStart       time.Time
+	transcriptDir    string // <run directory>/worker-<workerID>, or empty for none
 }
 
-// workerHostRequestJSON is the wire shape of an execution request.
+// requestJSON is the request frame.
 type requestJSON struct {
 	SchemaVersion    int       `json:"schemaVersion"`
 	WorkerID         int       `json:"workerId"`
@@ -61,7 +46,6 @@ type requestJSON struct {
 	TranscriptDir    string    `json:"transcriptDir,omitempty"`
 }
 
-// encodeWorkerHostRequest validates req and returns its wire JSON.
 func encodeRequest(req request) ([]byte, error) {
 	if err := validateRequest(req); err != nil {
 		return nil, fmt.Errorf("encode worker host request: %w", err)
@@ -85,9 +69,8 @@ func encodeRequest(req request) ([]byte, error) {
 	return data, nil
 }
 
-// decodeWorkerHostRequest parses exactly one strict JSON document —
-// unknown fields and trailing data are rejected — and validates the
-// reconstructed request. The input must be valid UTF-8.
+// decodeRequest reads one request frame. It refuses unknown fields, trailing
+// data and invalid values.
 func decodeRequest(data []byte) (request, error) {
 	if !utf8.Valid(data) {
 		return request{}, fmt.Errorf("decode worker host request: input is not valid UTF-8")
@@ -121,11 +104,8 @@ func decodeRequest(data []byte) (request, error) {
 	return req, nil
 }
 
-// validateWorkerHostRequest is the single validator shared by encode and
-// decode; it checks the domain struct, never the wire shape. Every rule
-// mirrors a check the executed pi.Worker itself performs, so a request
-// that passes here can still be rejected by the worker before Pi
-// launches, while a request that fails here never reaches a host.
+// validateRequest applies to both directions. Its checks repeat those of
+// pi.Worker, so a request it refuses never reaches a host.
 func validateRequest(req request) error {
 	if req.workerID <= 0 {
 		return fmt.Errorf("workerId must be positive, got %d", req.workerID)
@@ -156,24 +136,29 @@ func validateRequest(req request) error {
 	if req.executionTimeout <= 0 {
 		return fmt.Errorf("executionTimeout must be positive, got %s", req.executionTimeout)
 	}
+	return validateRunFiles(req)
+}
+
+// validateRunFiles checks the two paths under the run directory, which is named
+// by its run id.
+func validateRunFiles(req request) error {
 	if (req.debugLog == "") != req.debugStart.IsZero() {
 		return fmt.Errorf("debugLog and debugStart must be set together")
 	}
-	if req.debugLog != "" {
-		if !filepath.IsAbs(req.debugLog) || filepath.Clean(req.debugLog) != req.debugLog || filepath.Base(req.debugLog) != runlog.DebugLogFileName {
-			return fmt.Errorf("debugLog must be a clean absolute path to a %s file", runlog.DebugLogFileName)
-		}
+	if req.debugLog != "" && (!isCleanAbs(req.debugLog) || filepath.Base(req.debugLog) != runlog.DebugLogFileName) {
+		return fmt.Errorf("debugLog must be a clean absolute path to a %s file", runlog.DebugLogFileName)
 	}
-	if req.transcriptDir != "" {
-		// The run directory is named by its run id, and it is the one
-		// directory the debug log sits in too.
-		runDir := filepath.Dir(req.transcriptDir)
-		_, runIDErr := runlog.ParseRunID(filepath.Base(runDir))
-		if !filepath.IsAbs(req.transcriptDir) || filepath.Clean(req.transcriptDir) != req.transcriptDir ||
-			req.transcriptDir != filepath.Join(runDir, runlog.WorkerDirName(req.workerID)) || runIDErr != nil ||
-			(req.debugLog != "" && filepath.Dir(req.debugLog) != runDir) {
-			return fmt.Errorf("transcriptDir must be a clean absolute path to the run directory's %s directory", runlog.WorkerDirName(req.workerID))
-		}
+	if req.transcriptDir == "" {
+		return nil
+	}
+	runDir := filepath.Dir(req.transcriptDir)
+	_, runIDErr := runlog.ParseRunID(filepath.Base(runDir))
+	if !isCleanAbs(req.transcriptDir) || runIDErr != nil ||
+		req.transcriptDir != filepath.Join(runDir, runlog.WorkerDirName(req.workerID)) ||
+		(req.debugLog != "" && filepath.Dir(req.debugLog) != runDir) {
+		return fmt.Errorf("transcriptDir must be a clean absolute path to the run directory's %s directory", runlog.WorkerDirName(req.workerID))
 	}
 	return nil
 }
+
+func isCleanAbs(path string) bool { return filepath.IsAbs(path) && filepath.Clean(path) == path }

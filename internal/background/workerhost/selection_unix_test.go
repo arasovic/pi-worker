@@ -63,7 +63,7 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 
 	// The request log proves the run applied the selected thinking level.

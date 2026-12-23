@@ -376,11 +376,8 @@ func TestWorkerHostAdapterTimeoutReportsHostTimedOutResult(t *testing.T) {
 // the result with explicit cleanup uncertainty — never a fabricated
 // completion.
 func TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty(t *testing.T) {
-	oldBound := workerHostCleanupBound
-	workerHostCleanupBound = 400 * time.Millisecond
-	t.Cleanup(func() { workerHostCleanupBound = oldBound })
-
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 400 * time.Millisecond
 	t.Setenv(stuckEnv, "1")
 	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
 	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
@@ -424,11 +421,8 @@ func TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty(t *testing.T) {
 // with explicit cleanup uncertainty — never hanging and never closing
 // the host before ownership loss.
 func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
-	oldBound := workerHostCleanupBound
-	workerHostCleanupBound = 500 * time.Millisecond
-	t.Cleanup(func() { workerHostCleanupBound = oldBound })
-
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 500 * time.Millisecond
 	t.Setenv(stuckEnv, "1")
 	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
 	t.Setenv(stuckPIDFileEnv, stuckPIDPath)

@@ -21,35 +21,25 @@ import (
 // seam returns while the seam's fail flag is set.
 var errWorkerHostKillFailure = errors.New("forced kill failure")
 
-// failingWorkerHostKill is the state of one installed kill-failure seam:
-// the adapter's own child observed through workerHostStartProcess, whose
-// per-instance killProcess seam fails while fail is set. pid and fail are
-// atomic because the seam goroutine writes them while the test goroutine
-// reads them, and the cleanup reads the pid even when the adapter never
-// returned.
+// failingWorkerHostKill makes the kill of one adapter's host fail while fail is
+// set. pid and fail are atomic because the adapter's goroutine writes them while
+// the test reads them.
 type failingWorkerHostKill struct {
 	fail    atomic.Bool
 	pid     atomic.Int64
 	spawned chan struct{} // buffered; one signal once the child is recorded
 }
 
-// installFailingWorkerHostKill installs the workerHostStartProcess seam so
-// a test reaches the *roleProcess the adapter spawns itself: the child's
-// killProcess seam fails while the returned state's fail flag is set, so
-// the adapter's bounded fallback kill runs against a host that stays
-// alive. The fail flag is the only thing a test flips afterwards, so no
-// field the seam reads is ever rewritten while goroutines are running.
-// Cleanup restores the seam, flips the flag off, SIGKILLs the exact child
-// pid and reaps it, and verifies the pid is gone: a host the seam kept
-// alive on purpose must never outlive the test.
-func installFailingWorkerHostKill(t *testing.T) *failingWorkerHostKill {
+// installFailingWorkerHostKill wraps a's start. The cleanup kills and reaps the
+// host, so one kept alive on purpose does not outlive the test.
+func installFailingWorkerHostKill(t *testing.T, a *Adapter) *failingWorkerHostKill {
 	t.Helper()
 	seam := &failingWorkerHostKill{spawned: make(chan struct{}, 1)}
 	seam.fail.Store(true)
 
-	oldStart := workerHostStartProcess
-	workerHostStartProcess = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
-		p, err := oldStart(executable, r)
+	start := a.start
+	a.start = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
+		p, err := start(executable, r)
 		if err != nil {
 			return p, err
 		}
@@ -69,7 +59,6 @@ func installFailingWorkerHostKill(t *testing.T) *failingWorkerHostKill {
 	}
 
 	t.Cleanup(func() {
-		workerHostStartProcess = oldStart
 		// The kill must never fail again: the adapter's own deferred Close
 		// and the raw syscalls below really end the child from here on.
 		seam.fail.Store(false)
@@ -128,13 +117,9 @@ func requireUnkilledHostResult(t *testing.T, result pi.WorkerResult) {
 // branch drained the in-flight receive unconditionally and blocked on a
 // pipe the live host never writes, until the test deadline.
 func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
-	oldBound := workerHostCleanupBound
-	workerHostCleanupBound = 400 * time.Millisecond
-	t.Cleanup(func() { workerHostCleanupBound = oldBound })
-
-	seam := installFailingWorkerHostKill(t)
-
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 400 * time.Millisecond
+	seam := installFailingWorkerHostKill(t, a)
 	t.Setenv(stuckEnv, "1")
 	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
 	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
@@ -182,13 +167,9 @@ func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 // race the phase-1 select between ctx.Done and the completed send, and the
 // drain-timer branch above already covers cancellation.
 func TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty(t *testing.T) {
-	oldBound := workerHostCleanupBound
-	workerHostCleanupBound = 400 * time.Millisecond
-	t.Cleanup(func() { workerHostCleanupBound = oldBound })
-
-	seam := installFailingWorkerHostKill(t)
-
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 400 * time.Millisecond
+	seam := installFailingWorkerHostKill(t, a)
 	t.Setenv(closedResponseEnv, "1")
 	hostPIDPath := filepath.Join(t.TempDir(), "live-host.pid")
 	t.Setenv(stuckPIDFileEnv, hostPIDPath)

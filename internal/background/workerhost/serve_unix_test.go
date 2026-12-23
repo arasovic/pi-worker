@@ -89,13 +89,10 @@ func TestWorkerHostChildCompletesRunAcrossRequestEOF(t *testing.T) {
 
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
-	if out.exchange.request != req {
-		t.Fatalf("exchange request mismatch:\n got %+v\nwant %+v", out.exchange.request, req)
-	}
-	if out.exchange.result.Status != pi.StatusCompleted {
-		t.Fatalf("exchange result = %+v", out.exchange.result)
+	if out.result.Status != pi.StatusCompleted {
+		t.Fatalf("result = %+v", out.result)
 	}
 	// The fixture parent ends are closed only now — after the handler
 	// finished and released its own pipes — so the leak check sees no
@@ -144,7 +141,7 @@ func TestWorkerHostChildRetryNotificationsPreserveAllPIDs(t *testing.T) {
 				t.Fatalf("warning = %q, want the startup retry warning", frame.result.Warning)
 			}
 			if out := waitServer(t, done, 15*time.Second); out.err != nil {
-				t.Fatalf("receiveWorkerHost: %v", out.err)
+				t.Fatalf("serve: %v", out.err)
 			}
 			types := bgtest.WaitRequestLog(t, logPath, 6)
 			if countStrings(types, "get_available_models") != 2 || countStrings(types, "prompt") != 1 {
@@ -181,10 +178,7 @@ func TestWorkerHostChildMalformedRequestNeverLaunchesPi(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
-	}
-	if out.exchange.request != (request{}) {
-		t.Fatalf("malformed exchange decoded a request: %+v", out.exchange.request)
+		t.Fatalf("serve: %v", out.err)
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 		t.Fatalf("request log exists after a malformed request: Pi must never launch")
@@ -217,7 +211,7 @@ func TestWorkerHostChildOversizedRequestRejected(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 }
 
@@ -243,7 +237,7 @@ func TestWorkerHostChildRequestEOFBeforeRequest(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 		t.Fatalf("request log exists after an empty request: Pi must never launch")
@@ -289,10 +283,10 @@ func TestWorkerHostChildExecutionTimeoutReportsTimedOut(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
-	if out.exchange.result.Status != pi.StatusTimedOut {
-		t.Fatalf("exchange result = %+v", out.exchange.result)
+	if out.result.Status != pi.StatusTimedOut {
+		t.Fatalf("result = %+v", out.result)
 	}
 	bgtest.WaitProcessGone(t, piPID)
 }
@@ -333,10 +327,10 @@ func TestWorkerHostChildOwnershipEOFCancelsRun(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
-	if out.exchange.result.Status != pi.StatusCancelled {
-		t.Fatalf("exchange result = %+v", out.exchange.result)
+	if out.result.Status != pi.StatusCancelled {
+		t.Fatalf("result = %+v", out.result)
 	}
 	bgtest.WaitProcessGone(t, piPID)
 	// The fixture parent ends are closed only now — after the handler
@@ -375,7 +369,7 @@ func TestWorkerHostChildOwnershipLostBeforeRequestAnswers(t *testing.T) {
 	}
 	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
 		t.Fatalf("request log exists: Pi must never launch after ownership loss before the request")
@@ -449,13 +443,13 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 
 	out := waitServer(t, done, 15*time.Second)
 	if out.err == nil {
-		t.Fatal("receiveWorkerHost returned nil error on a broken response transport")
+		t.Fatal("serve returned nil error on a broken response transport")
 	}
 	if !strings.Contains(out.err.Error(), "write terminal result frame") {
 		t.Fatalf("error %q does not report the broken response transport write", out.err)
 	}
-	if out.exchange.result.Status != pi.StatusCancelled {
-		t.Fatalf("exchange result = %+v, want the cancelled run whose terminal frame could not be delivered", out.exchange.result)
+	if out.result.Status != pi.StatusCancelled {
+		t.Fatalf("result = %+v, want the cancelled run whose terminal frame could not be delivered", out.result)
 	}
 	bgtest.WaitProcessGone(t, piPID)
 }
@@ -467,16 +461,13 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 // (shortened here) fails the blocked write, the handler returns, and Pi
 // was already cleaned up before the terminal frame was attempted.
 func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.T) {
-	oldGrace := workerHostWriteGrace
-	workerHostWriteGrace = 600 * time.Millisecond
-	t.Cleanup(func() { workerHostWriteGrace = oldGrace })
-
 	big := strings.Repeat("x", 200<<10)
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	bgtest.UseFakePi(t, bgtest.HappyPath(big))
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
 	fx := newFixture(t)
+	fx.server.writeGrace = 600 * time.Millisecond
 	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
@@ -498,7 +489,7 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 
 	out := waitServer(t, done, 5*time.Second)
 	if out.err == nil {
-		t.Fatal("receiveWorkerHost returned nil despite the blocked terminal write failing")
+		t.Fatal("serve returned nil despite the blocked terminal write failing")
 	}
 	if !strings.Contains(out.err.Error(), "write terminal result frame") {
 		t.Fatalf("error %q does not report the terminal frame write failure", out.err)

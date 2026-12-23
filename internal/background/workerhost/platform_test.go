@@ -10,16 +10,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// TestWorkerHostAdapterUnsupportedPlatformOrder locks the platform guard
-// order of workerHostAdapter.Run. On platforms that cannot start role
-// processes, every request — valid and invalid alike — must answer with
-// the existing errRoleProcessUnsupported result before any request
-// validation, so an invalid request can never masquerade as a
-// validation failure where no host could ever run. On supported
-// platforms the request validation still runs first and an invalid
-// request is a validation failure, never an unsupported-platform
-// result. The test is deliberately free of build tags and unix-only
-// helpers so it compiles and runs on every platform.
+// TestWorkerHostAdapterUnsupportedPlatformOrder requires that a platform with
+// no role processes says so before it validates the request, and that a
+// supported one validates first. It builds and runs on every platform.
 func TestWorkerHostAdapterUnsupportedPlatformOrder(t *testing.T) {
 	a := NewAdapter(Config{}) // the executables are never consulted
 	valid := pi.WorkerRequest{
@@ -57,7 +50,7 @@ func TestWorkerHostAdapterUnsupportedPlatformOrder(t *testing.T) {
 				}
 				want := "start worker host: " + roleproc.ErrUnsupported.Error()
 				if result.Error != want {
-					t.Fatalf("result error = %q, want the existing unsupported role-process result %q", result.Error, want)
+					t.Fatalf("result error = %q, want the unsupported role-process result %q", result.Error, want)
 				}
 			})
 		}

@@ -54,7 +54,7 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 		t.Fatalf("warning = %q, want the retry warning joined with the debug log warning", final.result.Warning)
 	}
 	if out := waitServer(t, done, 15*time.Second); out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 }
 
@@ -82,7 +82,7 @@ func TestWorkerHostKeepsTheTranscriptInItsDirectory(t *testing.T) {
 		t.Fatalf("terminal result = %+v, want completed with transcript %q and no warning", final.result, want)
 	}
 	if out := waitServer(t, done, 15*time.Second); out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -119,7 +119,7 @@ func TestWorkerHostRefusesAnExistingTranscriptDir(t *testing.T) {
 		t.Fatalf("terminal result = %+v, want completed with no transcript and a transcript warning", final.result)
 	}
 	if out := waitServer(t, done, 15*time.Second); out.err != nil {
-		t.Fatalf("receiveWorkerHost: %v", out.err)
+		t.Fatalf("serve: %v", out.err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
 		t.Fatalf("existing directory = (%v, %v), want it untouched and empty", entries, err)

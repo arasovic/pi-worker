@@ -79,17 +79,17 @@ func liveForever() {
 }
 
 func serveChild(pipes *roleproc.Child) {
-	// The child changes its own copy, never the parent test process's.
+	server := newServer(pipes)
 	if grace := os.Getenv(writeGraceEnv); grace != "" {
 		d, err := time.ParseDuration(grace)
 		if err != nil || d <= 0 {
 			fmt.Fprintf(os.Stderr, "parse %s %q: %v\n", writeGraceEnv, grace, err)
 			os.Exit(85)
 		}
-		workerHostWriteGrace = d
+		server.writeGrace = d
 	}
-	if _, err := receiveWorkerHost(pipes); err != nil {
-		fmt.Fprintf(os.Stderr, "receiveWorkerHost: %v\n", err)
+	if _, err := server.serve(); err != nil {
+		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
 		os.Exit(roleproc.ExitExchangeFailed)
 	}
 	os.Exit(0)

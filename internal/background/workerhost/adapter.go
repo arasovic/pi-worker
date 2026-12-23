@@ -1,3 +1,10 @@
+// Package workerhost runs one Pi worker in a child process of its own. Adapter
+// is the parent's side and Serve is the child's.
+//
+// The host reads one request, reports the Pi processes it starts and what Pi is
+// doing, and answers with one result. It cleans up its own Pi, so the parent
+// stops it by closing the ownership pipe, and kills it only when it does not
+// exit within a bound.
 package workerhost
 
 import (
@@ -12,6 +19,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
+// defaultCleanupBound is how long the parent waits for a host to exit.
+const defaultCleanupBound = 30 * time.Second
+
 // Config says which binaries the worker hosts run, and where a run keeps the
 // debug output and transcripts of its workers.
 type Config struct {
@@ -22,121 +32,120 @@ type Config struct {
 	RunDir         string // empty: no transcript is kept
 }
 
-// workerHostAdapter is one concrete private pi.Worker: it executes one
-// pi.WorkerRequest through exactly one private same-binary worker-host child.
-type Adapter struct{ config Config }
-
-// NewAdapter returns a pi.Worker that runs each task in its own worker host.
-func NewAdapter(config Config) *Adapter {
-	return &Adapter{config: config}
+// Adapter is a pi.Worker that runs each task in a worker host.
+type Adapter struct {
+	config       Config
+	cleanupBound time.Duration
+	start        func(executable string, r roleproc.Role) (*roleproc.Process, error)
 }
 
-// Run executes one task through one private worker-host child. On
-// platforms that cannot start role processes it answers with the
-// existing errRoleProcessUnsupported result before any request
-// validation. Otherwise the pre-launch guards mirror the executed
-// pi.Worker's own validation with the same statuses and messages, so a
-// request the worker could never run fails here without spawning a
-// child; the context's deadline is the execution timeout carried to the
-// child host, and cancellation closes ownership first so the host can
-// finish its own Pi containment cleanup before it is reaped. Only the
-// bounded fallback ever kills the host, and a force-killed host is
-// reported with explicit cleanup uncertainty. Non-nil Controls are
-// rejected explicitly: steering is not supported by the private worker
-// host.
-func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) (result pi.WorkerResult) {
+// NewAdapter returns an Adapter for config.
+func NewAdapter(config Config) *Adapter {
+	return &Adapter{config: config, cleanupBound: defaultCleanupBound, start: roleproc.Start}
+}
+
+// Run runs req in a new worker host and returns the host's result. The deadline
+// of ctx becomes the execution timeout, so ctx must have one. A request the
+// worker could never run is refused without starting a host, and so are
+// controls, which a host does not support.
+func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	// Unsupported platforms can start no role process, so no request
-	// could ever run there: answer with the existing unsupported
-	// role-process result before any request validation, so an invalid
-	// request can never masquerade as a validation failure where no
-	// host exists. The guard is a build-tagged constant; the check is
-	// free on platforms that support role processes.
-	if !workerHostPlatformSupported {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusUnavailable, Error: fmt.Sprintf("start worker host: %v", roleproc.ErrUnsupported)}
+	// Checked first: where no host can run, a fault in the request is beside
+	// the point.
+	if !roleproc.Supported {
+		return failed(req.Model, pi.StatusUnavailable, "start worker host: %v", roleproc.ErrUnsupported)
 	}
+	if err := checkRequest(req); err != nil {
+		return failed(req.Model, pi.StatusFailed, "%v", err)
+	}
+	timeout, status, err := timeLeft(ctx)
+	if err != nil {
+		return failed(req.Model, status, "%v", err)
+	}
+	payload, err := a.payload(req, timeout)
+	if err != nil {
+		return failed(req.Model, pi.StatusFailed, "%v", err)
+	}
+	return a.execute(ctx, req, payload)
+}
+
+// checkRequest repeats the checks pi.Worker makes before it launches Pi, with
+// the same messages.
+func checkRequest(req pi.WorkerRequest) error {
 	if req.Model == "" {
-		return pi.WorkerResult{Status: pi.StatusFailed, Error: "model is required"}
+		return errors.New("model is required")
 	}
 	if req.ThinkingLevel != "" {
 		if parsed, ok := pi.ParseThinkingLevel(string(req.ThinkingLevel)); !ok || parsed != req.ThinkingLevel {
-			return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("invalid thinking level %q", req.ThinkingLevel)}
+			return fmt.Errorf("invalid thinking level %q", req.ThinkingLevel)
 		}
 	}
 	if req.Prompt == "" {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: "prompt is required"}
+		return errors.New("prompt is required")
 	}
 	if req.Workspace == "" {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: "workspace is required"}
+		return errors.New("workspace is required")
 	}
 	if _, _, ok := pi.SplitModelSelector(req.Model); !ok {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("invalid model selector %q: expected provider/model", req.Model)}
+		return fmt.Errorf("invalid model selector %q: expected provider/model", req.Model)
 	}
 	if req.Controls != nil {
-		// Controls/steering are deferred for the private worker host:
-		// a non-nil control channel is rejected explicitly rather than
-		// silently ignored.
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: "worker host: controls are not supported"}
+		return errors.New("worker host: controls are not supported")
 	}
-	if err := ctx.Err(); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			return pi.WorkerResult{Model: req.Model, Status: pi.StatusTimedOut, Error: fmt.Sprintf("timed out: %v", err)}
-		}
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusCancelled, Error: fmt.Sprintf("cancelled: %v", err)}
+	return nil
+}
+
+// timeLeft turns the deadline of ctx into the execution timeout of a host. When
+// no host should start, it also returns the worker status for the refusal.
+func timeLeft(ctx context.Context) (time.Duration, string, error) {
+	if ctx.Err() != nil {
+		why := endedByContext(ctx)
+		return 0, why.status, fmt.Errorf("%s: %w", why.head, why.cause)
 	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: "worker host: an execution deadline is required"}
+		return 0, pi.StatusFailed, errors.New("worker host: an execution deadline is required")
 	}
-	executionTimeout := time.Until(deadline)
-	if executionTimeout <= 0 {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusTimedOut, Error: "timed out: execution deadline expired before the worker host started"}
+	left := time.Until(deadline)
+	if left <= 0 {
+		return 0, pi.StatusTimedOut, errors.New("timed out: execution deadline expired before the worker host started")
 	}
+	return left, "", nil
+}
 
-	workerID := wireWorkerID(req.WorkerID)
-	transcriptDir := ""
-	if a.config.RunDir != "" {
-		transcriptDir = filepath.Join(a.config.RunDir, runlog.WorkerDirName(workerID))
-	}
-	wireReq := request{
-		// The wire carries the positive identity the debug-label mapping
-		// would assign: the zero value of a direct caller defaults to
-		// worker 1, matching the worker's own workerID normalization.
+// payload encodes req as the frame the host reads. One that is too large is
+// refused here, before a host exists.
+func (a *Adapter) payload(req pi.WorkerRequest, timeout time.Duration) ([]byte, error) {
+	// A direct caller leaves WorkerID zero, which is worker 1 as in pi.Worker.
+	workerID := max(req.WorkerID, 1)
+	wire := request{
 		workerID:         workerID,
 		workspace:        req.Workspace,
 		model:            req.Model,
 		thinkingLevel:    req.ThinkingLevel,
 		prompt:           req.Prompt,
 		piExecutable:     a.config.PiExecutable,
-		executionTimeout: executionTimeout,
+		executionTimeout: timeout,
 		debugLog:         a.config.DebugLog,
 		debugStart:       a.config.DebugStart,
-		transcriptDir:    transcriptDir,
 	}
-	payload, err := encodeRequest(wireReq)
+	if a.config.RunDir != "" {
+		wire.transcriptDir = filepath.Join(a.config.RunDir, runlog.WorkerDirName(workerID))
+	}
+	payload, err := encodeRequest(wire)
 	if err != nil {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("encode worker host request: %v", err)}
+		return nil, fmt.Errorf("encode worker host request: %w", err)
 	}
-	// The encoded payload is exactly the frame the child host would
-	// receive, so a request larger than the private frame limit is
-	// rejected here, before any child exists. No host may be spawned for
-	// a request the frame protocol could never deliver.
 	if len(payload) > roleproc.FrameLimit {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf(
-			"encode worker host request: request payload is %d bytes, exceeding the private frame limit of %d bytes",
-			len(payload), roleproc.FrameLimit)}
+		return nil, fmt.Errorf("encode worker host request: request payload is %d bytes, exceeding the private frame limit of %d bytes",
+			len(payload), roleproc.FrameLimit)
 	}
-	return a.execute(ctx, req, payload)
+	return payload, nil
 }
 
-// workerHostWorkerID maps an unset or invalid worker identity onto
-// worker 1, mirroring the worker's own label normalization: direct
-// callers leave WorkerID zero and the supervisor passes 1..N.
-func wireWorkerID(id int) int {
-	if id <= 0 {
-		return 1
-	}
-	return id
+// failed is a result the parent writes itself.
+func failed(model, status, format string, args ...any) pi.WorkerResult {
+	return pi.WorkerResult{Model: model, Status: status, Error: fmt.Sprintf(format, args...)}
 }

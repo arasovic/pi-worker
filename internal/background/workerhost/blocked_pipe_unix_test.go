@@ -70,7 +70,7 @@ func startRawHost(t *testing.T) (cmd *exec.Cmd, request, ownership *os.File) {
 // TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace is
 // the real-subprocess regression for the child transport cleanup
 // contract: a spawned host runs through ExtraFiles ->
-// openChildRolePipes -> receiveWorkerHost while the parent leaves the
+// openChildRolePipes -> serve while the parent leaves the
 // response reader open and unread, and the run's terminal result is
 // larger than the pipe capacity (but far below the frame limit), so the
 // terminal write blocks. The parent closes only ownership — never
@@ -146,17 +146,17 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	// the pollable response descriptor's absolute write deadline fails
 	// the blocked write and the host returns.
 	code := waitRoleProcessExit(t, p.Wait, 20*time.Second)
-	// Exit code 71 is the execute-mode child's own receiveWorkerHost
+	// Exit code 71 is the execute-mode child's own serve
 	// failure exit; a force-killed host would report a signal, never
 	// this voluntary code.
 	if code != 71 {
-		t.Fatalf("host exit code = %d, want its own receiveWorkerHost failure exit 71 (not a kill)", code)
+		t.Fatalf("host exit code = %d, want its own serve failure exit 71 (not a kill)", code)
 	}
 }
 
 // TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits is the
 // real-subprocess regression for the request read: a spawned host runs
-// through ExtraFiles -> openChildRolePipes -> receiveWorkerHost, the
+// through ExtraFiles -> openChildRolePipes -> serve, the
 // parent sends a frame length prefix announcing a payload far larger
 // than the bytes actually sent, and leaves the request writer open, so
 // the host's request read can never complete on its own. Closing only

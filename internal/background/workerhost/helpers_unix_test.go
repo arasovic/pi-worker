@@ -10,6 +10,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
+	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
@@ -24,25 +25,18 @@ func countStrings(values []string, want string) int {
 	return n
 }
 
-// workerHostFixture is one real-pipe worker-host exchange viewed from
-// the parent side. pipes carries the child-side transport ends that
-// receiveWorkerHost takes ownership of — the request reader on fd 3, the
-// response writer on fd 4, and the ownership reader on fd 5. The other
-// three ends are exactly the handles a parent adapter holds. childDone
-// is set once a handler goroutine is started over the fixture, and the
-// cleanup waits for it (bounded) before closing anything, so the close
-// never races the handler's own pipes close on a failing-test path.
-// Cleanup closes every end the handler has not already closed.
+// fixture is one exchange over real pipes, seen from the parent. The handler
+// takes the child ends in pipes.
 type fixture struct {
 	pipes           *roleproc.Child
-	requestWriter   *os.File // parent -> host request pipe write end
-	responseReader  *os.File // host -> parent response pipe read end
-	ownershipWriter *os.File // parent -> host ownership pipe write end
+	server          *server  // the handler startServer runs
+	requestWriter   *os.File // parent -> host
+	responseReader  *os.File // host -> parent
+	ownershipWriter *os.File // parent -> host
 	childFinished   <-chan struct{}
 }
 
-// newWorkerHostFixture creates one real os.Pipe per direction and wraps
-// the child-side ends in the childRolePipes handed to the handler.
+// newFixture creates one pipe per direction.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	requestReader, requestWriter, err := os.Pipe()
@@ -73,20 +67,14 @@ func newFixture(t *testing.T) *fixture {
 		responseReader:  responseReader,
 		ownershipWriter: ownershipWriter,
 	}
+	fx.server = newServer(fx.pipes)
 	t.Cleanup(fx.close)
 	return fx
 }
 
-// close releases every fixture end still open, ignoring errors: the
-// child ends are normally already closed by the handler. When a handler
-// goroutine was started over the fixture, the close first waits for it
-// (bounded) so the handler's own pipes close finishes before this close
-// reads the pipes struct; a handler stuck beyond the bound leaves the
-// child ends it still owns untouched and only the parent ends are
-// closed. Tests that assert no worker-host leak call close explicitly
-// once the handler finished — before requireNoWorkerHostLeak, so the
-// descriptor check never sees the fixture's own parent ends — and the
-// t.Cleanup registration below then only backstops failing tests.
+// close closes every end still open. It first waits, bounded, for a started
+// handler, so that it does not race the handler's own close. Leak checks call it
+// before they count descriptors.
 func (fx *fixture) close() {
 	if fx.childFinished != nil {
 		select {
@@ -119,30 +107,26 @@ func (fx *fixture) close() {
 	}
 }
 
-// workerHostChildOutcome carries one return of the child-side handler
-// across a goroutine boundary.
+// serveOutcome is what one serve call returned.
 type serveOutcome struct {
-	exchange workerHostExchange
-	err      error
+	result pi.WorkerResult
+	err    error
 }
 
-// startWorkerHostChild runs receiveWorkerHost over the fixture's child
-// ends on a fresh goroutine and returns the channel that receives the
-// outcome. The fixture records a finished signal so its cleanup waits
-// for the handler to return before closing anything.
+// startServer runs the handler on its own goroutine.
 func startServer(fx *fixture) <-chan serveOutcome {
 	done := make(chan serveOutcome, 1)
 	finished := make(chan struct{})
 	fx.childFinished = finished
 	go func() {
 		defer close(finished)
-		exchange, err := receiveWorkerHost(fx.pipes)
-		done <- serveOutcome{exchange: exchange, err: err}
+		result, err := fx.server.serve()
+		done <- serveOutcome{result: result, err: err}
 	}()
 	return done
 }
 
-// waitWorkerHostChild blocks on done no longer than the bound and fails
+// waitServer blocks on done no longer than the bound and fails
 // the test when the handler does not finish in time.
 func waitServer(t *testing.T, done <-chan serveOutcome, bound time.Duration) serveOutcome {
 	t.Helper()
@@ -155,7 +139,7 @@ func waitServer(t *testing.T, done <-chan serveOutcome, bound time.Duration) ser
 	}
 }
 
-// sendWorkerHostRequest encodes req and writes exactly one request frame
+// sendRequest encodes req and writes exactly one request frame
 // to the fixture request writer, which stays open.
 func sendRequest(t *testing.T, fx *fixture, req request) {
 	t.Helper()
@@ -168,7 +152,7 @@ func sendRequest(t *testing.T, fx *fixture, req request) {
 	}
 }
 
-// readWorkerHostFrame reads exactly one response frame from the fixture
+// readResponse reads exactly one response frame from the fixture
 // response reader under a bounded read deadline and decodes it strictly.
 func readResponse(t *testing.T, fx *fixture) response {
 	t.Helper()

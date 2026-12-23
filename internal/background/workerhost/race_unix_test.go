@@ -85,10 +85,10 @@ func TestWorkerHostRaceOwnerLossDuringExchange(t *testing.T) {
 
 		out := waitServer(t, done, 30*time.Second)
 		if out.err != nil {
-			t.Fatalf("iteration %d: receiveWorkerHost: %v", i, out.err)
+			t.Fatalf("iteration %d: serve: %v", i, out.err)
 		}
-		if out.exchange.result.Status != pi.StatusCancelled {
-			t.Fatalf("iteration %d: exchange result = %+v, want cancelled", i, out.exchange.result)
+		if out.result.Status != pi.StatusCancelled {
+			t.Fatalf("iteration %d: result = %+v, want cancelled", i, out.result)
 		}
 		bgtest.WaitProcessGone(t, piPID)
 		// This iteration's fixture parent ends are closed only now — after
