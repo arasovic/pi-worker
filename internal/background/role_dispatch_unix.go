@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // dispatchWorkerHostRole runs one private worker-host child over the
@@ -20,16 +22,16 @@ import (
 // role child has no CLI output, and its parent reads the response
 // descriptor and the exit code.
 func dispatchWorkerHostRole(stderr io.Writer) (bool, int) {
-	pipes, err := openChildRolePipes(roleWorkerHost)
+	pipes, err := roleproc.OpenChild(roleproc.WorkerHost)
 	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleWorkerHost, err)
-		return true, roleExitPipesUnavailable
+		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.WorkerHost, err)
+		return true, roleproc.ExitPipesUnavailable
 	}
 	if _, err := receiveWorkerHost(pipes); err != nil {
-		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleWorkerHost, err)
-		return true, roleExitExchangeFailed
+		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleproc.WorkerHost, err)
+		return true, roleproc.ExitExchangeFailed
 	}
-	return true, roleExitSucceeded
+	return true, roleproc.ExitSucceeded
 }
 
 // receiveSupervisorStartFunc is the child-side supervisor start exchange
@@ -45,10 +47,10 @@ var receiveSupervisorStartFunc = receiveSupervisorStart
 // of them open. Nothing is written to stdout: a role child has no CLI
 // output, and its parent reads the response descriptor and the exit code.
 func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
-	pipes, err := openChildRolePipes(roleSupervisor)
+	pipes, err := roleproc.OpenChild(roleproc.Supervisor)
 	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleSupervisor, err)
-		return true, roleExitPipesUnavailable
+		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.Supervisor, err)
+		return true, roleproc.ExitPipesUnavailable
 	}
 	// The interception is installed before the exchange because a SIGTERM
 	// that arrives before or during the exchange must not take the default
@@ -66,7 +68,7 @@ func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
 		// An accepted result may still carry a pipe-close diagnostic: the run
 		// it describes is sound regardless, so the diagnostic is reported and
 		// the accepted path continues below.
-		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleSupervisor, err)
+		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleproc.Supervisor, err)
 	}
 	if !result.accepted {
 		// A rejection that still carries a preparation is one whose own
@@ -74,10 +76,10 @@ func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
 		// rollback exactly once before failing.
 		if result.preparation != nil {
 			if rollbackErr := result.preparation.rollback(); rollbackErr != nil {
-				fmt.Fprintf(stderr, "pi-worker: roll back %s preparation: %v\n", roleSupervisor, rollbackErr)
+				fmt.Fprintf(stderr, "pi-worker: roll back %s preparation: %v\n", roleproc.Supervisor, rollbackErr)
 			}
 		}
-		return true, roleExitExchangeFailed
+		return true, roleproc.ExitExchangeFailed
 	}
 	// The owner lock is held for as long as this supervisor owns the run
 	// and released only after runAcceptedRun wrote the terminal snapshot
@@ -85,14 +87,14 @@ func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
 	defer result.preparation.releaseOwnerLock()
 	executable, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: resolve own executable for %s: %v\n", roleSupervisor, err)
-		return true, roleExitExecutableUnavailable
+		fmt.Fprintf(stderr, "pi-worker: resolve own executable for %s: %v\n", roleproc.Supervisor, err)
+		return true, roleproc.ExitExecutableUnavailable
 	}
 	// No deadline here: the queue deadline is the accepted one, and the
 	// execution timeout is applied per worker inside the run controller.
 	if err := runAcceptedRun(ctx, executable, result); err != nil {
-		fmt.Fprintf(stderr, "pi-worker: run accepted %s run: %v\n", roleSupervisor, err)
-		return true, roleExitRunFailed
+		fmt.Fprintf(stderr, "pi-worker: run accepted %s run: %v\n", roleproc.Supervisor, err)
+		return true, roleproc.ExitRunFailed
 	}
-	return true, roleExitSucceeded
+	return true, roleproc.ExitSucceeded
 }

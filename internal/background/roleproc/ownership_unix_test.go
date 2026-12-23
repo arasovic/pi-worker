@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"context"
@@ -18,13 +18,19 @@ import (
 // child to exit; Receive returns io.EOF and Wait yields nil once the
 // child has been reaped.
 func TestRoleProcessWorkerHostOwnership(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
 	// Three extra files: request reader, response writer, ownership reader.
+	if got := p.cmd.Args; len(got) != 2 || got[1] != string(WorkerHost) {
+		t.Fatalf("cmd.Args = %q, want the role token alone: no payload may appear in argv", got)
+	}
+	if p.cmd.Env != nil || p.cmd.Stdout != nil || p.cmd.Stderr != nil {
+		t.Fatalf("child env/stdout/stderr = %v/%v/%v, want inherited and the null device", p.cmd.Env, p.cmd.Stdout, p.cmd.Stderr)
+	}
 	if got := len(p.cmd.ExtraFiles); got != 3 {
 		t.Fatalf("ExtraFiles length = %d, want 3", got)
 	}
@@ -74,7 +80,7 @@ func TestRoleProcessWorkerHostOwnership(t *testing.T) {
 // two extra files only, ownershipWriter is nil, one Send/Receive
 // round-trip, CloseRequest produces io.EOF on Receive, Wait returns nil.
 func TestRoleProcessSupervisorLifecycle(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleSupervisor)
+	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -172,7 +178,7 @@ func TestRoleProcessSupervisorLifecycle(t *testing.T) {
 // passed via ExtraFiles[2]) is closed.  Stat is used as the probe so an
 // accidentally-live descriptor fails immediately instead of blocking on Read.
 func TestRoleProcessParentClosesChildSideOwnershipReader(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -203,7 +209,7 @@ func TestRoleProcessParentClosesChildSideOwnershipReader(t *testing.T) {
 // child to abort with exit code 97, pinning the EOF-only ownership
 // protocol.
 func TestRoleProcessWorkerHostOwnershipByteMismatch(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}

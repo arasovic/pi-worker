@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"errors"
@@ -52,7 +52,7 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 	t.Setenv(workerHostStuckEnv, "1")
 	t.Setenv(workerHostStuckPIDFileEnv, filepath.Join(t.TempDir(), "stuck.pid"))
 
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 	// never write to the field again: Close reads it from another
 	// goroutine, so a later write would be a data race under -race.
 	killErr := errors.New("forced kill failure")
-	p.killProcess = func() error { return killErr }
+	p.KillSignal = func() error { return killErr }
 
 	// Close will not terminate the child on the failing-kill path, so
 	// cleanup does it for real: SIGKILL the exact child, then reap it.
@@ -151,7 +151,7 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 // recorded PID with raw syscalls, because the released Go handle makes
 // p.Wait() both forbidden and useless.
 func TestRoleProcessKillAfterDetachReturnsReleasedError(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleSupervisor)
+	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -203,7 +203,7 @@ func TestRoleProcessCloseFailedKillIsCachedAndNotRetried(t *testing.T) {
 	t.Setenv(workerHostStuckEnv, "1")
 	t.Setenv(workerHostStuckPIDFileEnv, filepath.Join(t.TempDir(), "stuck.pid"))
 
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestRoleProcessCloseFailedKillIsCachedAndNotRetried(t *testing.T) {
 	// under -race. Cleanup SIGKILLs the exact child and reaps it.
 	var kills atomic.Int64
 	killErr := errors.New("forced kill failure")
-	p.killProcess = func() error { kills.Add(1); return killErr }
+	p.KillSignal = func() error { kills.Add(1); return killErr }
 	t.Cleanup(func() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 		_ = p.Wait()
@@ -277,7 +277,7 @@ func TestRoleProcessExplicitKillRetryAfterFailedClose(t *testing.T) {
 	t.Setenv(workerHostStuckEnv, "1")
 	t.Setenv(workerHostStuckPIDFileEnv, filepath.Join(t.TempDir(), "stuck.pid"))
 
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -291,7 +291,7 @@ func TestRoleProcessExplicitKillRetryAfterFailedClose(t *testing.T) {
 	fail.Store(true)
 	var kills atomic.Int64
 	killErr := errors.New("forced kill failure")
-	p.killProcess = func() error {
+	p.KillSignal = func() error {
 		kills.Add(1)
 		if fail.Load() {
 			return killErr

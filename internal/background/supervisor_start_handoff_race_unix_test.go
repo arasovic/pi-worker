@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches fires
@@ -25,7 +26,7 @@ import (
 func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -133,7 +134,7 @@ func TestAwaitSupervisorStartReplyCancelWithoutFrameCancels(t *testing.T) {
 func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, _, _ := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -195,7 +196,7 @@ func TestStartSupervisorHandoffCancellationRaceNeverKillsAcceptedSupervisor(t *t
 	for round := 0; round < 2; round++ {
 		for _, delay := range delays {
 			req, _, _ := exchangeStartRequest(t)
-			var proc *roleProcess
+			var proc *roleproc.Process
 			var pid int
 			start, _ := captureHandoffStart(t, &proc, &pid)
 			ctx, cancel := context.WithCancel(context.Background())

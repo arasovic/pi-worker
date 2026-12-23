@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"golang.org/x/sys/unix"
 )
 
@@ -23,7 +24,7 @@ import (
 // inherited role descriptors, because the production dispatch opens its own
 // wrappers for those same fds.
 func runSupervisorDispatchSignalChild() {
-	receiveSupervisorStartFunc = func(*childRolePipes) (supervisorStartResult, error) {
+	receiveSupervisorStartFunc = func(*roleproc.Child) (supervisorStartResult, error) {
 		if err := unix.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 			fmt.Fprintf(os.Stderr, "signal own process: %v\n", err)
 			os.Exit(84)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
@@ -33,7 +34,7 @@ const supervisorHandoffTamperedWorkspace = "tampered-workspace"
 func TestMain(m *testing.M) {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
-		case string(roleSupervisor):
+		case string(roleproc.Supervisor):
 			// The dispatch-signal mode runs the production
 			// dispatchSupervisorRole with the exchange replaced by a
 			// seam that SIGTERMs this child's own process and then
@@ -45,7 +46,7 @@ func TestMain(m *testing.M) {
 			if os.Getenv(supervisorDispatchSignalChildEnv) != "" {
 				runSupervisorDispatchSignalChild()
 			}
-			pipes, err := openChildRolePipes(roleSupervisor)
+			pipes, err := roleproc.OpenChild(roleproc.Supervisor)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "openChildRolePipes: %v\n", err)
 				os.Exit(91)
@@ -53,7 +54,7 @@ func TestMain(m *testing.M) {
 			// The flag is set by openChildRolePipes after this exec,
 			// not inherited through exec. Verify CLOEXEC on the
 			// existing handles via F_GETFD.
-			if err := bgtest.CheckCloexec(pipes.requestReader, pipes.responseWriter, pipes.ownershipReader); err != nil {
+			if err := bgtest.CheckCloexec(pipes.Request, pipes.Response, pipes.Ownership); err != nil {
 				fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
 				os.Exit(96)
 			}
@@ -113,7 +114,7 @@ func TestMain(m *testing.M) {
 				runSupervisorHandoffPartialFrameChild(pipes, supervisorHandoffPartialFrameChildEnv, hold)
 			}
 			for {
-				payload, err := readFrame(pipes.requestReader, privateFrameLimit)
+				payload, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
 				if err != nil {
 					if err == io.EOF {
 						pipes.Close()
@@ -126,13 +127,13 @@ func TestMain(m *testing.M) {
 					pipes.Close()
 					os.Exit(95)
 				}
-				if err := writeFrame(pipes.responseWriter, payload, privateFrameLimit); err != nil {
+				if err := roleproc.WriteFrame(pipes.Response, payload, roleproc.FrameLimit); err != nil {
 					fmt.Fprintf(os.Stderr, "writeFrame: %v\n", err)
 					os.Exit(93)
 				}
 			}
-		case string(roleWorkerHost):
-			pipes, err := openChildRolePipes(roleWorkerHost)
+		case string(roleproc.WorkerHost):
+			pipes, err := roleproc.OpenChild(roleproc.WorkerHost)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "openChildRolePipes: %v\n", err)
 				os.Exit(94)
@@ -140,7 +141,7 @@ func TestMain(m *testing.M) {
 			// The flag is set by openChildRolePipes after this exec,
 			// not inherited through exec. Verify CLOEXEC on the
 			// existing handles via F_GETFD.
-			if err := bgtest.CheckCloexec(pipes.requestReader, pipes.responseWriter, pipes.ownershipReader); err != nil {
+			if err := bgtest.CheckCloexec(pipes.Request, pipes.Response, pipes.Ownership); err != nil {
 				fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
 				os.Exit(96)
 			}
@@ -173,7 +174,7 @@ func TestMain(m *testing.M) {
 				if pidPath := os.Getenv(workerHostStuckPIDFileEnv); pidPath != "" {
 					_ = os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
 				}
-				_ = pipes.responseWriter.Close()
+				_ = pipes.Response.Close()
 				// A bare select {} would trip the runtime deadlock
 				// detector and exit by itself, defeating the mode.
 				for {
@@ -231,7 +232,7 @@ func TestMain(m *testing.M) {
 			defer pipes.Close()
 			buf := make([]byte, 1)
 			for {
-				n, err := pipes.ownershipReader.Read(buf)
+				n, err := pipes.Ownership.Read(buf)
 				switch {
 				case n == 0 && err == io.EOF:
 					// Clean EOF reached.
@@ -261,13 +262,13 @@ func TestMain(m *testing.M) {
 // failure rather than a transport failure — then one strictly valid
 // completed terminal result frame, closes the child transport ends, and
 // exits 0. It never returns.
-func runWorkerHostProtocolFailureChild(pipes *childRolePipes) {
-	if _, err := readFrame(pipes.requestReader, privateFrameLimit); err != nil {
+func runWorkerHostProtocolFailureChild(pipes *roleproc.Child) {
+	if _, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit); err != nil {
 		fmt.Fprintf(os.Stderr, "protocol failure child: read request frame: %v\n", err)
 		os.Exit(86)
 	}
 	malformed := []byte(`{"schemaVersion":1,"kind":"not-a-real-kind"}`)
-	if err := writeFrame(pipes.responseWriter, malformed, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(pipes.Response, malformed, roleproc.FrameLimit); err != nil {
 		fmt.Fprintf(os.Stderr, "protocol failure child: write malformed frame: %v\n", err)
 		os.Exit(86)
 	}
@@ -279,7 +280,7 @@ func runWorkerHostProtocolFailureChild(pipes *childRolePipes) {
 		fmt.Fprintf(os.Stderr, "protocol failure child: encode terminal result: %v\n", err)
 		os.Exit(86)
 	}
-	if err := writeFrame(pipes.responseWriter, terminal, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(pipes.Response, terminal, roleproc.FrameLimit); err != nil {
 		fmt.Fprintf(os.Stderr, "protocol failure child: write terminal frame: %v\n", err)
 		os.Exit(86)
 	}
@@ -296,8 +297,8 @@ func runWorkerHostProtocolFailureChild(pipes *childRolePipes) {
 // acceptance, so the replies they put on the wire are strictly valid and
 // fully bound to the request and to the exact child PID except for the
 // deliberate wire damage each mode applies.
-func supervisorHandoffChildAcceptedSnapshot(pipes *childRolePipes) (snapshot.Snapshot, error) {
-	payload, err := readFrame(pipes.requestReader, privateFrameLimit)
+func supervisorHandoffChildAcceptedSnapshot(pipes *roleproc.Child) (snapshot.Snapshot, error) {
+	payload, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
 	if err != nil {
 		return snapshot.Snapshot{}, fmt.Errorf("read request frame: %w", err)
 	}
@@ -341,7 +342,7 @@ func holdSupervisorHandoffChild(envVar, hold string) {
 // returns: after the complete reply is on the wire and both child
 // transport ends are closed, the child stays alive for the bounded hold,
 // so the starter's bind-failure Close kills and reaps a still-live child.
-func runSupervisorHandoffBindMismatchChild(pipes *childRolePipes, envVar, hold string) {
+func runSupervisorHandoffBindMismatchChild(pipes *roleproc.Child, envVar, hold string) {
 	snap, err := supervisorHandoffChildAcceptedSnapshot(pipes)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", envVar, err)
@@ -355,7 +356,7 @@ func runSupervisorHandoffBindMismatchChild(pipes *childRolePipes, envVar, hold s
 		fmt.Fprintf(os.Stderr, "%s: encode accepted reply: %v\n", envVar, err)
 		os.Exit(80)
 	}
-	if err := writeFrame(pipes.responseWriter, payload, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(pipes.Response, payload, roleproc.FrameLimit); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: write accepted reply frame: %v\n", envVar, err)
 		os.Exit(80)
 	}
@@ -374,7 +375,7 @@ func runSupervisorHandoffBindMismatchChild(pipes *childRolePipes, envVar, hold s
 // returns: after the partial frame and the child transport ends are
 // closed, the child stays alive for the bounded hold, so the starter's
 // read-failure Close kills and reaps a still-live child.
-func runSupervisorHandoffPartialFrameChild(pipes *childRolePipes, envVar, hold string) {
+func runSupervisorHandoffPartialFrameChild(pipes *roleproc.Child, envVar, hold string) {
 	snap, err := supervisorHandoffChildAcceptedSnapshot(pipes)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", envVar, err)
@@ -394,11 +395,11 @@ func runSupervisorHandoffPartialFrameChild(pipes *childRolePipes, envVar, hold s
 	}
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(len(payload)))
-	if _, err := pipes.responseWriter.Write(prefix[:]); err != nil {
+	if _, err := pipes.Response.Write(prefix[:]); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: write frame length prefix: %v\n", envVar, err)
 		os.Exit(81)
 	}
-	if _, err := pipes.responseWriter.Write(payload[:partial]); err != nil {
+	if _, err := pipes.Response.Write(payload[:partial]); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: write partial reply payload: %v\n", envVar, err)
 		os.Exit(81)
 	}

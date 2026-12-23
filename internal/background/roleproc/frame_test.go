@@ -1,4 +1,4 @@
-package background
+package roleproc
 
 import (
 	"bytes"
@@ -96,7 +96,7 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("exact_bytes", func(t *testing.T) {
 		payload := []byte{0xaa, 0xbb, 0xcc}
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, payload, 64<<20); err != nil {
+		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
 			t.Fatal(err)
 		}
 		want := []byte{0x00, 0x00, 0x00, 0x03, 0xaa, 0xbb, 0xcc}
@@ -108,10 +108,10 @@ func TestFrameCodec(t *testing.T) {
 
 	t.Run("empty_roundtrip", func(t *testing.T) {
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, nil, 64<<20); err != nil {
+		if err := WriteFrame(&buf, nil, 64<<20); err != nil {
 			t.Fatal(err)
 		}
-		got, err := readFrame(&buf, 64<<20)
+		got, err := ReadFrame(&buf, 64<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,10 +123,10 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("normal_roundtrip", func(t *testing.T) {
 		payload := []byte("hello world")
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, payload, 64<<20); err != nil {
+		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
 			t.Fatal(err)
 		}
-		got, err := readFrame(&buf, 64<<20)
+		got, err := ReadFrame(&buf, 64<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,20 +139,20 @@ func TestFrameCodec(t *testing.T) {
 		p1 := []byte("first")
 		p2 := []byte{0xff}
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, p1, 64<<20); err != nil {
+		if err := WriteFrame(&buf, p1, 64<<20); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeFrame(&buf, p2, 64<<20); err != nil {
+		if err := WriteFrame(&buf, p2, 64<<20); err != nil {
 			t.Fatal(err)
 		}
-		g1, err := readFrame(&buf, 64<<20)
+		g1, err := ReadFrame(&buf, 64<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(g1, p1) {
 			t.Errorf("frame 1: got %v, want %v", g1, p1)
 		}
-		g2, err := readFrame(&buf, 64<<20)
+		g2, err := ReadFrame(&buf, 64<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,10 +168,10 @@ func TestFrameCodec(t *testing.T) {
 			payload[i] = byte(i)
 		}
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, payload, lim); err != nil {
+		if err := WriteFrame(&buf, payload, lim); err != nil {
 			t.Fatal("write ok:", err)
 		}
-		got, err := readFrame(&buf, lim)
+		got, err := ReadFrame(&buf, lim)
 		if err != nil {
 			t.Fatal("read ok:", err)
 		}
@@ -183,13 +183,13 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("over_limit", func(t *testing.T) {
 		const lim = 8
 		payload := make([]byte, lim+1) // above limit → reject
-		if err := writeFrame(&bytes.Buffer{}, payload, lim); err != errPrivateFrameTooLarge {
+		if err := WriteFrame(&bytes.Buffer{}, payload, lim); err != ErrFrameTooLarge {
 			t.Fatalf("wanted errPrivateFrameTooLarge, got %v", err)
 		}
 		announced := make([]byte, 4)
 		announced[0] = byte(lim + 1) // announced length == limit+1 → reject
 		r := &prefixReader{data: announced}
-		if _, err := readFrame(r, lim); err != errPrivateFrameTooLarge {
+		if _, err := ReadFrame(r, lim); err != ErrFrameTooLarge {
 			t.Fatalf("wanted errPrivateFrameTooLarge, got %v", err)
 		}
 	})
@@ -198,12 +198,12 @@ func TestFrameCodec(t *testing.T) {
 		payload := []byte("test payload")
 		var collected []byte
 		fragWriter := &oneByteAccum{dst: &collected}
-		if err := writeFrame(fragWriter, payload, 64<<20); err != nil {
+		if err := WriteFrame(fragWriter, payload, 64<<20); err != nil {
 			t.Fatal(err)
 		}
 		var buf bytes.Buffer
 		buf.Write(collected)
-		got, err := readFrame(&buf, 64<<20)
+		got, err := ReadFrame(&buf, 64<<20)
 		if err != nil {
 			t.Fatal("round-trip read:", err)
 		}
@@ -215,12 +215,12 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("fragmented_reader_one_byte", func(t *testing.T) {
 		payload := []byte("frag reader")
 		var buf bytes.Buffer
-		if err := writeFrame(&buf, payload, 64<<20); err != nil {
+		if err := WriteFrame(&buf, payload, 64<<20); err != nil {
 			t.Fatal("write:", err)
 		}
 		data := buf.Bytes()
 		fragReader := newOneByteReaderFrom(data)
-		got, err := readFrame(fragReader, 64<<20)
+		got, err := ReadFrame(fragReader, 64<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +230,7 @@ func TestFrameCodec(t *testing.T) {
 	})
 
 	t.Run("nil_writer_returns_error", func(t *testing.T) {
-		err := writeFrame(nil, []byte("x"), 8)
+		err := WriteFrame(nil, []byte("x"), 8)
 		if err == nil {
 			t.Fatal("wanted non-nil error for nil writer")
 		}
@@ -238,7 +238,7 @@ func TestFrameCodec(t *testing.T) {
 
 	t.Run("writer_zero_nil", func(t *testing.T) {
 		zw := &zeroNilWriter{}
-		err := writeFrame(zw, []byte("x"), 64<<20)
+		err := WriteFrame(zw, []byte("x"), 64<<20)
 		if !errors.Is(err, io.ErrShortWrite) {
 			t.Fatalf("wanted ErrShortWrite, got %v", err)
 		}
@@ -246,7 +246,7 @@ func TestFrameCodec(t *testing.T) {
 
 	t.Run("writer_reports_too_many_bytes", func(t *testing.T) {
 		w := &longWriteWriter{}
-		err := writeFrame(w, []byte("test"), 64<<20)
+		err := WriteFrame(w, []byte("test"), 64<<20)
 		if err != io.ErrShortWrite {
 			t.Fatalf("wanted ErrShortWrite, got %v", err)
 		}
@@ -255,7 +255,7 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("writer_error_propagated", func(t *testing.T) {
 		testErr := io.ErrNoProgress
 		werr := &errorWriter{err: testErr}
-		err := writeFrame(werr, []byte("x"), 64<<20)
+		err := WriteFrame(werr, []byte("x"), 64<<20)
 		if err != testErr {
 			t.Fatalf("wanted %v, got %v", testErr, err)
 		}
@@ -263,7 +263,7 @@ func TestFrameCodec(t *testing.T) {
 
 	t.Run("clean_eof_before_anything", func(t *testing.T) {
 		eofReader := &eofReader{}
-		_, err := readFrame(eofReader, 64<<20)
+		_, err := ReadFrame(eofReader, 64<<20)
 		if !errors.Is(err, io.EOF) {
 			t.Fatalf("wanted io.EOF, got %v", err)
 		}
@@ -273,7 +273,7 @@ func TestFrameCodec(t *testing.T) {
 		sentinel := fmt.Errorf("sentinel error")
 		data := []byte{0x00, 0x01} // only 2 of 4 prefix bytes
 		r := &shortReader{data: data, sentinel: sentinel}
-		_, err := readFrame(r, 64<<20)
+		_, err := ReadFrame(r, 64<<20)
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("wanted sentinel, got %v", err)
 		}
@@ -284,7 +284,7 @@ func TestFrameCodec(t *testing.T) {
 		// announce 8-byte payload, provide only 3 bytes then sentinel
 		data := append([]byte{0x00, 0x00, 0x00, 0x08}, 0xAB, 0xCD, 0xEF)
 		r := &shortReader{data: data, sentinel: sentinel}
-		_, err := readFrame(r, 64<<20)
+		_, err := ReadFrame(r, 64<<20)
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("wanted sentinel, got %v", err)
 		}
@@ -292,7 +292,7 @@ func TestFrameCodec(t *testing.T) {
 
 	t.Run("partial_prefix_wraps_unexpected_EOF", func(t *testing.T) {
 		r := &prefixReader{data: []byte{0x00, 0x01}} // only 2 of 4 prefix bytes
-		_, err := readFrame(r, 64<<20)
+		_, err := ReadFrame(r, 64<<20)
 		if !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("wanted ErrUnexpectedEOF, got %v", err)
 		}
@@ -305,7 +305,7 @@ func TestFrameCodec(t *testing.T) {
 		shortPayload := []byte{0xDE, 0xAD}
 		allData := append(prefix, shortPayload...)
 		r := &bytesReader{data: allData}
-		_, err := readFrame(r, 64<<20)
+		_, err := ReadFrame(r, 64<<20)
 		if !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("wanted ErrUnexpectedEOF, got %v", err)
 		}
@@ -316,35 +316,35 @@ func TestFrameCodec(t *testing.T) {
 		prefix := make([]byte, 4)
 		prefix[3] = byte(smallLim + 1) // announce size == limit+1 → reject
 		r := &prefixReader{data: prefix}
-		_, err := readFrame(r, smallLim)
-		if err != errPrivateFrameTooLarge {
+		_, err := ReadFrame(r, smallLim)
+		if err != ErrFrameTooLarge {
 			t.Fatalf("wanted errPrivateFrameTooLarge, got %v", err)
 		}
 	})
 
 	t.Run("zero_write_limit", func(t *testing.T) {
-		err := writeFrame(&bytes.Buffer{}, nil, 0)
+		err := WriteFrame(&bytes.Buffer{}, nil, 0)
 		if err == nil {
 			t.Fatal("wanted non-nil error for zero write limit")
 		}
 	})
 
 	t.Run("negative_read_limit", func(t *testing.T) {
-		_, err := readFrame(bytes.NewReader(nil), -1)
+		_, err := ReadFrame(bytes.NewReader(nil), -1)
 		if err == nil {
 			t.Fatal("wanted non-nil error for negative read limit")
 		}
 	})
 
 	t.Run("negative_write_limit", func(t *testing.T) {
-		err := writeFrame(&bytes.Buffer{}, nil, -1)
+		err := WriteFrame(&bytes.Buffer{}, nil, -1)
 		if err == nil {
 			t.Fatal("wanted non-nil error for negative write limit")
 		}
 	})
 
 	t.Run("nil_reader_zero_limit", func(t *testing.T) {
-		_, err := readFrame(nil, 0)
+		_, err := ReadFrame(nil, 0)
 		if err == nil {
 			t.Fatal("wanted non-nil error for nil reader / zero limit")
 		}
@@ -355,7 +355,7 @@ func TestFrameCodec(t *testing.T) {
 		prefix := make([]byte, 4)
 		binary.BigEndian.PutUint32(prefix, math.MaxUint32)
 		trackReader := &countingReader{base: &prefixReader{data: prefix}}
-		if _, err := readFrame(trackReader, 8); err != errPrivateFrameTooLarge {
+		if _, err := ReadFrame(trackReader, 8); err != ErrFrameTooLarge {
 			t.Fatalf("wanted errPrivateFrameTooLarge, got %v", err)
 		}
 		if trackReader.count != 1 {

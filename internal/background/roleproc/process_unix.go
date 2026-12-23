@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"errors"
@@ -20,9 +20,9 @@ var errRoleRequestClosed = errors.New("role process request channel closed")
 // inherits the request reader as fd 3 and the response writer as fd 4.
 // For roleWorkerHost the child also receives the ownership read end on fd 5,
 // and the parent retains the ownership write end on the ownershipWriter field.
-type roleProcess struct {
+type Process struct {
 	cmd  *exec.Cmd
-	role role // validated role from startRoleProcess: roleSupervisor or roleWorkerHost
+	role Role // validated role from startRoleProcess: roleSupervisor or roleWorkerHost
 
 	requestWriter  *os.File // parent-side write end of the request pipe
 	responseReader *os.File // parent-side read end of the response pipe
@@ -45,10 +45,8 @@ type roleProcess struct {
 	done     chan struct{}
 	waitErr  error
 
-	// killProcess is the process-kill seam. It is nil in production, where
-	// Kill signals cmd.Process directly; tests set it per instance to force
-	// a deterministic kill failure.
-	killProcess func() error
+	// KillSignal sends the kill. A test replaces it to make the kill fail.
+	KillSignal func() error
 
 	// respCloseMu guards the idempotent close of the response reader.
 	respCloseMu  sync.Mutex
@@ -84,7 +82,7 @@ type roleProcess struct {
 // copies held by the parent are closed immediately; if either close fails
 // the parent ends are closed too, the exact child is killed, and Wait
 // reaps it so no child survives.
-func startRoleProcess(executable string, r role) (*roleProcess, error) {
+func Start(executable string, r Role) (*Process, error) {
 	if executable == "" {
 		return nil, fmt.Errorf("executable must not be empty")
 	}
@@ -112,7 +110,7 @@ func startRoleProcess(executable string, r role) (*roleProcess, error) {
 	}
 
 	var ownershipReader, ownershipWriter *os.File
-	if r == roleWorkerHost {
+	if r == WorkerHost {
 		ownershipReader, ownershipWriter, err = os.Pipe()
 		if err != nil {
 			closeErrs := []error{fmt.Errorf("create ownership pipe: %w", err)}
@@ -136,14 +134,14 @@ func startRoleProcess(executable string, r role) (*roleProcess, error) {
 	}
 
 	cmd := exec.Command(executable, string(r))
-	if r == roleSupervisor {
+	if r == Supervisor {
 		// A supervisor outlives the command that started it, so it leads a
 		// new session with no controlling terminal: a Ctrl-C or hangup in
 		// the starting terminal reaches only that command. Worker hosts are
 		// started by the supervisor and inherit its session.
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	}
-	if r == roleWorkerHost {
+	if r == WorkerHost {
 		cmd.ExtraFiles = []*os.File{requestReader, responseWriter, ownershipReader}
 	} else {
 		cmd.ExtraFiles = []*os.File{requestReader, responseWriter}
@@ -217,12 +215,13 @@ func startRoleProcess(executable string, r role) (*roleProcess, error) {
 		return nil, errors.Join(closeErrs...)
 	}
 
-	rp := &roleProcess{
+	rp := &Process{
 		cmd:            cmd,
 		role:           r,
 		requestWriter:  requestWriter,
 		responseReader: responseReader,
-		frameLimit:     privateFrameLimit,
+		frameLimit:     FrameLimit,
+		KillSignal:     cmd.Process.Kill,
 		done:           make(chan struct{}),
 		closeDone:      make(chan struct{}),
 	}
@@ -233,19 +232,16 @@ func startRoleProcess(executable string, r role) (*roleProcess, error) {
 	return rp, nil
 }
 
-// Send writes one request frame to the child under sendMu. It rejects a
-// nil process and a request writer that has already been closed.
-
 // effectiveFrameLimit returns p.frameLimit when positive, otherwise
 // falls back to the default frame limit.
-func (p *roleProcess) effectiveFrameLimit() int {
+func (p *Process) effectiveFrameLimit() int {
 	if p.frameLimit > 0 {
 		return p.frameLimit
 	}
-	return privateFrameLimit
+	return FrameLimit
 }
 
-func (p *roleProcess) Send(payload []byte) error {
+func (p *Process) Send(payload []byte) error {
 	if p == nil {
 		return fmt.Errorf("send on nil role process")
 	}
@@ -265,12 +261,12 @@ func (p *roleProcess) Send(payload []byte) error {
 	if p.requestWriter == nil {
 		return fmt.Errorf("role process request writer is nil")
 	}
-	return writeFrame(p.requestWriter, payload, p.effectiveFrameLimit())
+	return WriteFrame(p.requestWriter, payload, p.effectiveFrameLimit())
 }
 
 // Receive reads one response frame from the child under receiveMu. It
 // rejects a nil process.
-func (p *roleProcess) Receive() ([]byte, error) {
+func (p *Process) Receive() ([]byte, error) {
 	if p == nil {
 		return nil, fmt.Errorf("receive on nil role process")
 	}
@@ -280,14 +276,14 @@ func (p *roleProcess) Receive() ([]byte, error) {
 	if p.responseReader == nil {
 		return nil, fmt.Errorf("role process response reader is nil")
 	}
-	return readFrame(p.responseReader, p.effectiveFrameLimit())
+	return ReadFrame(p.responseReader, p.effectiveFrameLimit())
 }
 
 // CloseRequest closes the parent request writer exactly once. It acquires
 // sendMu before requestCloseMu to match Send's lock order, holding sendMu
 // until the writer close completes. It is nil-safe and idempotent, and
 // caches the close error for later callers.
-func (p *roleProcess) CloseRequest() error {
+func (p *Process) CloseRequest() error {
 	if p == nil {
 		return nil
 	}
@@ -300,7 +296,7 @@ func (p *roleProcess) CloseRequest() error {
 // requestCloseMu only, without taking sendMu. It is the shared body of
 // CloseRequest and of the failed-kill branch of Close, which must not wait
 // for a Send that is blocked writing to a child the kill did not remove.
-func (p *roleProcess) closeRequestWriter() error {
+func (p *Process) closeRequestWriter() error {
 	p.requestCloseMu.Lock()
 	defer p.requestCloseMu.Unlock()
 
@@ -321,7 +317,7 @@ func (p *roleProcess) closeRequestWriter() error {
 // Wait waits for the child process to exit. It is nil-safe and calls
 // cmd.Wait exactly once via sync.Once; all concurrent callers block until
 // cmd.Wait returns and receive the same cached error.
-func (p *roleProcess) Wait() error {
+func (p *Process) Wait() error {
 	if p == nil || p.cmd == nil || p.cmd.Process == nil {
 		return nil
 	}
@@ -336,13 +332,13 @@ func (p *roleProcess) Wait() error {
 // closeResponse closes the parent response reader exactly once. It
 // serializes with Receive via receiveMu, is nil-safe and idempotent,
 // and caches the wrapped close error.
-func (p *roleProcess) closeResponse() error {
+func (p *Process) closeResponse() error {
 	if p == nil {
 		return nil
 	}
 	p.receiveMu.Lock()
 	defer p.receiveMu.Unlock()
-	return p.closeResponseReader()
+	return p.AbortReceive()
 }
 
 // closeResponseReader closes the parent response reader exactly once under
@@ -350,7 +346,7 @@ func (p *roleProcess) closeResponse() error {
 // closeResponse and of the failed-kill branch of Close, which must not wait
 // for a Receive that is blocked reading from a child the kill did not
 // remove.
-func (p *roleProcess) closeResponseReader() error {
+func (p *Process) AbortReceive() error {
 	p.respCloseMu.Lock()
 	defer p.respCloseMu.Unlock()
 
@@ -368,15 +364,6 @@ func (p *roleProcess) closeResponseReader() error {
 	return p.respCloseErr
 }
 
-// killChildProcess signals the child through the per-instance seam when one
-// is installed, and directly otherwise.
-func (p *roleProcess) killChildProcess() error {
-	if p.killProcess != nil {
-		return p.killProcess()
-	}
-	return p.cmd.Process.Kill()
-}
-
 // Kill terminates the child process and reaps it when the kill
 // succeeds. It is nil-safe: a nil process, a nil cmd, or a nil
 // cmd.Process returns nil. When the kill succeeds, or when it reports
@@ -388,14 +375,12 @@ func (p *roleProcess) killChildProcess() error {
 // waiting for it could block forever. A handle released by Detach is
 // not an already-done process: Process.Kill reports a released
 // process, Kill returns that error without calling Wait, and the child
-// cannot be recovered through this handle. The kill goes through the
-// per-instance killProcess seam when one is installed, and through
-// cmd.Process directly otherwise.
-func (p *roleProcess) Kill() error {
+// cannot be recovered through this handle. The kill goes through KillSignal.
+func (p *Process) Kill() error {
 	if p == nil || p.cmd == nil || p.cmd.Process == nil {
 		return nil
 	}
-	err := p.killChildProcess()
+	err := p.KillSignal()
 	if err != nil && !errors.Is(err, os.ErrProcessDone) {
 		return fmt.Errorf("kill role process: %w", err)
 	}
@@ -408,7 +393,7 @@ func (p *roleProcess) Kill() error {
 // nil-safe and idempotent, caches the close error, and writes no bytes to
 // the pipe. For supervisors (which never received an ownership pipe) it
 // returns nil immediately.
-func (p *roleProcess) CloseOwnership() error {
+func (p *Process) CloseOwnership() error {
 	if p == nil {
 		return nil
 	}
@@ -444,7 +429,7 @@ func (p *roleProcess) CloseOwnership() error {
 // wins: a Close after a completed Detach returns the cached detach
 // result and never kills the released child. Close is nil-safe and
 // idempotent.
-func (p *roleProcess) Close() error {
+func (p *Process) Close() error {
 	if p == nil {
 		return nil
 	}
@@ -473,7 +458,7 @@ func (p *roleProcess) Close() error {
 			if rerr := p.CloseOwnership(); rerr != nil {
 				errs = append(errs, rerr)
 			}
-			if rerr := p.closeResponseReader(); rerr != nil {
+			if rerr := p.AbortReceive(); rerr != nil {
 				errs = append(errs, rerr)
 			}
 			p.closeErr = fmt.Errorf("role process close: cleanup incomplete: %w", errors.Join(errs...))
@@ -524,12 +509,12 @@ func (p *roleProcess) Close() error {
 // their errors are joined. It never calls Kill, Wait, CloseOwnership,
 // or signals the child. Detach is nil-safe and idempotent: repeated
 // calls return the cached result.
-func (p *roleProcess) Detach() error {
+func (p *Process) Detach() error {
 	if p == nil {
 		return nil
 	}
-	if p.role != roleSupervisor {
-		return fmt.Errorf("role process detach: only %q may detach, process role is %q", roleSupervisor, p.role)
+	if p.role != Supervisor {
+		return fmt.Errorf("role process detach: only %q may detach, process role is %q", Supervisor, p.role)
 	}
 	p.closeOnce.Do(func() {
 		defer close(p.closeDone)
@@ -559,3 +544,6 @@ func (p *roleProcess) Detach() error {
 	<-p.closeDone
 	return p.closeErr
 }
+
+// PID returns the child's process id, or -1 once Detach released it.
+func (p *Process) PID() int { return p.cmd.Process.Pid }

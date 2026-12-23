@@ -9,6 +9,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -45,7 +46,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 		piExecutable:     bgtest.FakePi(t),
 	}
 
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 

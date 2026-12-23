@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -66,7 +67,7 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 	// host exists. The guard is a build-tagged constant; the check is
 	// free on platforms that support role processes.
 	if !workerHostPlatformSupported {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusUnavailable, Error: fmt.Sprintf("start worker host: %v", errRoleProcessUnsupported)}
+		return pi.WorkerResult{Model: req.Model, Status: pi.StatusUnavailable, Error: fmt.Sprintf("start worker host: %v", roleproc.ErrUnsupported)}
 	}
 	if req.Model == "" {
 		return pi.WorkerResult{Status: pi.StatusFailed, Error: "model is required"}
@@ -134,10 +135,10 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 	// receive, so a request larger than the private frame limit is
 	// rejected here, before any child exists. No host may be spawned for
 	// a request the frame protocol could never deliver.
-	if len(payload) > privateFrameLimit {
+	if len(payload) > roleproc.FrameLimit {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf(
 			"encode worker host request: request payload is %d bytes, exceeding the private frame limit of %d bytes",
-			len(payload), privateFrameLimit)}
+			len(payload), roleproc.FrameLimit)}
 	}
 	return a.execute(ctx, req, payload)
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // startExchangeWithPrepare runs receiveSupervisorStartWithPrepare over the
@@ -38,7 +39,7 @@ func TestSupervisorStartExchangeInvalidRequestPayloadRejectsOnce(t *testing.T) {
 
 	// One frame that is JSON but not a valid start request: the missing
 	// schemaVersion fails the strict decode before any preparation.
-	if err := writeFrame(fx.requestWriter, []byte(`{}`), privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(fx.requestWriter, []byte(`{}`), roleproc.FrameLimit); err != nil {
 		t.Fatalf("write invalid request frame: %v", err)
 	}
 
@@ -65,10 +66,10 @@ func TestSupervisorStartExchangeInvalidRequestPayloadRejectsOnce(t *testing.T) {
 	// The child request reader and response writer were closed on return,
 	// the one rejection frame is followed by clean EOF, and the parent
 	// ends remain caller-owned.
-	if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+	if fx.pipes.Request != nil || fx.pipes.Response != nil {
 		t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 	}
-	if _, err := readFrame(fx.responseReader, privateFrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the rejection frame returned %v, want EOF: exactly one reply frame", err)
 	}
 	if err := fx.requestWriter.Close(); err != nil {
@@ -120,10 +121,10 @@ func TestSupervisorStartExchangePrepareNilWithErrorRejectsCleanly(t *testing.T) 
 	// The child request reader and response writer were closed on return,
 	// the one rejection frame is followed by clean EOF, and the parent
 	// ends remain caller-owned.
-	if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+	if fx.pipes.Request != nil || fx.pipes.Response != nil {
 		t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 	}
-	if _, err := readFrame(fx.responseReader, privateFrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the rejection frame returned %v, want EOF: exactly one reply frame", err)
 	}
 	if err := fx.requestWriter.Close(); err != nil {
@@ -199,10 +200,10 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 	// The child request reader and response writer were closed on return,
 	// the one rejection frame is followed by clean EOF, and the parent
 	// ends remain caller-owned.
-	if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+	if fx.pipes.Request != nil || fx.pipes.Response != nil {
 		t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 	}
-	if _, err := readFrame(fx.responseReader, privateFrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the rejection frame returned %v, want EOF: exactly one reply frame", err)
 	}
 	if err := fx.requestWriter.Close(); err != nil {
@@ -296,10 +297,10 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 	// The child request reader and response writer were closed on return,
 	// the one rejection frame is followed by clean EOF, and the parent
 	// ends remain caller-owned.
-	if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+	if fx.pipes.Request != nil || fx.pipes.Response != nil {
 		t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 	}
-	if _, err := readFrame(fx.responseReader, privateFrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the rejection frame returned %v, want EOF: exactly one reply frame", err)
 	}
 	if err := fx.requestWriter.Close(); err != nil {
@@ -333,7 +334,7 @@ func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparati
 func TestSupervisorStartExchangeRejectionWriteFailurePreservesOriginalCause(t *testing.T) {
 	t.Run("decode failure", func(t *testing.T) {
 		fx := newStartExchangeFixture(t)
-		if err := writeFrame(fx.requestWriter, []byte(`{}`), privateFrameLimit); err != nil {
+		if err := roleproc.WriteFrame(fx.requestWriter, []byte(`{}`), roleproc.FrameLimit); err != nil {
 			t.Fatalf("write invalid request frame: %v", err)
 		}
 		// Close the starter response read end before the exchange starts:
@@ -356,7 +357,7 @@ func TestSupervisorStartExchangeRejectionWriteFailurePreservesOriginalCause(t *t
 		if out.result.accepted || out.result.preparation != nil {
 			t.Fatalf("rejection write failure returned a schedulable result: accepted=%v preparation=%v", out.result.accepted, out.result.preparation)
 		}
-		if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+		if fx.pipes.Request != nil || fx.pipes.Response != nil {
 			t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 		}
 		if err := fx.requestWriter.Close(); err != nil {
@@ -390,7 +391,7 @@ func TestSupervisorStartExchangeRejectionWriteFailurePreservesOriginalCause(t *t
 		if out.result.accepted || out.result.preparation != nil {
 			t.Fatalf("rejection write failure returned a schedulable result: accepted=%v preparation=%v", out.result.accepted, out.result.preparation)
 		}
-		if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+		if fx.pipes.Request != nil || fx.pipes.Response != nil {
 			t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 		}
 		if err := fx.requestWriter.Close(); err != nil {

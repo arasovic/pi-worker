@@ -3,15 +3,14 @@
 package background
 
 import (
-	"errors"
 	"os"
 	"runtime"
 	"testing"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/shirou/gopsutil/v4/process"
-	"golang.org/x/sys/unix"
 )
 
 // Worker-host child-mode environment variables. TestMain reads them to
@@ -85,7 +84,7 @@ func countStrings(values []string, want string) int {
 // never races the handler's own pipes close on a failing-test path.
 // Cleanup closes every end the handler has not already closed.
 type workerHostFixture struct {
-	pipes           *childRolePipes
+	pipes           *roleproc.Child
 	requestWriter   *os.File // parent -> host request pipe write end
 	responseReader  *os.File // host -> parent response pipe read end
 	ownershipWriter *os.File // parent -> host ownership pipe write end
@@ -115,10 +114,10 @@ func newWorkerHostFixture(t *testing.T) *workerHostFixture {
 		t.Fatalf("create ownership pipe: %v", err)
 	}
 	fx := &workerHostFixture{
-		pipes: &childRolePipes{
-			requestReader:   requestReader,
-			responseWriter:  responseWriter,
-			ownershipReader: ownershipReader,
+		pipes: &roleproc.Child{
+			Request:   requestReader,
+			Response:  responseWriter,
+			Ownership: ownershipReader,
 		},
 		requestWriter:   requestWriter,
 		responseReader:  responseReader,
@@ -149,14 +148,14 @@ func (fx *workerHostFixture) close() {
 		}
 	}
 	if fx.pipes != nil {
-		if fx.pipes.requestReader != nil {
-			fx.pipes.requestReader.Close()
+		if fx.pipes.Request != nil {
+			fx.pipes.Request.Close()
 		}
-		if fx.pipes.responseWriter != nil {
-			fx.pipes.responseWriter.Close()
+		if fx.pipes.Response != nil {
+			fx.pipes.Response.Close()
 		}
-		if fx.pipes.ownershipReader != nil {
-			fx.pipes.ownershipReader.Close()
+		if fx.pipes.Ownership != nil {
+			fx.pipes.Ownership.Close()
 		}
 	}
 	if fx.requestWriter != nil {
@@ -214,7 +213,7 @@ func sendWorkerHostRequest(t *testing.T, fx *workerHostFixture, req workerHostRe
 	if err != nil {
 		t.Fatalf("encode worker host request: %v", err)
 	}
-	if err := writeFrame(fx.requestWriter, payload, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(fx.requestWriter, payload, roleproc.FrameLimit); err != nil {
 		t.Fatalf("write worker host request frame: %v", err)
 	}
 }
@@ -226,7 +225,7 @@ func readWorkerHostFrame(t *testing.T, fx *workerHostFixture) workerHostResponse
 	if err := fx.responseReader.SetReadDeadline(time.Now().Add(workerHostFixtureReadBound)); err != nil {
 		t.Fatalf("set response read deadline: %v", err)
 	}
-	payload, err := readFrame(fx.responseReader, privateFrameLimit)
+	payload, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit)
 	if err != nil {
 		t.Fatalf("read worker host response frame: %v", err)
 	}
@@ -273,24 +272,4 @@ func requireNoWorkerHostLeak(t *testing.T, fdsBefore, gosBefore int) {
 			t.Fatalf("fd growth across worker host exchange: before %d, after %d", fdsBefore, after)
 		}
 	}
-}
-
-// countWorkerHostStart wraps startRoleProcess so tests observe the exact
-// spawned worker-host child and PID, mirroring captureHandoffStart.
-func countWorkerHostStart(t *testing.T, proc **roleProcess, pid *int) {
-	t.Helper()
-	*proc = nil
-	*pid = 0
-	t.Cleanup(func() {
-		p := *proc
-		if p == nil || p.cmd.ProcessState != nil {
-			return
-		}
-		if err := unix.Kill(*pid, unix.SIGKILL); err != nil && !errors.Is(err, unix.ESRCH) {
-			t.Errorf("cleanup kill worker host %d: %v", *pid, err)
-		}
-		if _, err := unix.Wait4(*pid, nil, 0, nil); err != nil && !errors.Is(err, unix.ECHILD) {
-			t.Errorf("cleanup reap worker host %d: %v", *pid, err)
-		}
-	})
 }

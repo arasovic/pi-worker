@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -54,7 +55,7 @@ func TestWorkerHostAdapterUnsupportedPlatformOrder(t *testing.T) {
 				if result.Model != req.Model {
 					t.Fatalf("result model = %q, want %q", result.Model, req.Model)
 				}
-				want := "start worker host: " + errRoleProcessUnsupported.Error()
+				want := "start worker host: " + roleproc.ErrUnsupported.Error()
 				if result.Error != want {
 					t.Fatalf("result error = %q, want the existing unsupported role-process result %q", result.Error, want)
 				}

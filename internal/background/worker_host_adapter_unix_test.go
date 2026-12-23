@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 	"golang.org/x/sys/unix"
@@ -133,7 +134,7 @@ func TestWorkerHostAdapterOversizedRequestRejectedBeforeSpawn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	req := adapterWorkerRequest(t.TempDir())
-	req.Prompt = strings.Repeat("p", privateFrameLimit+1)
+	req.Prompt = strings.Repeat("p", roleproc.FrameLimit+1)
 	result := a.Run(ctx, req)
 	if result.Status != pi.StatusFailed {
 		t.Fatalf("result = %+v, want failed", result)

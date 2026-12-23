@@ -1,34 +1,23 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"bytes"
 	"context"
 	"io"
-	"os"
 	"testing"
 	"time"
 )
 
-// testExe resolves the running binary path for process-spawning tests.
-func testExe(t *testing.T) string {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatalf("os.Executable: %v", err)
-	}
-	return exe
-}
-
 // TestRoleProcessValidationErrors ensures empty executable and invalid role
 // fail before any process or pipe is created.
 func TestRoleProcessValidationErrors(t *testing.T) {
-	_, err := startRoleProcess("", roleSupervisor)
+	_, err := Start("", Supervisor)
 	if err == nil {
 		t.Fatal("expected error for empty executable")
 	}
-	_, err = startRoleProcess(testExe(t), role("bogus"))
+	_, err = Start(testExe(t), Role("bogus"))
 	if err == nil {
 		t.Fatal("expected error for invalid role")
 	}
@@ -45,17 +34,20 @@ func TestRoleProcessSupervisorEcho(t *testing.T) {
 	canary[0] = 0    // contains NUL
 	canary[1] = '\n' // contains newline
 
-	p, err := startRoleProcess(exe, roleSupervisor)
+	p, err := Start(exe, Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
-	if got := p.cmd.Args; len(got) != 2 || got[0] != exe || got[1] != string(roleSupervisor) {
-		t.Fatalf("cmd.Args = %q, want [%q, %q]", got, exe, roleSupervisor)
+	if got := p.cmd.Args; len(got) != 2 || got[0] != exe || got[1] != string(Supervisor) {
+		t.Fatalf("cmd.Args = %q, want [%q, %q]", got, exe, Supervisor)
 	}
 	if p.cmd.Env != nil {
-		t.Fatalf("cmd.Env = %v, want nil", p.cmd.Env)
+		t.Fatalf("cmd.Env = %v, want nil: the child inherits the parent environment untouched", p.cmd.Env)
+	}
+	if p.cmd.Stdout != nil || p.cmd.Stderr != nil {
+		t.Fatalf("child stdout/stderr are connected: %v/%v, want the null device", p.cmd.Stdout, p.cmd.Stderr)
 	}
 
 	const nCanaries = 5
@@ -171,7 +163,7 @@ func TestRoleProcessRoundTripLargePayload(t *testing.T) {
 		payload[i] = byte(i & 0xff)
 	}
 
-	p, err := startRoleProcess(testExe(t), roleSupervisor)
+	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}

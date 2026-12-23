@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"golang.org/x/sys/unix"
@@ -95,16 +96,14 @@ func waitHandoffSpawn(t *testing.T, spawned <-chan struct{}) {
 // a child the handoff released (Detach never waits and never kills): it
 // polls Wait4 for a bounded time and kills the still-running exact PID
 // only when the test already failed, so assertion failures cannot leak
-// the child. A child Close already killed and reaped has a non-nil
-// ProcessState and is skipped.
-func captureHandoffStart(t *testing.T, proc **roleProcess, pid *int) (supervisorStartProcessFunc, <-chan struct{}) {
+// the child.
+func captureHandoffStart(t *testing.T, proc **roleproc.Process, pid *int) (supervisorStartProcessFunc, <-chan struct{}) {
 	t.Helper()
 	*proc = nil
 	*pid = 0
 	spawned := make(chan struct{}, 1)
 	t.Cleanup(func() {
-		p := *proc
-		if p == nil || p.cmd.ProcessState != nil {
+		if *proc == nil {
 			return
 		}
 		var status unix.WaitStatus
@@ -129,13 +128,13 @@ func captureHandoffStart(t *testing.T, proc **roleProcess, pid *int) (supervisor
 			}
 		}
 	})
-	return func(executable string, r role) (*roleProcess, error) {
-		p, err := startRoleProcess(executable, r)
+	return func(executable string, r roleproc.Role) (supervisorChild, error) {
+		p, err := roleproc.Start(executable, r)
 		if err != nil {
 			return nil, err
 		}
 		*proc = p
-		*pid = p.cmd.Process.Pid
+		*pid = p.PID()
 		spawned <- struct{}{}
 		return p, nil
 	}, spawned
@@ -238,26 +237,42 @@ func writeRoleProcessReadThenExitScript(t *testing.T) string {
 	return script
 }
 
-// sabotageSupervisorStartCloseRequest installs the private close-request
-// probe so the handoff's CloseRequest fails right after its Send
-// succeeded: the probe pre-closes the parent request writer behind
-// CloseRequest's back, producing the write-success/close-failure case no
-// concrete production seam can create. The probe fires synchronously
-// only after the child was spawned and the frame was sent, so the
-// captured process is always set when it runs.
-func sabotageSupervisorStartCloseRequest(t *testing.T, proc **roleProcess) {
-	t.Helper()
-	supervisorStartCloseRequestProbe = func() {
-		p := *proc
-		if p == nil {
-			t.Error("close request probe fired before the process was spawned")
-			return
-		}
-		if err := p.requestWriter.Close(); err != nil {
-			t.Errorf("preclose request writer behind CloseRequest: %v", err)
-		}
+// failingChild is a role child whose pipe closes fail the way a real one
+// reports them: CloseRequest fails, and so does the Detach that repeats it.
+type failingChild struct {
+	supervisorChild
+	closeRequestErr error
+	detachErr       error
+}
+
+func (c failingChild) CloseRequest() error {
+	return errors.Join(c.supervisorChild.CloseRequest(), c.closeRequestErr)
+}
+
+func (c failingChild) Detach() error {
+	err := errors.Join(c.detachErr, c.supervisorChild.Detach())
+	if err == nil {
+		return nil
 	}
-	t.Cleanup(func() { supervisorStartCloseRequestProbe = nil })
+	return fmt.Errorf("role process detach: %w", err)
+}
+
+// failChild wraps start so the spawned child fails as configured.
+func failChild(start supervisorStartProcessFunc, failure failingChild) supervisorStartProcessFunc {
+	return func(executable string, r roleproc.Role) (supervisorChild, error) {
+		p, err := start(executable, r)
+		if err != nil {
+			return nil, err
+		}
+		failure.supervisorChild = p
+		return failure, nil
+	}
+}
+
+// failCloseRequest makes the child's request writer fail to close.
+func failCloseRequest(start supervisorStartProcessFunc) supervisorStartProcessFunc {
+	err := fmt.Errorf("close role process request writer: %w", os.ErrClosed)
+	return failChild(start, failingChild{closeRequestErr: err, detachErr: err})
 }
 
 // TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor runs one full
@@ -273,7 +288,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	exe := testExe(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -349,31 +364,9 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 		}
 	}
 
-	// No payload appears in argv, environment, or stdio: the child was
-	// started with only the hidden role token in argv, inherits the
-	// environment untouched, and never receives stdout or stderr.
-	if got := proc.cmd.Args; len(got) != 2 || got[0] != exe || got[1] != string(roleSupervisor) {
-		t.Fatalf("cmd.Args = %q, want [%q, %q]", got, exe, roleSupervisor)
-	}
-	if proc.cmd.Env != nil {
-		t.Fatalf("cmd.Env = %v, want nil: the child inherits the parent environment untouched", proc.cmd.Env)
-	}
-	if len(proc.cmd.ExtraFiles) != 2 {
-		t.Fatalf("ExtraFiles length = %d, want 2 (request reader, response writer)", len(proc.cmd.ExtraFiles))
-	}
-	if proc.cmd.Stdout != nil || proc.cmd.Stderr != nil {
-		t.Fatalf("child stdout/stderr are connected: %v/%v, want the null device", proc.cmd.Stdout, proc.cmd.Stderr)
-	}
-
 	// The accepted supervisor was detached: the os.Process handle is
-	// released, Detach never waited, and both parent pipe ends are
-	// closed.
+	// released.
 	assertRoleProcessReleased(t, proc)
-	if proc.cmd.ProcessState != nil {
-		t.Fatal("cmd.ProcessState set: Detach must not call Wait")
-	}
-	assertRoleFileClosed(t, proc.requestWriter, "request writer")
-	assertRoleFileClosed(t, proc.responseReader, "response reader")
 
 	// The exact child PID is still alive right after the handoff, and it
 	// exits voluntarily (code 0) once its bounded hold expires — the
@@ -401,7 +394,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
 		t.Fatalf("write occupied run dir entry: %v", err)
 	}
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -460,7 +453,7 @@ func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
 func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
 	// No exchange env: the spawned child keeps its echo-loop behavior.
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -503,7 +496,7 @@ func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
 func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	t.Setenv(supervisorHandoffBindMismatchChildEnv, "30s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -589,7 +582,7 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	t.Setenv(supervisorHandoffPartialFrameChildEnv, "30s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -646,7 +639,7 @@ func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 func TestStartSupervisorHandoffEarlyExitClosesChild(t *testing.T) {
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	exe := writeRoleProcessQuickExitScript(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -677,7 +670,7 @@ func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	req.tasks[0].Prompt = strings.Repeat("π", 1<<20) // 1 MiB: beyond any pipe buffer
 	exe := writeRoleProcessSleepScript(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, spawned := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -716,7 +709,7 @@ func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
 func TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps(t *testing.T) {
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	exe := writeRoleProcessSleepScript(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, spawned := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -754,7 +747,7 @@ func TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps(t *testing.T) 
 func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
 	exe := writeRoleProcessSleepScript(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	fdsBefore := bgtest.CountFDs()
@@ -783,7 +776,7 @@ func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
 // is created: the process starter is never consulted.
 func TestStartSupervisorHandoffCanceledContextNeverStarts(t *testing.T) {
 	calls := 0
-	start := func(string, role) (*roleProcess, error) {
+	start := func(string, roleproc.Role) (supervisorChild, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
@@ -808,7 +801,7 @@ func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
 	req := validStartRequest()
 	req.runID = "bogus"
 	calls := 0
-	start := func(string, role) (*roleProcess, error) {
+	start := func(string, roleproc.Role) (supervisorChild, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
@@ -832,7 +825,7 @@ func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
 // failed process start reports the failure with accepted=false.
 func TestStartSupervisorHandoffStartFailureReportsError(t *testing.T) {
 	injected := errors.New("injected start failure")
-	start := func(string, role) (*roleProcess, error) {
+	start := func(string, roleproc.Role) (supervisorChild, error) {
 		return nil, injected
 	}
 
@@ -848,29 +841,18 @@ func TestStartSupervisorHandoffStartFailureReportsError(t *testing.T) {
 	}
 }
 
-// TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor
-// sabotages the parent request writer exactly at the after-bind
-// linearization point, so Detach records a close diagnostic. The handoff
+// TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor makes
+// Detach report a close diagnostic. The handoff
 // must still report accepted=true with the accepted snapshot and the
 // diagnostic, release the process handle, and never kill or roll back the
 // accepted supervisor.
 func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, _, _ := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	supervisorStartCancelProbe = func(phase supervisorStartCancelPhase) {
-		if phase == supervisorStartCancelAfterBind {
-			// Pre-close the parent response reader behind Detach's back:
-			// the request writer was already closed by the handshake, so
-			// this is the one close Detach must still perform.
-			if err := (*proc).responseReader.Close(); err != nil {
-				t.Errorf("preclose response reader: %v", err)
-			}
-		}
-	}
-	defer func() { supervisorStartCancelProbe = nil }()
+	start = failChild(start, failingChild{detachErr: fmt.Errorf("close role process response reader: %w", os.ErrClosed)})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -908,16 +890,16 @@ func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testin
 // context check and the process start.
 func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
 	req := validStartRequest()
-	req.tasks[0].Prompt = strings.Repeat("x", privateFrameLimit) // encoded JSON exceeds the limit
+	req.tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit) // encoded JSON exceeds the limit
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized request: %v", err)
 	}
-	if len(payload) <= privateFrameLimit {
-		t.Fatalf("oversized fixture encodes to %d bytes, want more than the %d byte limit", len(payload), privateFrameLimit)
+	if len(payload) <= roleproc.FrameLimit {
+		t.Fatalf("oversized fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
 	}
 	calls := 0
-	start := func(string, role) (*roleProcess, error) {
+	start := func(string, roleproc.Role) (supervisorChild, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
@@ -966,18 +948,18 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode probe request: %v", err)
 	}
-	deficit := privateFrameLimit + 16 - len(base)
+	deficit := roleproc.FrameLimit + 16 - len(base)
 	contentLen := 1 + (deficit/4)*3
 	req.tasks[0].Data[0].Content = bytes.Repeat([]byte("d"), contentLen)
 	payload, err := encodeSupervisorStartRequest(req)
 	if err != nil {
 		t.Fatalf("encode oversized data request: %v", err)
 	}
-	if len(payload) <= privateFrameLimit {
-		t.Fatalf("oversized data fixture encodes to %d bytes, want more than the %d byte limit", len(payload), privateFrameLimit)
+	if len(payload) <= roleproc.FrameLimit {
+		t.Fatalf("oversized data fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
 	}
 	calls := 0
-	start := func(string, role) (*roleProcess, error) {
+	start := func(string, roleproc.Role) (supervisorChild, error) {
 		calls++
 		return nil, errors.New("process starter must not be consulted")
 	}
@@ -1018,10 +1000,10 @@ func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
 func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, _, _ := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	sabotageSupervisorStartCloseRequest(t, &proc)
+	start = failCloseRequest(start)
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
 
@@ -1071,10 +1053,10 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T
 	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
 		t.Fatalf("write occupied run dir entry: %v", err)
 	}
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	sabotageSupervisorStartCloseRequest(t, &proc)
+	start = failCloseRequest(start)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -1113,10 +1095,10 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T
 func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsReadFailure(t *testing.T) {
 	req := validStartRequest()
 	exe := writeRoleProcessReadThenExitScript(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	sabotageSupervisorStartCloseRequest(t, &proc)
+	start = failCloseRequest(start)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -1144,10 +1126,10 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsReadFailure(t *testing
 // must be closed and reaped.
 func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsDecodeFailure(t *testing.T) {
 	req, _, _ := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	sabotageSupervisorStartCloseRequest(t, &proc)
+	start = failCloseRequest(start)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -1178,10 +1160,10 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsDecodeFailure(t *testi
 func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, backgroundRoot, _ := exchangeStartRequest(t)
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
-	sabotageSupervisorStartCloseRequest(t, &proc)
+	start = failCloseRequest(start)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	supervisorStartCancelProbe = func(phase supervisorStartCancelPhase) {

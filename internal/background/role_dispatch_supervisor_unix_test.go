@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // supervisorDispatchSignalChildEnv is the environment variable that
@@ -36,7 +37,7 @@ func TestDispatchSupervisorRoleWithoutRolePipes(t *testing.T) {
 	var stderr strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bgtest.PiWorker(t), string(roleSupervisor))
+	cmd := exec.CommandContext(ctx, bgtest.PiWorker(t), string(roleproc.Supervisor))
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 
@@ -44,15 +45,15 @@ func TestDispatchSupervisorRoleWithoutRolePipes(t *testing.T) {
 	if !errors.As(err, &exitErr) {
 		t.Fatalf("child error = %v, want a failure exit status; stderr:\n%s", err, stderr.String())
 	}
-	if got := exitErr.ExitCode(); got != roleExitPipesUnavailable {
+	if got := exitErr.ExitCode(); got != roleproc.ExitPipesUnavailable {
 		t.Fatalf("child exit code = %d, want %d (roleExitPipesUnavailable); stderr:\n%s",
-			got, roleExitPipesUnavailable, stderr.String())
+			got, roleproc.ExitPipesUnavailable, stderr.String())
 	}
 	if text := stderr.String(); strings.Contains(text, "is not dispatched yet") {
 		t.Fatalf("child still refuses the supervisor token; stderr:\n%s", text)
 	}
-	if text := stderr.String(); !strings.Contains(text, string(roleSupervisor)) {
-		t.Fatalf("child reported no %s diagnostic; stderr:\n%s", roleSupervisor, text)
+	if text := stderr.String(); !strings.Contains(text, string(roleproc.Supervisor)) {
+		t.Fatalf("child reported no %s diagnostic; stderr:\n%s", roleproc.Supervisor, text)
 	}
 }
 
@@ -69,7 +70,7 @@ func TestDispatchSupervisorRoleWithoutRolePipes(t *testing.T) {
 // instead of the role exit code.
 func TestDispatchSupervisorRoleSurvivesSignalDuringExchange(t *testing.T) {
 	t.Setenv(supervisorDispatchSignalChildEnv, "1")
-	p, err := startRoleProcess(testExe(t), roleSupervisor)
+	p, err := roleproc.Start(testExe(t), roleproc.Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -78,12 +79,12 @@ func TestDispatchSupervisorRoleSurvivesSignalDuringExchange(t *testing.T) {
 	waitErr := p.Wait()
 	var exitErr *exec.ExitError
 	if !errors.As(waitErr, &exitErr) {
-		t.Fatalf("child Wait = %v, want *exec.ExitError(%d)", waitErr, roleExitExchangeFailed)
+		t.Fatalf("child Wait = %v, want *exec.ExitError(%d)", waitErr, roleproc.ExitExchangeFailed)
 	}
 	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {
 		t.Fatalf("child died by signal %v during the exchange, want a voluntary exit; the interception must be installed before receiveSupervisorStart", status.Signal())
 	}
-	if got := exitErr.ExitCode(); got != roleExitExchangeFailed {
-		t.Fatalf("child exit code = %d, want %d (roleExitExchangeFailed)", got, roleExitExchangeFailed)
+	if got := exitErr.ExitCode(); got != roleproc.ExitExchangeFailed {
+		t.Fatalf("child exit code = %d, want %d (roleExitExchangeFailed)", got, roleproc.ExitExchangeFailed)
 	}
 }

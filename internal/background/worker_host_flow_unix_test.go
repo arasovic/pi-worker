@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -116,7 +117,7 @@ const supervisorDriverExitCode = 75
 // execution through the production adapter, releases the lease, records
 // every step as a durable JSON-lines event, holds for the bounded hold,
 // and exits 0. It never returns.
-func runSupervisorWorkerDriver(pipes *childRolePipes, outcomePath, hold string) {
+func runSupervisorWorkerDriver(pipes *roleproc.Child, outcomePath, hold string) {
 	exitErr := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, "supervisor driver: "+format+"\n", args...)
 		os.Exit(supervisorDriverExitCode)
@@ -225,7 +226,7 @@ func TestWorkerHostFlowStarterExitAllowsExecutionToComplete(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var supervisorPID int
 	start, _ := captureHandoffStart(t, &proc, &supervisorPID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -332,7 +333,7 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	t.Setenv("FAKEPI_PIDFILE", piPIDPath)
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", descendantPIDPath)
 
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var supervisorPID int
 	start, _ := captureHandoffStart(t, &proc, &supervisorPID)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

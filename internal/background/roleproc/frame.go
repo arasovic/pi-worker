@@ -1,4 +1,4 @@
-package background
+package roleproc
 
 import (
 	"encoding/binary"
@@ -8,16 +8,9 @@ import (
 	"math"
 )
 
-const privateFrameLimit = 64 << 20 // 64 MiB
+const FrameLimit = 64 << 20 // 64 MiB
 
-var errPrivateFrameTooLarge = errors.New("frame payload exceeds limit")
-
-// ErrStartRequestTooLarge reports a background start request whose
-// encoded prompts and --data files exceed privateFrameLimit, so the
-// request can never be framed to the supervisor. It is a usage error: the
-// caller can shrink the input or run in the foreground, which has no such
-// limit.
-var ErrStartRequestTooLarge = errors.New("background start request too large")
+var ErrFrameTooLarge = errors.New("frame payload exceeds limit")
 
 // writeFrame encodes a single frame to w as a big-endian uint32 length prefix
 // followed by the raw payload bytes. The caller must supply a positive limit;
@@ -25,7 +18,7 @@ var ErrStartRequestTooLarge = errors.New("background start request too large")
 // the exact limit itself is valid. Returns nil on success,
 // errPrivateFrameTooLarge when too large, or an I/O error. Writer may not be
 // nil.
-func writeFrame(w io.Writer, payload []byte, limit int) error {
+func WriteFrame(w io.Writer, payload []byte, limit int) error {
 	if w == nil {
 		return fmt.Errorf("writer must not be nil")
 	}
@@ -34,11 +27,11 @@ func writeFrame(w io.Writer, payload []byte, limit int) error {
 	}
 	n := len(payload)
 	if n > limit {
-		return errPrivateFrameTooLarge
+		return ErrFrameTooLarge
 	}
 	if uint64(n) > math.MaxUint32 {
 		// uint32 length prefix cannot represent the payload size.
-		return errPrivateFrameTooLarge
+		return ErrFrameTooLarge
 	}
 	lenBytes := make([]byte, 4)
 	binary.BigEndian.PutUint32(lenBytes, uint32(n))
@@ -80,7 +73,7 @@ func writeFrame(w io.Writer, payload []byte, limit int) error {
 // above it is rejected before allocation; the exact limit itself is valid.
 // Returns nil on success for an empty payload, or an I/O error. Reader may not
 // be nil.
-func readFrame(r io.Reader, limit int) ([]byte, error) {
+func ReadFrame(r io.Reader, limit int) ([]byte, error) {
 	if r == nil {
 		return nil, fmt.Errorf("reader must not be nil")
 	}
@@ -101,7 +94,7 @@ func readFrame(r io.Reader, limit int) ([]byte, error) {
 	}
 	announcedLen := binary.BigEndian.Uint32(prefix[:])
 	if uint64(announcedLen) > uint64(limit) {
-		return nil, errPrivateFrameTooLarge
+		return nil, ErrFrameTooLarge
 	}
 	switch announcedLen {
 	case 0:

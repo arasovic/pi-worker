@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 // reaping via a zero-signal check.  SIGKILL causes ProcessState.Exited() to
 // report false, so we reject by signalling pid 0 and checking for
 // os.ErrProcessDone rather than examining Exited().
-func assertRoleProcessReaped(t *testing.T, p *roleProcess) {
+func assertRoleProcessReaped(t *testing.T, p *Process) {
 	t.Helper()
 	if p == nil {
 		t.Fatal("role process is nil")
@@ -57,7 +57,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 
 	t.Run("supervisor", func(t *testing.T) {
 		for i := 0; i < rounds/2; i++ {
-			p, err := startRoleProcess(nonexistent, roleSupervisor)
+			p, err := Start(nonexistent, Supervisor)
 			if p != nil {
 				t.Fatalf("round %d: expected nil process, got %v", i+1, p)
 			}
@@ -72,7 +72,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 
 	t.Run("workerHost", func(t *testing.T) {
 		for i := 0; i < rounds/2; i++ {
-			p, err := startRoleProcess(nonexistent, roleWorkerHost)
+			p, err := Start(nonexistent, WorkerHost)
 			if p != nil {
 				t.Fatalf("round %d: expected nil process, got %v", i+1, p)
 			}
@@ -92,7 +92,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 // attempted (which must fail with errPrivateFrameTooLarge), and the
 // process is cleanly torn down.  Wait confirms ProcessState exited.
 func TestRoleProcessOversized(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestRoleProcessOversized(t *testing.T) {
 
 	p.frameLimit = 8
 
-	if err := p.Send(make([]byte, 9)); err != errPrivateFrameTooLarge {
+	if err := p.Send(make([]byte, 9)); err != ErrFrameTooLarge {
 		t.Fatalf("Send(9): got %v, want errPrivateFrameTooLarge", err)
 	}
 
@@ -128,7 +128,7 @@ func TestRoleProcessOversized(t *testing.T) {
 // an *exec.ExitError with exit code 95, repeated Wait returns the same
 // error, and Close remains safe.
 func TestRoleProcessEarlyExit(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleSupervisor)
+	p, err := Start(testExe(t), Supervisor)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestRoleProcessEarlyExit(t *testing.T) {
 // cleanup demonstrates that Close kills the child before waiting for
 // sendMu release.
 func TestRoleProcessBlockedSendCleanup(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestRoleProcessBlockedSendCleanup(t *testing.T) {
 // cleanup demonstrates that killing and reaping the exact child closes
 // its fd4 and releases Receive's receiveMu before Close calls closeResponse.
 func TestRoleProcessBlockedReceiveCleanup(t *testing.T) {
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}

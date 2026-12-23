@@ -4,31 +4,67 @@ package background
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
-// waitRoleProcessExit waits up to bound for the role process to exit on
-// its own and fails the test when it does not. The caller's cleanup
-// kill is the only kill on the failure path; a passing test never
-// kills and never reaps early.
-func waitRoleProcessExit(t *testing.T, p *roleProcess, bound time.Duration) {
+// waitRoleProcessExit waits up to bound for the child to exit on its own and
+// returns its exit code. The cleanup kill is the only kill, and only a failing
+// test reaches it.
+func waitRoleProcessExit(t *testing.T, wait func() error, bound time.Duration) int {
 	t.Helper()
 	done := make(chan error, 1)
-	go func() { done <- p.Wait() }()
+	go func() { done <- wait() }()
 	select {
-	case <-done:
+	case err := <-done:
+		if err == nil {
+			return 0
+		}
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || !exit.Exited() {
+			t.Fatalf("Wait = %v, want a voluntary exit", err)
+		}
+		return exit.ExitCode()
 	case <-time.After(bound):
-		t.Fatalf("role process %d did not exit on its own within %s", p.cmd.Process.Pid, bound)
+		t.Fatalf("role child did not exit on its own within %s", bound)
+		return 0
 	}
-	if p.cmd.ProcessState == nil || !p.cmd.ProcessState.Exited() {
-		t.Fatalf("role process %d state = %v, want exited", p.cmd.Process.Pid, p.cmd.ProcessState)
+}
+
+// startRawHost starts a worker-host child over pipes the test holds itself,
+// so it can put anything on the request pipe.
+func startRawHost(t *testing.T) (cmd *exec.Cmd, request, ownership *os.File) {
+	t.Helper()
+	open := func() (*os.File, *os.File) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("create pipe: %v", err)
+		}
+		t.Cleanup(func() { r.Close(); w.Close() })
+		return r, w
 	}
+	requestReader, requestWriter := open()
+	responseReader, responseWriter := open()
+	ownershipReader, ownershipWriter := open()
+	_ = responseReader // held open and never read
+	cmd = exec.Command(testExe(t), string(roleproc.WorkerHost))
+	cmd.ExtraFiles = []*os.File{requestReader, responseWriter, ownershipReader}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start worker host: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	requestReader.Close()
+	responseWriter.Close()
+	ownershipReader.Close()
+	return cmd, requestWriter, ownershipWriter
 }
 
 // TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace is
@@ -65,7 +101,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	if capacity > 0 {
 		textSize = 2*capacity + 8<<10
 	}
-	if textSize > privateFrameLimit/4 {
+	if textSize > roleproc.FrameLimit/4 {
 		t.Fatalf("terminal payload size %d approaches the private frame limit", textSize)
 	}
 	big := strings.Repeat("x", textSize)
@@ -74,7 +110,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	bgtest.UseFakePi(t, bgtest.HappyPath(big))
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
+	p, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
@@ -109,11 +145,11 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	// The host must exit on its own within its child-side write grace:
 	// the pollable response descriptor's absolute write deadline fails
 	// the blocked write and the host returns.
-	waitRoleProcessExit(t, p, 20*time.Second)
+	code := waitRoleProcessExit(t, p.Wait, 20*time.Second)
 	// Exit code 71 is the execute-mode child's own receiveWorkerHost
 	// failure exit; a force-killed host would report a signal, never
 	// this voluntary code.
-	if code := p.cmd.ProcessState.ExitCode(); code != 71 {
+	if code != 71 {
 		t.Fatalf("host exit code = %d, want its own receiveWorkerHost failure exit 71 (not a kill)", code)
 	}
 }
@@ -135,11 +171,7 @@ func TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits(t *testing.T) {
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 	t.Setenv(workerHostExecuteEnv, "1")
 
-	p, err := startRoleProcess(testExe(t), roleWorkerHost)
-	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
-	}
-	t.Cleanup(func() { _ = p.Close() })
+	cmd, request, ownership := startRawHost(t)
 
 	// Announce a payload below the private frame limit but far beyond
 	// the pipe capacity and the bytes sent: the request read stays
@@ -151,18 +183,17 @@ func TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits(t *testing.T) {
 	for i := 4; i < len(partial); i++ {
 		partial[i] = 'p'
 	}
-	if _, err := p.requestWriter.Write(partial); err != nil {
+	if _, err := request.Write(partial); err != nil {
 		t.Fatalf("write partial request frame: %v", err)
 	}
 
 	// Close only ownership: the host must cancel the pending request
 	// read and exit on its own.
-	if err := p.CloseOwnership(); err != nil {
+	if err := ownership.Close(); err != nil {
 		t.Fatalf("close ownership writer: %v", err)
 	}
 
-	waitRoleProcessExit(t, p, 20*time.Second)
-	if code := p.cmd.ProcessState.ExitCode(); code != 0 {
+	if code := waitRoleProcessExit(t, cmd.Wait, 20*time.Second); code != 0 {
 		t.Fatalf("host exit code = %d, want voluntary exit 0 after the cancelled partial request", code)
 	}
 

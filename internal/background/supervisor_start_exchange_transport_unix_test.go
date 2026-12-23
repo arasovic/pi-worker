@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -61,7 +62,7 @@ func sendStartRequestAsync(t *testing.T, fx *startExchangeFixture, req superviso
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- writeFrame(fx.requestWriter, payload, privateFrameLimit)
+		done <- roleproc.WriteFrame(fx.requestWriter, payload, roleproc.FrameLimit)
 	}()
 	return done
 }
@@ -176,7 +177,7 @@ func TestSupervisorStartExchangeAcceptedReplyCloseDiagnosticPreservesAccepted(t 
 		if err != nil {
 			return nil, err
 		}
-		if err := fx.pipes.requestReader.Close(); err != nil {
+		if err := fx.pipes.Request.Close(); err != nil {
 			return nil, err
 		}
 		return prep, nil

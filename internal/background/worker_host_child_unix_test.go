@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
@@ -166,7 +167,7 @@ func TestWorkerHostChildMalformedRequestNeverLaunchesPi(t *testing.T) {
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
 	fx := newWorkerHostFixture(t)
-	if err := writeFrame(fx.requestWriter, []byte("this is not a worker host request"), privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(fx.requestWriter, []byte("this is not a worker host request"), roleproc.FrameLimit); err != nil {
 		t.Fatalf("write malformed frame: %v", err)
 	}
 	done := startWorkerHostChild(fx)
@@ -201,7 +202,7 @@ func TestWorkerHostChildOversizedRequestRejected(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath("never"))
 	fx := newWorkerHostFixture(t)
 	var prefix [4]byte
-	binary.BigEndian.PutUint32(prefix[:], uint32(privateFrameLimit)+1)
+	binary.BigEndian.PutUint32(prefix[:], uint32(roleproc.FrameLimit)+1)
 	if _, err := fx.requestWriter.Write(prefix[:]); err != nil {
 		t.Fatalf("write oversized length prefix: %v", err)
 	}
@@ -529,31 +530,16 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 // wiring test for the host-execute TestMain mode: a real spawned
 // roleWorkerHost child runs the production handler, receives the request
 // over the role pipes, forwards the process identity, sends the terminal
-// result, and exits voluntarily with code 0 — with no payload anywhere
-// in argv, environment, or stdio.
+// result, and exits voluntarily with code 0.
 func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
 	t.Setenv(workerHostExecuteEnv, "1")
 	bgtest.UseFakePi(t, bgtest.HappyPath("spawned answer"))
 
-	exe := testExe(t)
-	p, err := startRoleProcess(exe, roleWorkerHost)
+	p, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
 	if err != nil {
 		t.Fatalf("startRoleProcess: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
-
-	if got := p.cmd.Args; len(got) != 2 || got[0] != exe || got[1] != string(roleWorkerHost) {
-		t.Fatalf("cmd.Args = %q, want [%q, %q]: no payload may appear in argv", got, exe, roleWorkerHost)
-	}
-	if p.cmd.Env != nil {
-		t.Fatalf("cmd.Env = %v, want nil: the child inherits the parent environment untouched", p.cmd.Env)
-	}
-	if len(p.cmd.ExtraFiles) != 3 {
-		t.Fatalf("ExtraFiles length = %d, want 3 (request reader, response writer, ownership reader)", len(p.cmd.ExtraFiles))
-	}
-	if p.cmd.Stdout != nil || p.cmd.Stderr != nil {
-		t.Fatalf("child stdout/stderr are connected: %v/%v, want the null device", p.cmd.Stdout, p.cmd.Stderr)
-	}
 
 	req := validWorkerHostRequest()
 	req.workspace = t.TempDir()
@@ -601,8 +587,5 @@ func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
 	}
 	if err := p.Wait(); err != nil {
 		t.Fatalf("Wait: %v", err)
-	}
-	if p.cmd.ProcessState == nil || !p.cmd.ProcessState.Exited() || p.cmd.ProcessState.ExitCode() != 0 {
-		t.Fatalf("child state = %v, want voluntary exit code 0", p.cmd.ProcessState)
 	}
 }

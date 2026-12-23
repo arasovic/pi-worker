@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"golang.org/x/sys/unix"
@@ -67,7 +68,7 @@ type workerHostExchange struct {
 // the parent. Request EOF after the complete request does not cancel
 // anything; a request that never arrives intact is answered with one
 // terminal failure frame and no run.
-func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err error) {
+func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err error) {
 	if pipes == nil {
 		return workerHostExchange{}, fmt.Errorf("receive worker host: pipes must not be nil")
 	}
@@ -90,16 +91,16 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 	// goroutine outlives the exchange in any mode, no descriptor is
 	// closed while the watcher still polls it, and no expiry error is
 	// silently dropped.
-	ownershipFD := int(pipes.ownershipReader.Fd())
+	ownershipFD := int(pipes.Ownership.Fd())
 	// The expiry error is written by the watcher goroutine and read
 	// after the join below, so it cannot race the pipes close and is
 	// reported honestly instead of silently leaving the read pending.
 	var requestReadDeadlineErr error
 	expireRequestRead := func() {
-		if pipes.requestReader == nil {
+		if pipes.Request == nil {
 			return
 		}
-		if err := pipes.requestReader.SetReadDeadline(time.Now()); err != nil {
+		if err := pipes.Request.SetReadDeadline(time.Now()); err != nil {
 			requestReadDeadlineErr = fmt.Errorf("expire request read deadline after ownership loss: %w", err)
 		}
 	}
@@ -129,7 +130,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 	// any request arrived is answered with one terminal failure frame
 	// and no run. The read itself otherwise completes because the parent
 	// either delivers the whole request or dies (EOF).
-	payload, readErr := readFrame(pipes.requestReader, privateFrameLimit)
+	payload, readErr := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
 	if readErr != nil {
 		status := pi.StatusFailed
 		reason := fmt.Sprintf("read request frame: %v", readErr)
@@ -142,7 +143,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 		if encErr != nil {
 			return workerHostExchange{}, errors.Join(fmt.Errorf("receive worker host: %w", readErr), encErr)
 		}
-		if writeErr := writeWorkerHostResponse(pipes.responseWriter, terminalPayload); writeErr != nil {
+		if writeErr := writeWorkerHostResponse(pipes.Response, terminalPayload); writeErr != nil {
 			return workerHostExchange{}, errors.Join(
 				fmt.Errorf("receive worker host: %w", readErr),
 				fmt.Errorf("receive worker host: write terminal result frame: %w", writeErr))
@@ -160,7 +161,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 		if encErr != nil {
 			return workerHostExchange{}, errors.Join(decodeErr, encErr)
 		}
-		if writeErr := writeWorkerHostResponse(pipes.responseWriter, terminalPayload); writeErr != nil {
+		if writeErr := writeWorkerHostResponse(pipes.Response, terminalPayload); writeErr != nil {
 			return workerHostExchange{}, errors.Join(
 				decodeErr,
 				fmt.Errorf("receive worker host: write terminal result frame: %w", writeErr))
@@ -192,7 +193,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 			cancel()
 			return
 		}
-		if writeErr := writeWorkerHostResponse(pipes.responseWriter, frame); writeErr != nil {
+		if writeErr := writeWorkerHostResponse(pipes.Response, frame); writeErr != nil {
 			notifyErr = fmt.Errorf("write process-start notification: %w", writeErr)
 			cancel()
 		}
@@ -214,7 +215,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 			cancel()
 			return
 		}
-		if writeErr := writeWorkerHostResponse(pipes.responseWriter, frame); writeErr != nil {
+		if writeErr := writeWorkerHostResponse(pipes.Response, frame); writeErr != nil {
 			notifyErr = fmt.Errorf("write activity notification: %w", writeErr)
 			cancel()
 		}
@@ -271,7 +272,7 @@ func receiveWorkerHost(pipes *childRolePipes) (exchange workerHostExchange, err 
 	if encErr != nil {
 		return workerHostExchange{request: req, result: workerResult}, encErr
 	}
-	if writeErr := writeWorkerHostResponse(pipes.responseWriter, terminalPayload); writeErr != nil {
+	if writeErr := writeWorkerHostResponse(pipes.Response, terminalPayload); writeErr != nil {
 		return workerHostExchange{request: req, result: workerResult}, errors.Join(
 			fmt.Errorf("receive worker host: write terminal result frame: %w", writeErr),
 			notifyErr)
@@ -387,14 +388,14 @@ func writeWorkerHostResponse(w io.Writer, payload []byte) error {
 			return fmt.Errorf("set write deadline: %w", err)
 		}
 	}
-	return writeFrame(w, payload, privateFrameLimit)
+	return roleproc.WriteFrame(w, payload, roleproc.FrameLimit)
 }
 
 // workerHostStartProcess is the process-start seam of the adapter. It is
 // startRoleProcess in production; tests replace it to observe the exact
 // roleProcess the adapter spawns and to install a per-instance failing
 // kill on it, then restore the original in t.Cleanup.
-var workerHostStartProcess = startRoleProcess
+var workerHostStartProcess = roleproc.Start
 
 // execute launches one private same-binary worker-host child, sends the
 // encoded execution request, closes the request writer (request EOF does
@@ -407,7 +408,7 @@ var workerHostStartProcess = startRoleProcess
 // never waited out and never reported as a completed kill: the host may
 // still be running, and the result says so.
 func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, payload []byte) (result pi.WorkerResult) {
-	proc, startErr := workerHostStartProcess(a.executable, roleWorkerHost)
+	proc, startErr := workerHostStartProcess(a.executable, roleproc.WorkerHost)
 	if startErr != nil {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusUnavailable, Error: fmt.Sprintf("start worker host: %v", startErr)}
 	}
@@ -593,7 +594,7 @@ func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, p
 				// receiveMu, so the mutex variant would deadlock on the one
 				// goroutine this close must release. It is idempotent and
 				// safe alongside the deferred proc.Close.
-				_ = proc.closeResponseReader()
+				_ = proc.AbortReceive()
 				outcome = hostKillFailed
 			}
 			<-recvDone
@@ -674,7 +675,7 @@ func workerHostNoTerminalResult(model string, origin hostDrainOrigin, bound time
 // Wait goroutine always finishes. A failed Kill leaves the child
 // possibly running, so the host is reported unkilled immediately instead
 // of waited for.
-func reapWorkerHost(proc *roleProcess, bound time.Duration) hostExitOutcome {
+func reapWorkerHost(proc *roleproc.Process, bound time.Duration) hostExitOutcome {
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- proc.Wait() }()
 	select {

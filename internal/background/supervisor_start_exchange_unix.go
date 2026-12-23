@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // supervisorStartPrepareFunc is the concrete preparation function used by
@@ -46,7 +48,7 @@ type supervisorStartResult struct {
 // prepareSupervisorStart, and writes exactly one accepted or rejected
 // reply frame. It never waits for a second frame or starter EOF, and it
 // never reads again once the first request frame has been consumed.
-func receiveSupervisorStart(pipes *childRolePipes) (supervisorStartResult, error) {
+func receiveSupervisorStart(pipes *roleproc.Child) (supervisorStartResult, error) {
 	return receiveSupervisorStartWithPrepare(pipes, prepareSupervisorStart)
 }
 
@@ -54,7 +56,7 @@ func receiveSupervisorStart(pipes *childRolePipes) (supervisorStartResult, error
 // preparation function injected; production passes prepareSupervisorStart,
 // and tests substitute a concrete stub to exercise the otherwise
 // unreachable preparation-plus-error cleanup branch.
-func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisorStartPrepareFunc) (result supervisorStartResult, err error) {
+func receiveSupervisorStartWithPrepare(pipes *roleproc.Child, prepare supervisorStartPrepareFunc) (result supervisorStartResult, err error) {
 	// Every return closes both supervisor role transport ends. Named
 	// returns let a pipe-close failure join the returned error without
 	// disturbing an already-decided result: an accepted result keeps
@@ -72,13 +74,13 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 	// Read exactly one bounded request frame. There is no EOF or second
 	// frame loop: a single readFrame either yields the one request or
 	// fails, and the handshake answers either way.
-	payload, readErr := readFrame(pipes.requestReader, privateFrameLimit)
+	payload, readErr := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
 	if readErr != nil {
 		// The request never arrived intact. Answer the handshake with a
 		// best-effort rejection so a waiting starter still receives a
 		// complete reply, and report the transport failure.
 		wrapped := fmt.Errorf("receive supervisor start: read request frame: %w", readErr)
-		return supervisorStartResult{}, joinSupervisorStartErrors(wrapped, rejectSupervisorStart(pipes.responseWriter, wrapped))
+		return supervisorStartResult{}, joinSupervisorStartErrors(wrapped, rejectSupervisorStart(pipes.Response, wrapped))
 	}
 
 	// Decode one strict start request. A frame that is not a valid
@@ -88,7 +90,7 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 	// failure joins the decode cause instead of replacing it.
 	req, decodeErr := decodeSupervisorStartRequest(payload)
 	if decodeErr != nil {
-		if rejectErr := rejectSupervisorStart(pipes.responseWriter, decodeErr); rejectErr != nil {
+		if rejectErr := rejectSupervisorStart(pipes.Response, decodeErr); rejectErr != nil {
 			return supervisorStartResult{}, joinSupervisorStartErrors(decodeErr, rejectErr)
 		}
 		return supervisorStartResult{}, nil
@@ -102,7 +104,7 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 			// Nothing was persisted and nothing needs cleanup: a clean
 			// rejection. A rejection write failure joins the prepare
 			// cause instead of replacing it.
-			if rejectErr := rejectSupervisorStart(pipes.responseWriter, prepErr); rejectErr != nil {
+			if rejectErr := rejectSupervisorStart(pipes.Response, prepErr); rejectErr != nil {
 				return supervisorStartResult{}, joinSupervisorStartErrors(prepErr, rejectErr)
 			}
 			return supervisorStartResult{}, nil
@@ -124,7 +126,7 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 		// Reject with the full history; a rejection write failure joins
 		// under it instead of replacing it.
 		joined := joinSupervisorStartErrors(cleanupErrs...)
-		if rejectErr := rejectSupervisorStart(pipes.responseWriter, joined); rejectErr != nil {
+		if rejectErr := rejectSupervisorStart(pipes.Response, joined); rejectErr != nil {
 			return result, joinSupervisorStartErrors(joined, rejectErr)
 		}
 
@@ -142,7 +144,7 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 		// Production preparation never succeeds without a preparation;
 		// treat the contract violation as a rejection and report it.
 		violation := fmt.Errorf("receive supervisor start: prepare returned no preparation")
-		if rejectErr := rejectSupervisorStart(pipes.responseWriter, violation); rejectErr != nil {
+		if rejectErr := rejectSupervisorStart(pipes.Response, violation); rejectErr != nil {
 			return supervisorStartResult{}, joinSupervisorStartErrors(violation, rejectErr)
 		}
 		return supervisorStartResult{}, violation
@@ -154,7 +156,7 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 	acceptedPayload, encodeErr := encodeSupervisorStartAccepted(prep.snapshot)
 	if encodeErr != nil {
 		wrapped := fmt.Errorf("receive supervisor start: encode accepted reply frame: %w", encodeErr)
-		return failSupervisorStartAccepted(prep, pipes.responseWriter, wrapped, 0)
+		return failSupervisorStartAccepted(prep, pipes.Response, wrapped, 0)
 	}
 
 	// The counting writer records how many accepted-frame bytes the pipe
@@ -162,10 +164,10 @@ func receiveSupervisorStartWithPrepare(pipes *childRolePipes, prepare supervisor
 	// any accepted-frame byte, so a rejection may still be attempted —
 	// from a partial accepted frame, which must never be followed by a
 	// rejection.
-	counter := &supervisorStartByteCounter{w: pipes.responseWriter}
-	if writeErr := writeFrame(counter, acceptedPayload, privateFrameLimit); writeErr != nil {
+	counter := &supervisorStartByteCounter{w: pipes.Response}
+	if writeErr := roleproc.WriteFrame(counter, acceptedPayload, roleproc.FrameLimit); writeErr != nil {
 		wrapped := fmt.Errorf("receive supervisor start: write accepted reply frame: %w", writeErr)
-		return failSupervisorStartAccepted(prep, pipes.responseWriter, wrapped, counter.n)
+		return failSupervisorStartAccepted(prep, pipes.Response, wrapped, counter.n)
 	}
 
 	// The complete accepted frame is on the wire: acceptance is now
@@ -216,7 +218,7 @@ func rejectSupervisorStart(w io.Writer, cause error) error {
 	if err != nil {
 		return fmt.Errorf("receive supervisor start: encode rejection frame: %w", err)
 	}
-	if err := writeFrame(w, payload, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(w, payload, roleproc.FrameLimit); err != nil {
 		return fmt.Errorf("receive supervisor start: write rejection frame: %w", err)
 	}
 	return nil
@@ -242,24 +244,24 @@ func supervisorStartRejectionReason(cause error) string {
 // the response writer on fd 4 — mirroring childRolePipes.Close for those
 // two ends. It is nil-safe. The worker-host ownership reader on fd 5 is
 // deliberately left untouched: fd 5 is not part of this contract.
-func closeSupervisorStartPipes(pipes *childRolePipes) error {
+func closeSupervisorStartPipes(pipes *roleproc.Child) error {
 	if pipes == nil {
 		return nil
 	}
 	var closeErrs []error
 
-	if pipes.requestReader != nil {
-		if err := pipes.requestReader.Close(); err != nil {
+	if pipes.Request != nil {
+		if err := pipes.Request.Close(); err != nil {
 			closeErrs = append(closeErrs, fmt.Errorf("close request fd: %w", err))
 		}
-		pipes.requestReader = nil
+		pipes.Request = nil
 	}
 
-	if pipes.responseWriter != nil {
-		if err := pipes.responseWriter.Close(); err != nil {
+	if pipes.Response != nil {
+		if err := pipes.Response.Close(); err != nil {
 			closeErrs = append(closeErrs, fmt.Errorf("close response fd: %w", err))
 		}
-		pipes.responseWriter = nil
+		pipes.Response = nil
 	}
 
 	if len(closeErrs) == 1 {

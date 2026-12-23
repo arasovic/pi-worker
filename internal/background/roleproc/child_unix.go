@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"errors"
@@ -21,13 +21,13 @@ const (
 // childRolePipes owns the file handles wrapping the fixed descriptors
 // used by a spawned child to exchange role information.
 // The ownershipReader end is only present when r is roleWorkerHost.
-type childRolePipes struct {
-	requestReader   *os.File // fd 3
-	responseWriter  *os.File // fd 4
-	ownershipReader *os.File // fd 5 (only for worker-host)
-	closed          bool
-	mu              sync.Mutex
-	closeErr        error // set after first Close attempt
+type Child struct {
+	Request   *os.File // fd 3
+	Response  *os.File // fd 4
+	Ownership *os.File // fd 5 (only for worker-host)
+	closed    bool
+	mu        sync.Mutex
+	closeErr  error // set after first Close attempt
 }
 
 // openChildRolePipes wraps fd 3 as a read-only request reader and
@@ -41,7 +41,7 @@ type childRolePipes struct {
 // deadlines; the ownership descriptor and every supervisor descriptor
 // stay exactly as inherited. Close failures are joined with the primary
 // error so that callers can inspect individual causes.
-func openChildRolePipes(r role) (*childRolePipes, error) {
+func OpenChild(r Role) (*Child, error) {
 	// Worker-host request/response transports must carry real bounded
 	// read and write deadlines, and the runtime poller only manages
 	// descriptors that are already non-blocking when os.NewFile wraps
@@ -53,7 +53,7 @@ func openChildRolePipes(r role) (*childRolePipes, error) {
 	// and leave the ownership descriptor blocking: the watcher polls it
 	// raw and nothing deadlines it. Supervisor role transports are left
 	// exactly as inherited, blocking.
-	if r == roleWorkerHost {
+	if r == WorkerHost {
 		for _, fd := range []int{childRoleRequestFD, childRoleResponseFD} {
 			if err := unix.SetNonblock(fd, true); err != nil {
 				return nil, fmt.Errorf("set non-blocking mode on child fd %d: %w", fd, err)
@@ -102,7 +102,7 @@ func openChildRolePipes(r role) (*childRolePipes, error) {
 	syscall.CloseOnExec(int(resp.Fd()))
 
 	var owner *os.File
-	if r == roleWorkerHost {
+	if r == WorkerHost {
 		owner = os.NewFile(childRoleOwnershipFD, "/dev/fd/5")
 		if owner == nil {
 			errMsg := fmt.Errorf("open child ownership fd %d: NewFile returned nil", childRoleOwnershipFD)
@@ -135,16 +135,16 @@ func openChildRolePipes(r role) (*childRolePipes, error) {
 		syscall.CloseOnExec(int(owner.Fd()))
 	}
 
-	return &childRolePipes{
-		requestReader:   req,
-		responseWriter:  resp,
-		ownershipReader: owner,
+	return &Child{
+		Request:   req,
+		Response:  resp,
+		Ownership: owner,
 	}, nil
 }
 
 // Close releases the request, response, and ownership (when present)
 // descriptors, exactly once. It is nil-safe and idempotent.
-func (p *childRolePipes) Close() error {
+func (p *Child) Close() error {
 	if p == nil {
 		return nil
 	}
@@ -158,25 +158,25 @@ func (p *childRolePipes) Close() error {
 
 	var closeErrs []error
 
-	if p.requestReader != nil {
-		if err := p.requestReader.Close(); err != nil {
+	if p.Request != nil {
+		if err := p.Request.Close(); err != nil {
 			closeErrs = append(closeErrs, fmt.Errorf("close request fd: %w", err))
 		}
-		p.requestReader = nil
+		p.Request = nil
 	}
 
-	if p.responseWriter != nil {
-		if err := p.responseWriter.Close(); err != nil {
+	if p.Response != nil {
+		if err := p.Response.Close(); err != nil {
 			closeErrs = append(closeErrs, fmt.Errorf("close response fd: %w", err))
 		}
-		p.responseWriter = nil
+		p.Response = nil
 	}
 
-	if p.ownershipReader != nil {
-		if err := p.ownershipReader.Close(); err != nil {
+	if p.Ownership != nil {
+		if err := p.Ownership.Close(); err != nil {
 			closeErrs = append(closeErrs, fmt.Errorf("close ownership fd: %w", err))
 		}
-		p.ownershipReader = nil
+		p.Ownership = nil
 	}
 
 	if len(closeErrs) > 0 {

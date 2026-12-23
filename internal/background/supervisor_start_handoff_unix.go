@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -32,18 +33,31 @@ type supervisorStartHandoffResult struct {
 	accepted bool
 }
 
-// supervisorStartProcessFunc is the concrete process-start function used
-// by the starter-side supervisor start handoff. Production always passes
-// startRoleProcess; the parameter exists only so tests can observe the
-// exact spawned roleProcess and inject start failures, mirroring the
-// prepare-function seam of the child-side exchange.
-type supervisorStartProcessFunc func(executable string, r role) (*roleProcess, error)
+// supervisorChild is the part of a role process the handoff drives.
+type supervisorChild interface {
+	PID() int
+	Send(payload []byte) error
+	CloseRequest() error
+	Receive() ([]byte, error)
+	Close() error
+	Detach() error
+}
+
+// supervisorStartProcessFunc starts the supervisor child.
+type supervisorStartProcessFunc func(executable string, r roleproc.Role) (supervisorChild, error)
+
+func startSupervisorProcess(executable string, r roleproc.Role) (supervisorChild, error) {
+	p, err := roleproc.Start(executable, r)
+	if err != nil {
+		return nil, err // never a nil *Process inside a non-nil interface
+	}
+	return p, nil
+}
 
 // startSupervisorHandoff runs the production starter-side half of the
-// one-shot supervisor acceptance handshake, starting the supervisor child
-// through startRoleProcess.
+// one-shot supervisor acceptance handshake.
 func startSupervisorHandoff(ctx context.Context, executable string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
-	return startSupervisorHandoffWithProcess(ctx, executable, req, startRoleProcess)
+	return startSupervisorHandoffWithProcess(ctx, executable, req, startSupervisorProcess)
 }
 
 // supervisorStartCancelPhase names one cancellation linearization point
@@ -75,16 +89,6 @@ const (
 // tests replace it to fire handshake cancellation — or to sabotage the
 // imminent Detach — at exactly those points, and restore it afterwards.
 var supervisorStartCancelProbe func(supervisorStartCancelPhase)
-
-// supervisorStartCloseRequestProbe is a private test seam invoked after
-// the request frame was sent successfully and immediately before the
-// starter request writer is closed. Production leaves it nil; tests use
-// it to pre-close the parent request writer behind CloseRequest's back,
-// producing a write-success/close-failure handoff against a real child
-// that no concrete production seam can create. It runs synchronously on
-// the handoff goroutine between Send and CloseRequest, so it races
-// neither, and production behavior never branches on it.
-var supervisorStartCloseRequestProbe func()
 
 // receiveOutcome is one return of the reply-read worker: the frame
 // Receive produced, or the error it failed with.
@@ -193,10 +197,10 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 	// before any context check and before any process or pipe exists. No
 	// child may be spawned for a request the frame protocol could never
 	// deliver and the child-side read would refuse.
-	if len(payload) > privateFrameLimit {
+	if len(payload) > roleproc.FrameLimit {
 		return supervisorStartHandoffResult{}, fmt.Errorf(
 			"%w: the run's prompts and --data files encode to %d bytes, above the %d MiB limit for background runs; shrink the input or run without --background",
-			ErrStartRequestTooLarge, len(payload), privateFrameLimit>>20)
+			ErrStartRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
 	}
 
 	// Cancellation before process creation leaves nothing to clean up.
@@ -207,11 +211,11 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 	// Phase 2 — start exactly one roleSupervisor child. The child sees
 	// only the hidden role token in argv and inherits the parent
 	// environment; the request travels exclusively over the request pipe.
-	proc, startErr := start(executable, roleSupervisor)
+	proc, startErr := start(executable, roleproc.Supervisor)
 	if startErr != nil {
 		return supervisorStartHandoffResult{}, fmt.Errorf("start supervisor handoff: start role process: %w", startErr)
 	}
-	supervisorPID := proc.cmd.Process.Pid
+	supervisorPID := proc.PID()
 
 	// Phase 3 — send exactly one request frame. The send runs on a worker
 	// goroutine so a child that never reads cannot stall cancellation.
@@ -240,9 +244,6 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 	// successful send is a preserved diagnostic, never a decision: the
 	// handshake still reads, decodes, and binds the one reply, and the
 	// diagnostic joins every later outcome, accepted or not.
-	if supervisorStartCloseRequestProbe != nil {
-		supervisorStartCloseRequestProbe()
-	}
 	var closeRequestDiag error
 	if closeReqErr := proc.CloseRequest(); closeReqErr != nil {
 		closeRequestDiag = fmt.Errorf("start supervisor handoff: close request writer: %w", closeReqErr)

@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package roleproc
 
 import (
 	"errors"
@@ -54,9 +54,9 @@ func writeRoleProcessSleepScript(t *testing.T) string {
 // and reaps the still-unreaped exact child PID — a Detach never waits
 // and leaves one — and the final verification checks that the exact
 // PID is gone, so assertion-failure paths cannot leak the child.
-func startRoleSleepProcess(t *testing.T, r role) (*roleProcess, int) {
+func startRoleSleepProcess(t *testing.T, r Role) (*Process, int) {
 	t.Helper()
-	p, err := startRoleProcess(writeRoleProcessSleepScript(t), r)
+	p, err := Start(writeRoleProcessSleepScript(t), r)
 	if err != nil {
 		t.Fatalf("startRoleProcess(%q): %v", r, err)
 	}
@@ -96,41 +96,6 @@ func startRoleSleepProcess(t *testing.T, r role) (*roleProcess, int) {
 	return p, pid
 }
 
-// assertRoleChildAlive requires that the exact child PID still exists.
-func assertRoleChildAlive(t *testing.T, pid int) {
-	t.Helper()
-	if err := unix.Kill(pid, 0); err != nil {
-		t.Fatalf("role process %d is not alive: %v", pid, err)
-	}
-}
-
-// assertRoleChildGone requires that the exact child PID no longer
-// exists.
-func assertRoleChildGone(t *testing.T, pid int) {
-	t.Helper()
-	if err := unix.Kill(pid, 0); !errors.Is(err, unix.ESRCH) {
-		t.Fatalf("role process %d still exists: %v", pid, err)
-	}
-}
-
-// assertRoleProcessReleased verifies that the os.Process handle was
-// released: on Unix Release marks the Process released and resets its
-// Pid to -1.
-func assertRoleProcessReleased(t *testing.T, p *roleProcess) {
-	t.Helper()
-	if p.cmd.Process.Pid != -1 {
-		t.Fatalf("Process.Pid = %d, want -1 after Release", p.cmd.Process.Pid)
-	}
-}
-
-// assertRoleFileClosed requires that the parent-side pipe end is closed.
-func assertRoleFileClosed(t *testing.T, f *os.File, what string) {
-	t.Helper()
-	if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("%s: got %v, want os.ErrClosed", what, err)
-	}
-}
-
 // assertRoleFileOpen requires that the parent-side pipe end is still
 // open.
 func assertRoleFileOpen(t *testing.T, f *os.File, what string) {
@@ -144,7 +109,7 @@ func assertRoleFileOpen(t *testing.T, f *os.File, what string) {
 // the roleProcess is exactly the validated role passed to
 // startRoleProcess, for both roles.
 func TestRoleProcessDetachStoredStartRole(t *testing.T) {
-	for _, r := range []role{roleSupervisor, roleWorkerHost} {
+	for _, r := range []Role{Supervisor, WorkerHost} {
 		t.Run(string(r), func(t *testing.T) {
 			p, _ := startRoleSleepProcess(t, r)
 			if p.role != r {
@@ -162,7 +127,7 @@ func TestRoleProcessDetachStoredStartRole(t *testing.T) {
 // releases the os.Process handle, returns while the exact child PID is
 // still alive, and never calls Wait.
 func TestRoleProcessSupervisorDetach(t *testing.T) {
-	p, pid := startRoleSleepProcess(t, roleSupervisor)
+	p, pid := startRoleSleepProcess(t, Supervisor)
 
 	assertRoleChildAlive(t, pid)
 
@@ -207,7 +172,7 @@ func TestRoleProcessSupervisorDetach(t *testing.T) {
 // idempotence: every repeated call returns the cached nil result and
 // leaves the still-running child untouched.
 func TestRoleProcessDetachRepeatedReturnsCachedResult(t *testing.T) {
-	p, pid := startRoleSleepProcess(t, roleSupervisor)
+	p, pid := startRoleSleepProcess(t, Supervisor)
 
 	for i := 0; i < 3; i++ {
 		if err := p.Detach(); err != nil {
@@ -225,7 +190,7 @@ func TestRoleProcessDetachRepeatedReturnsCachedResult(t *testing.T) {
 // lifecycle, returns the cached nil result, and never kills the
 // still-live child.
 func TestRoleProcessCloseAfterDetachReturnsCachedResult(t *testing.T) {
-	p, pid := startRoleSleepProcess(t, roleSupervisor)
+	p, pid := startRoleSleepProcess(t, Supervisor)
 
 	if err := p.Detach(); err != nil {
 		t.Fatalf("Detach: %v", err)
@@ -254,7 +219,7 @@ func TestRoleProcessCloseAfterDetachReturnsCachedResult(t *testing.T) {
 // remains alive. Repeated Detach and a later Close both return the
 // cached diagnostic and never kill the child.
 func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
-	p, pid := startRoleSleepProcess(t, roleSupervisor)
+	p, pid := startRoleSleepProcess(t, Supervisor)
 
 	// Preclose the parent request writer behind Detach's back: the
 	// requestClosed flag stays false, so Detach attempts the close, gets
@@ -305,13 +270,13 @@ func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
 // worker-host is rejected before any lifecycle mutation, and that the
 // process's normal Close afterwards still kills and reaps cleanly.
 func TestRoleProcessWorkerHostDetachRejected(t *testing.T) {
-	p, pid := startRoleSleepProcess(t, roleWorkerHost)
+	p, pid := startRoleSleepProcess(t, WorkerHost)
 
 	detachErr := p.Detach()
 	if detachErr == nil {
 		t.Fatal("Detach: got nil, want role rejection")
 	}
-	want := fmt.Sprintf("only %q may detach, process role is %q", roleSupervisor, roleWorkerHost)
+	want := fmt.Sprintf("only %q may detach, process role is %q", Supervisor, WorkerHost)
 	if !strings.Contains(detachErr.Error(), want) {
 		t.Fatalf("Detach error %q does not reject with %q", detachErr, want)
 	}
@@ -347,7 +312,7 @@ func TestRoleProcessWorkerHostDetachRejected(t *testing.T) {
 // TestRoleProcessDetachNilSafe verifies that Detach on a nil receiver is
 // safe and returns nil.
 func TestRoleProcessDetachNilSafe(t *testing.T) {
-	var p *roleProcess
+	var p *Process
 	if err := p.Detach(); err != nil {
 		t.Fatalf("nil Detach: %v", err)
 	}

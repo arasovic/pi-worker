@@ -3,6 +3,7 @@ package background
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,13 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
+
+// ErrStartRequestTooLarge reports a background start request whose
+// encoded prompts and --data files exceed privateFrameLimit, so the
+// request can never be framed to the supervisor. It is a usage error: the
+// caller can shrink the input or run in the foreground, which has no such
+// limit.
+var ErrStartRequestTooLarge = errors.New("background start request too large")
 
 // supervisorStartSchemaVersion is the only wire schema version accepted
 // and produced for a supervisor start request.

@@ -5,6 +5,8 @@ package background
 import (
 	"fmt"
 	"io"
+
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
 // dispatchWorkerHostRole rejects the worker-host role token where no role
@@ -12,8 +14,8 @@ import (
 // have inherited here, so no exchange can run and the process says so and
 // fails.
 func dispatchWorkerHostRole(stderr io.Writer) (bool, int) {
-	fmt.Fprintf(stderr, "pi-worker: %s role: %v\n", roleWorkerHost, errRoleProcessUnsupported)
-	return true, roleExitUnsupportedPlatform
+	fmt.Fprintf(stderr, "pi-worker: %s role: %v\n", roleproc.WorkerHost, roleproc.ErrUnsupported)
+	return true, roleproc.ExitUnsupportedPlatform
 }
 
 // dispatchSupervisorRole rejects the supervisor role token where no role
@@ -21,6 +23,6 @@ func dispatchWorkerHostRole(stderr io.Writer) (bool, int) {
 // have inherited here, so the handshake can never run and the process
 // says so and fails.
 func dispatchSupervisorRole(stderr io.Writer) (bool, int) {
-	fmt.Fprintf(stderr, "pi-worker: %s role: %v\n", roleSupervisor, errRoleProcessUnsupported)
-	return true, roleExitUnsupportedPlatform
+	fmt.Fprintf(stderr, "pi-worker: %s role: %v\n", roleproc.Supervisor, roleproc.ErrUnsupported)
+	return true, roleproc.ExitUnsupportedPlatform
 }

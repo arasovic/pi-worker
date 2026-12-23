@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"golang.org/x/sys/unix"
 )
@@ -47,17 +48,18 @@ func installFailingWorkerHostKill(t *testing.T) *failingWorkerHostKill {
 	seam.fail.Store(true)
 
 	oldStart := workerHostStartProcess
-	workerHostStartProcess = func(executable string, r role) (*roleProcess, error) {
+	workerHostStartProcess = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
 		p, err := oldStart(executable, r)
-		if err != nil || p == nil || p.cmd == nil || p.cmd.Process == nil {
+		if err != nil {
 			return p, err
 		}
-		seam.pid.Store(int64(p.cmd.Process.Pid))
-		p.killProcess = func() error {
+		seam.pid.Store(int64(p.PID()))
+		kill := p.KillSignal
+		p.KillSignal = func() error {
 			if seam.fail.Load() {
 				return errWorkerHostKillFailure
 			}
-			return p.cmd.Process.Kill()
+			return kill()
 		}
 		select {
 		case seam.spawned <- struct{}{}:

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 )
@@ -38,7 +39,7 @@ const startExchangeTimeout = 5 * time.Second
 // after the reply arrives. Later exchange tests reuse this fixture; Cleanup
 // closes every end the exchange has not already closed.
 type startExchangeFixture struct {
-	pipes          *childRolePipes
+	pipes          *roleproc.Child
 	requestWriter  *os.File // starter -> child request pipe write end
 	responseReader *os.File // child -> starter response pipe read end
 }
@@ -58,7 +59,7 @@ func newStartExchangeFixture(t *testing.T) *startExchangeFixture {
 		t.Fatalf("create response pipe: %v", err)
 	}
 	fx := &startExchangeFixture{
-		pipes:          &childRolePipes{requestReader: requestReader, responseWriter: responseWriter},
+		pipes:          &roleproc.Child{Request: requestReader, Response: responseWriter},
 		requestWriter:  requestWriter,
 		responseReader: responseReader,
 	}
@@ -71,11 +72,11 @@ func newStartExchangeFixture(t *testing.T) *startExchangeFixture {
 // the test itself.
 func (fx *startExchangeFixture) close() {
 	if fx.pipes != nil {
-		if fx.pipes.requestReader != nil {
-			fx.pipes.requestReader.Close()
+		if fx.pipes.Request != nil {
+			fx.pipes.Request.Close()
 		}
-		if fx.pipes.responseWriter != nil {
-			fx.pipes.responseWriter.Close()
+		if fx.pipes.Response != nil {
+			fx.pipes.Response.Close()
 		}
 	}
 	if fx.requestWriter != nil {
@@ -113,7 +114,7 @@ func sendStartRequest(t *testing.T, fx *startExchangeFixture, req supervisorStar
 	if err != nil {
 		t.Fatalf("encode start request: %v", err)
 	}
-	if err := writeFrame(fx.requestWriter, payload, privateFrameLimit); err != nil {
+	if err := roleproc.WriteFrame(fx.requestWriter, payload, roleproc.FrameLimit); err != nil {
 		t.Fatalf("write start request frame: %v", err)
 	}
 }
@@ -160,7 +161,7 @@ func waitExchange(t *testing.T, done <-chan exchangeOutcome) exchangeOutcome {
 func readStartReply(t *testing.T, fx *startExchangeFixture) ([]byte, supervisorStartReply) {
 	t.Helper()
 	setStartExchangeReadDeadline(t, fx.responseReader)
-	payload, err := readFrame(fx.responseReader, privateFrameLimit)
+	payload, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit)
 	if err != nil {
 		t.Fatalf("read reply frame: %v", err)
 	}
@@ -228,10 +229,10 @@ func TestSupervisorStartExchangeAcceptedCompletesBeforeRequestWriterClose(t *tes
 	}
 
 	// The child request reader and response writer were closed on return.
-	if fx.pipes.requestReader != nil || fx.pipes.responseWriter != nil {
+	if fx.pipes.Request != nil || fx.pipes.Response != nil {
 		t.Fatalf("child transport ends still open after the exchange returned: %+v", fx.pipes)
 	}
-	if _, err := readFrame(fx.responseReader, privateFrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
 		t.Fatalf("read after the reply frame returned %v, want EOF: the child response writer must be closed", err)
 	}
 
@@ -480,7 +481,7 @@ func TestSupervisorStartExchangeNilPipesAndMissingEndsReturnErrors(t *testing.T)
 	})
 
 	t.Run("missing pipe ends", func(t *testing.T) {
-		result, err := receiveSupervisorStart(&childRolePipes{})
+		result, err := receiveSupervisorStart(&roleproc.Child{})
 		if err == nil {
 			t.Fatal("receiveSupervisorStart with nil transport ends returned no error")
 		}

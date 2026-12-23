@@ -11,6 +11,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -55,7 +56,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		piExecutable:     bgtest.FakePi(t),
 	}
 
-	var proc *roleProcess
+	var proc *roleproc.Process
 	var pid int
 	start, _ := captureHandoffStart(t, &proc, &pid)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
