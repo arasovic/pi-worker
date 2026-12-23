@@ -1,4 +1,4 @@
-package background
+package workerhost
 
 import (
 	"context"
@@ -21,7 +21,7 @@ import (
 // result. The test is deliberately free of build tags and unix-only
 // helpers so it compiles and runs on every platform.
 func TestWorkerHostAdapterUnsupportedPlatformOrder(t *testing.T) {
-	a := newWorkerHostAdapter("", "") // the executables are never consulted
+	a := NewAdapter(Config{}) // the executables are never consulted
 	valid := pi.WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "run the focused task",

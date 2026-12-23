@@ -1,4 +1,4 @@
-package background
+package workerhost
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 
 // workerHostSchemaVersion is the only wire schema version accepted and
 // produced for a worker-host execution request.
-const workerHostSchemaVersion = 1
+const requestSchemaVersion = 1
 
 // workerHostRequest is one task handed to a private same-binary
 // worker-host child: everything the child host needs to execute exactly
@@ -24,7 +24,7 @@ const workerHostSchemaVersion = 1
 // from its parent. The prompt is already composed by the run/supervisor
 // layer — the host carries no data metadata and no admission state, and
 // it never enqueues a ticket.
-type workerHostRequest struct {
+type request struct {
 	// workerID is the positive worker identity the parent assigned;
 	// it labels process-start notifications only and never appears in
 	// results or JSON documents beyond this private wire.
@@ -47,7 +47,7 @@ type workerHostRequest struct {
 }
 
 // workerHostRequestJSON is the wire shape of an execution request.
-type workerHostRequestJSON struct {
+type requestJSON struct {
 	SchemaVersion    int       `json:"schemaVersion"`
 	WorkerID         int       `json:"workerId"`
 	Workspace        string    `json:"workspace"`
@@ -62,12 +62,12 @@ type workerHostRequestJSON struct {
 }
 
 // encodeWorkerHostRequest validates req and returns its wire JSON.
-func encodeWorkerHostRequest(req workerHostRequest) ([]byte, error) {
-	if err := validateWorkerHostRequest(req); err != nil {
+func encodeRequest(req request) ([]byte, error) {
+	if err := validateRequest(req); err != nil {
 		return nil, fmt.Errorf("encode worker host request: %w", err)
 	}
-	data, err := json.Marshal(workerHostRequestJSON{
-		SchemaVersion:    workerHostSchemaVersion,
+	data, err := json.Marshal(requestJSON{
+		SchemaVersion:    requestSchemaVersion,
 		WorkerID:         req.workerID,
 		Workspace:        req.workspace,
 		Model:            req.model,
@@ -88,18 +88,18 @@ func encodeWorkerHostRequest(req workerHostRequest) ([]byte, error) {
 // decodeWorkerHostRequest parses exactly one strict JSON document —
 // unknown fields and trailing data are rejected — and validates the
 // reconstructed request. The input must be valid UTF-8.
-func decodeWorkerHostRequest(data []byte) (workerHostRequest, error) {
+func decodeRequest(data []byte) (request, error) {
 	if !utf8.Valid(data) {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: input is not valid UTF-8")
+		return request{}, fmt.Errorf("decode worker host request: input is not valid UTF-8")
 	}
-	var wire workerHostRequestJSON
+	var wire requestJSON
 	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: %w", err)
+		return request{}, fmt.Errorf("decode worker host request: %w", err)
 	}
-	if wire.SchemaVersion != workerHostSchemaVersion {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: schemaVersion must be %d, got %d", workerHostSchemaVersion, wire.SchemaVersion)
+	if wire.SchemaVersion != requestSchemaVersion {
+		return request{}, fmt.Errorf("decode worker host request: schemaVersion must be %d, got %d", requestSchemaVersion, wire.SchemaVersion)
 	}
-	req := workerHostRequest{
+	req := request{
 		workerID:      wire.WorkerID,
 		workspace:     wire.Workspace,
 		model:         wire.Model,
@@ -112,11 +112,11 @@ func decodeWorkerHostRequest(data []byte) (workerHostRequest, error) {
 	}
 	d, err := time.ParseDuration(wire.ExecutionTimeout)
 	if err != nil {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)
+		return request{}, fmt.Errorf("decode worker host request: executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)
 	}
 	req.executionTimeout = d
-	if err := validateWorkerHostRequest(req); err != nil {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: %w", err)
+	if err := validateRequest(req); err != nil {
+		return request{}, fmt.Errorf("decode worker host request: %w", err)
 	}
 	return req, nil
 }
@@ -126,7 +126,7 @@ func decodeWorkerHostRequest(data []byte) (workerHostRequest, error) {
 // mirrors a check the executed pi.Worker itself performs, so a request
 // that passes here can still be rejected by the worker before Pi
 // launches, while a request that fails here never reaches a host.
-func validateWorkerHostRequest(req workerHostRequest) error {
+func validateRequest(req request) error {
 	if req.workerID <= 0 {
 		return fmt.Errorf("workerId must be positive, got %d", req.workerID)
 	}

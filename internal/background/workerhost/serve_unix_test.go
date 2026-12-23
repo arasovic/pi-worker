@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"encoding/binary"
@@ -22,19 +22,19 @@ import (
 // workerHostRunTimeout bounds one request's executionTimeout in the
 // in-process handler tests: long enough for a correct run, short enough
 // that a hung run fails fast.
-const workerHostRunTimeout = 30 * time.Second
+const runTimeout = 30 * time.Second
 
 // readWorkerHostTerminalFrame reads response frames until the terminal
 // result frame, skipping process-start and activity notifications, and
 // returns it.
-func readWorkerHostTerminalFrame(t *testing.T, fx *workerHostFixture) workerHostResponse {
+func readResult(t *testing.T, fx *fixture) response {
 	t.Helper()
 	for {
-		frame := readWorkerHostFrame(t, fx)
+		frame := readResponse(t, fx)
 		switch frame.kind {
-		case workerHostFrameProcessStart, workerHostFrameActivity:
+		case frameProcessStart, frameActivity:
 			continue
-		case workerHostFrameResult:
+		case frameResult:
 			return frame
 		default:
 			t.Fatalf("unexpected frame kind %q", frame.kind)
@@ -57,11 +57,11 @@ func TestWorkerHostChildCompletesRunAcrossRequestEOF(t *testing.T) {
 	gosBefore := runtime.NumGoroutine()
 
 	bgtest.UseFakePi(t, bgtest.HappyPath("host answer"))
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	sendWorkerHostRequest(t, fx, req)
+	sendRequest(t, fx, req)
 
 	// Close the request writer immediately after the complete request:
 	// the request EOF must not cancel the run.
@@ -70,14 +70,14 @@ func TestWorkerHostChildCompletesRunAcrossRequestEOF(t *testing.T) {
 	}
 	fx.requestWriter = nil
 
-	done := startWorkerHostChild(fx)
+	done := startServer(fx)
 
-	start := readWorkerHostFrame(t, fx)
-	if start.kind != workerHostFrameProcessStart || start.pid <= 0 || start.workerID != req.workerID {
+	start := readResponse(t, fx)
+	if start.kind != frameProcessStart || start.pid <= 0 || start.workerID != req.workerID {
 		t.Fatalf("first frame = %+v, want process-start for worker %d", start, req.workerID)
 	}
-	final := readWorkerHostTerminalFrame(t, fx)
-	if final.kind != workerHostFrameResult {
+	final := readResult(t, fx)
+	if final.kind != frameResult {
 		t.Fatalf("terminal frame kind = %q, want terminal result", final.kind)
 	}
 	if final.result.Status != pi.StatusCompleted || final.result.Explanation != "host answer" {
@@ -87,7 +87,7 @@ func TestWorkerHostChildCompletesRunAcrossRequestEOF(t *testing.T) {
 		t.Fatalf("result model = %q, want %q", final.result.Model, req.model)
 	}
 
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -101,7 +101,7 @@ func TestWorkerHostChildCompletesRunAcrossRequestEOF(t *testing.T) {
 	// finished and released its own pipes — so the leak check sees no
 	// descriptor the fixture itself still owns.
 	fx.close()
-	requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
+	requireNoLeak(t, fdsBefore, gosBefore)
 }
 
 // TestWorkerHostChildRetryNotificationsPreserveAllPIDs runs a script
@@ -118,22 +118,22 @@ func TestWorkerHostChildRetryNotificationsPreserveAllPIDs(t *testing.T) {
 		},
 	}
 	logPath := bgtest.UseFakePi(t, cfg)
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	var pids []int
 	for {
-		frame := readWorkerHostFrame(t, fx)
+		frame := readResponse(t, fx)
 		switch frame.kind {
-		case workerHostFrameProcessStart:
+		case frameProcessStart:
 			pids = append(pids, frame.pid)
-		case workerHostFrameActivity:
+		case frameActivity:
 			continue
-		case workerHostFrameResult:
+		case frameResult:
 			if len(pids) != 2 || pids[0] == 0 || pids[1] == 0 || pids[0] == pids[1] {
 				t.Fatalf("process-start identities = %v, want two distinct positive pids", pids)
 			}
@@ -143,7 +143,7 @@ func TestWorkerHostChildRetryNotificationsPreserveAllPIDs(t *testing.T) {
 			if frame.result.Warning != "startup succeeded on attempt 2/3 after unavailable startup failure" {
 				t.Fatalf("warning = %q, want the startup retry warning", frame.result.Warning)
 			}
-			if out := waitWorkerHostChild(t, done, 15*time.Second); out.err != nil {
+			if out := waitServer(t, done, 15*time.Second); out.err != nil {
 				t.Fatalf("receiveWorkerHost: %v", out.err)
 			}
 			types := bgtest.WaitRequestLog(t, logPath, 6)
@@ -166,24 +166,24 @@ func TestWorkerHostChildMalformedRequestNeverLaunchesPi(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	fx := newWorkerHostFixture(t)
+	fx := newFixture(t)
 	if err := roleproc.WriteFrame(fx.requestWriter, []byte("this is not a worker host request"), roleproc.FrameLimit); err != nil {
 		t.Fatalf("write malformed frame: %v", err)
 	}
-	done := startWorkerHostChild(fx)
+	done := startServer(fx)
 
-	final := readWorkerHostFrame(t, fx)
-	if final.kind != workerHostFrameResult || final.result.Status != pi.StatusFailed {
+	final := readResponse(t, fx)
+	if final.kind != frameResult || final.result.Status != pi.StatusFailed {
 		t.Fatalf("terminal frame = %+v, want failed result", final)
 	}
 	if !strings.Contains(final.result.Error, "decode request frame") {
 		t.Fatalf("error %q does not report the strict decode failure", final.result.Error)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
-	if out.exchange.request != (workerHostRequest{}) {
+	if out.exchange.request != (request{}) {
 		t.Fatalf("malformed exchange decoded a request: %+v", out.exchange.request)
 	}
 	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
@@ -200,22 +200,22 @@ func TestWorkerHostChildMalformedRequestNeverLaunchesPi(t *testing.T) {
 // never launching Pi.
 func TestWorkerHostChildOversizedRequestRejected(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath("never"))
-	fx := newWorkerHostFixture(t)
+	fx := newFixture(t)
 	var prefix [4]byte
 	binary.BigEndian.PutUint32(prefix[:], uint32(roleproc.FrameLimit)+1)
 	if _, err := fx.requestWriter.Write(prefix[:]); err != nil {
 		t.Fatalf("write oversized length prefix: %v", err)
 	}
-	done := startWorkerHostChild(fx)
+	done := startServer(fx)
 
-	final := readWorkerHostFrame(t, fx)
-	if final.kind != workerHostFrameResult || final.result.Status != pi.StatusFailed {
+	final := readResponse(t, fx)
+	if final.kind != frameResult || final.result.Status != pi.StatusFailed {
 		t.Fatalf("terminal frame = %+v, want failed result", final)
 	}
 	if !strings.Contains(final.result.Error, "read request frame") {
 		t.Fatalf("error %q does not report the frame read failure", final.result.Error)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -227,21 +227,21 @@ func TestWorkerHostChildOversizedRequestRejected(t *testing.T) {
 // there is no complete request to run.
 func TestWorkerHostChildRequestEOFBeforeRequest(t *testing.T) {
 	logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))
-	fx := newWorkerHostFixture(t)
+	fx := newFixture(t)
 	if err := fx.requestWriter.Close(); err != nil {
 		t.Fatalf("close request writer: %v", err)
 	}
 	fx.requestWriter = nil
-	done := startWorkerHostChild(fx)
+	done := startServer(fx)
 
-	final := readWorkerHostFrame(t, fx)
-	if final.kind != workerHostFrameResult || final.result.Status != pi.StatusFailed {
+	final := readResponse(t, fx)
+	if final.kind != frameResult || final.result.Status != pi.StatusFailed {
 		t.Fatalf("terminal frame = %+v, want failed result", final)
 	}
 	if !strings.Contains(final.result.Error, "read request frame") {
 		t.Fatalf("error %q does not report the request EOF", final.result.Error)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -259,24 +259,24 @@ func TestWorkerHostChildExecutionTimeoutReportsTimedOut(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.StuckPath())
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
 	req.executionTimeout = 500 * time.Millisecond
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	piPID := bgtest.ReadPIDFile(t, pidPath)
 	if !bgtest.ProcessAlive(piPID) {
 		t.Fatalf("fakepi %d is not alive after start", piPID)
 	}
 
-	var frames []workerHostResponse
+	var frames []response
 	for {
-		frame := readWorkerHostFrame(t, fx)
+		frame := readResponse(t, fx)
 		frames = append(frames, frame)
-		if frame.kind == workerHostFrameResult {
+		if frame.kind == frameResult {
 			break
 		}
 	}
@@ -287,7 +287,7 @@ func TestWorkerHostChildExecutionTimeoutReportsTimedOut(t *testing.T) {
 	if !strings.Contains(final.result.Error, "timed out") {
 		t.Fatalf("error %q does not report the timeout", final.result.Error)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -310,13 +310,13 @@ func TestWorkerHostChildOwnershipEOFCancelsRun(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.StuckPath())
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
 	req.executionTimeout = 30 * time.Second
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	piPID := bgtest.ReadPIDFile(t, pidPath)
 	if !bgtest.ProcessAlive(piPID) {
@@ -327,11 +327,11 @@ func TestWorkerHostChildOwnershipEOFCancelsRun(t *testing.T) {
 	}
 	fx.ownershipWriter = nil
 
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	if final.result.Status != pi.StatusCancelled {
 		t.Fatalf("terminal frame = %+v, want cancelled result", final)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -343,7 +343,7 @@ func TestWorkerHostChildOwnershipEOFCancelsRun(t *testing.T) {
 	// finished its cancellation cleanup — so the leak check sees no
 	// descriptor the fixture itself still owns.
 	fx.close()
-	requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
+	requireNoLeak(t, fdsBefore, gosBefore)
 }
 
 // TestWorkerHostChildOwnershipLostBeforeRequestAnswers closes the
@@ -355,8 +355,8 @@ func TestWorkerHostChildOwnershipEOFCancelsRun(t *testing.T) {
 // run ever started.
 func TestWorkerHostChildOwnershipLostBeforeRequestAnswers(t *testing.T) {
 	logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))
-	fx := newWorkerHostFixture(t)
-	done := startWorkerHostChild(fx)
+	fx := newFixture(t)
+	done := startServer(fx)
 	if err := fx.ownershipWriter.Close(); err != nil {
 		t.Fatalf("close ownership writer: %v", err)
 	}
@@ -366,14 +366,14 @@ func TestWorkerHostChildOwnershipLostBeforeRequestAnswers(t *testing.T) {
 	}
 	fx.requestWriter = nil
 
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	if final.result.Status != pi.StatusCancelled && final.result.Status != pi.StatusFailed {
 		t.Fatalf("terminal frame = %+v, want cancelled or failed result", final)
 	}
 	if !strings.Contains(final.result.Error, "read request frame") {
 		t.Fatalf("error %q does not report the request read outcome", final.result.Error)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
@@ -397,20 +397,20 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.StuckPath())
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	// Deterministic barrier: the handler launched fakepi, forwarded its
 	// identity over the intact transport, and the run is in flight (the
 	// script never settles). The recorded pid file must match the
 	// notified identity, and the process must be alive: only after this
 	// may the transport be touched.
-	start := readWorkerHostFrame(t, fx)
-	if start.kind != workerHostFrameProcessStart || start.pid <= 0 || start.workerID != req.workerID {
+	start := readResponse(t, fx)
+	if start.kind != frameProcessStart || start.pid <= 0 || start.workerID != req.workerID {
 		t.Fatalf("first frame = %+v, want process-start for worker %d", start, req.workerID)
 	}
 	piPID := bgtest.ReadPIDFile(t, pidPath)
@@ -427,8 +427,8 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 	// it writes exactly one activity frame and then only the terminal
 	// frame after cancellation. Reading it here leaves no other pending
 	// response write to race the broken transport.
-	activity := readWorkerHostFrame(t, fx)
-	if activity.kind != workerHostFrameActivity || activity.workerID != req.workerID {
+	activity := readResponse(t, fx)
+	if activity.kind != frameActivity || activity.workerID != req.workerID {
 		t.Fatalf("second frame = %+v, want the agent_start activity for worker %d", activity, req.workerID)
 	}
 
@@ -447,7 +447,7 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 	}
 	fx.ownershipWriter = nil
 
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err == nil {
 		t.Fatal("receiveWorkerHost returned nil error on a broken response transport")
 	}
@@ -476,12 +476,12 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 	bgtest.UseFakePi(t, bgtest.HappyPath(big))
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	// Wait for the run and its Pi cleanup to finish: the handler is then
 	// blocked writing the oversized terminal frame into the unread pipe.
@@ -496,7 +496,7 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 	}
 	fx.ownershipWriter = nil
 
-	out := waitWorkerHostChild(t, done, 5*time.Second)
+	out := waitServer(t, done, 5*time.Second)
 	if out.err == nil {
 		t.Fatal("receiveWorkerHost returned nil despite the blocked terminal write failing")
 	}
@@ -532,7 +532,7 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 // over the role pipes, forwards the process identity, sends the terminal
 // result, and exits voluntarily with code 0.
 func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
-	t.Setenv(workerHostExecuteEnv, "1")
+	t.Setenv(serveEnv, "1")
 	bgtest.UseFakePi(t, bgtest.HappyPath("spawned answer"))
 
 	p, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
@@ -541,10 +541,10 @@ func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
-	req := validWorkerHostRequest()
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	payload, err := encodeWorkerHostRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode worker host request: %v", err)
 	}
@@ -560,26 +560,26 @@ func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("receive process-start frame: %v", err)
 	}
-	decodedStart, err := decodeWorkerHostResponse(startFrame)
-	if err != nil || decodedStart.kind != workerHostFrameProcessStart || decodedStart.pid <= 0 {
+	decodedStart, err := decodeResponse(startFrame)
+	if err != nil || decodedStart.kind != frameProcessStart || decodedStart.pid <= 0 {
 		t.Fatalf("process-start frame = %+v, %v", decodedStart, err)
 	}
-	var decodedFinal workerHostResponse
+	var decodedFinal response
 	for {
 		finalFrame, err := p.Receive()
 		if err != nil {
 			t.Fatalf("receive terminal frame: %v", err)
 		}
-		decodedFinal, err = decodeWorkerHostResponse(finalFrame)
+		decodedFinal, err = decodeResponse(finalFrame)
 		if err != nil {
 			t.Fatalf("decode terminal frame: %v", err)
 		}
-		if decodedFinal.kind == workerHostFrameProcessStart || decodedFinal.kind == workerHostFrameActivity {
+		if decodedFinal.kind == frameProcessStart || decodedFinal.kind == frameActivity {
 			continue
 		}
 		break
 	}
-	if decodedFinal.kind != workerHostFrameResult {
+	if decodedFinal.kind != frameResult {
 		t.Fatalf("terminal frame kind = %q, want result", decodedFinal.kind)
 	}
 	if decodedFinal.result.Status != pi.StatusCompleted || decodedFinal.result.Explanation != "spawned answer" {

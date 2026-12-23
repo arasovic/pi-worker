@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
+	"github.com/arasovic/pi-worker/internal/background/workerhost"
 )
 
 // DispatchRole runs a private role child when name is a private role
@@ -19,7 +20,7 @@ func DispatchRole(name string, stderr io.Writer) (handled bool, code int) {
 	case roleproc.Supervisor:
 		return dispatchSupervisorRole(stderr)
 	case roleproc.WorkerHost:
-		return dispatchWorkerHostRole(stderr)
+		return true, workerhost.Serve(stderr)
 	default:
 		return false, roleproc.ExitSucceeded
 	}

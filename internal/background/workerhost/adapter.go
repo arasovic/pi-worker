@@ -1,4 +1,4 @@
-package background
+package workerhost
 
 import (
 	"context"
@@ -12,35 +12,23 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// workerHostAdapter is one concrete private pi.Worker: it executes one
-// pi.WorkerRequest through exactly one private same-binary worker-host
-// child and returns the child host's terminal pi.WorkerResult. It is the
-// parent half of the private worker-host protocol; receiveWorkerHost is
-// the child half.
-//
-// executable must name a binary that dispatches roleWorkerHost children
-// (the pi-worker binary in production); piExecutable names the host pi
-// executable the child host launches for the model run. The caller's
-// per-worker context must carry the execution deadline: the remaining
-// deadline is what the child host enforces as its execution timeout, so
-// an unbounded context is rejected before any child exists.
-type workerHostAdapter struct {
-	executable   string // same-binary role executable spawning worker-host children
-	piExecutable string // host pi executable the child host launches
-	// debugLog and debugStart are handed to every child host unchanged;
-	// empty debugLog means the run has debug off.
-	debugLog   string
-	debugStart time.Time
-	// runDir, when set, is the run's directory: each child host keeps its
-	// worker's Pi session in runDir/worker-<n>. Empty means the run keeps
-	// no transcript.
-	runDir string
+// Config says which binaries the worker hosts run, and where a run keeps the
+// debug output and transcripts of its workers.
+type Config struct {
+	RoleExecutable string // serves the worker-host role
+	PiExecutable   string
+	DebugLog       string // empty: debug is off
+	DebugStart     time.Time
+	RunDir         string // empty: no transcript is kept
 }
 
-// newWorkerHostAdapter returns the private worker-host pi.Worker adapter
-// for the given role executable and pi executable.
-func newWorkerHostAdapter(executable, piExecutable string) *workerHostAdapter {
-	return &workerHostAdapter{executable: executable, piExecutable: piExecutable}
+// workerHostAdapter is one concrete private pi.Worker: it executes one
+// pi.WorkerRequest through exactly one private same-binary worker-host child.
+type Adapter struct{ config Config }
+
+// NewAdapter returns a pi.Worker that runs each task in its own worker host.
+func NewAdapter(config Config) *Adapter {
+	return &Adapter{config: config}
 }
 
 // Run executes one task through one private worker-host child. On
@@ -56,7 +44,7 @@ func newWorkerHostAdapter(executable, piExecutable string) *workerHostAdapter {
 // reported with explicit cleanup uncertainty. Non-nil Controls are
 // rejected explicitly: steering is not supported by the private worker
 // host.
-func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (result pi.WorkerResult) {
+func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) (result pi.WorkerResult) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -107,12 +95,12 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusTimedOut, Error: "timed out: execution deadline expired before the worker host started"}
 	}
 
-	workerID := workerHostWorkerID(req.WorkerID)
+	workerID := wireWorkerID(req.WorkerID)
 	transcriptDir := ""
-	if a.runDir != "" {
-		transcriptDir = filepath.Join(a.runDir, runlog.WorkerDirName(workerID))
+	if a.config.RunDir != "" {
+		transcriptDir = filepath.Join(a.config.RunDir, runlog.WorkerDirName(workerID))
 	}
-	wireReq := workerHostRequest{
+	wireReq := request{
 		// The wire carries the positive identity the debug-label mapping
 		// would assign: the zero value of a direct caller defaults to
 		// worker 1, matching the worker's own workerID normalization.
@@ -121,13 +109,13 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 		model:            req.Model,
 		thinkingLevel:    req.ThinkingLevel,
 		prompt:           req.Prompt,
-		piExecutable:     a.piExecutable,
+		piExecutable:     a.config.PiExecutable,
 		executionTimeout: executionTimeout,
-		debugLog:         a.debugLog,
-		debugStart:       a.debugStart,
+		debugLog:         a.config.DebugLog,
+		debugStart:       a.config.DebugStart,
 		transcriptDir:    transcriptDir,
 	}
-	payload, err := encodeWorkerHostRequest(wireReq)
+	payload, err := encodeRequest(wireReq)
 	if err != nil {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("encode worker host request: %v", err)}
 	}
@@ -146,7 +134,7 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 // workerHostWorkerID maps an unset or invalid worker identity onto
 // worker 1, mirroring the worker's own label normalization: direct
 // callers leave WorkerID zero and the supervisor passes 1..N.
-func workerHostWorkerID(id int) int {
+func wireWorkerID(id int) int {
 	if id <= 0 {
 		return 1
 	}

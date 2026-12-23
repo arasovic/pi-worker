@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"encoding/binary"
@@ -80,10 +80,10 @@ func startRawHost(t *testing.T) (cmd *exec.Cmd, request, ownership *os.File) {
 // blocking inherited descriptors whose deadlines are unsupported, the
 // blocked write pinned the host until the parent's fallback kill.
 func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testing.T) {
-	t.Setenv(workerHostExecuteEnv, "1")
+	t.Setenv(serveEnv, "1")
 	// The child parses this in TestMain and shortens its own write
 	// grace; the parent's package global stays untouched.
-	t.Setenv(workerHostWriteGraceEnv, "1s")
+	t.Setenv(writeGraceEnv, "1s")
 
 	// Size the terminal explanation above the response pipe capacity.
 	// On Linux the capacity of a default pipe is measured with
@@ -94,7 +94,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	if err != nil {
 		t.Fatalf("create capacity probe pipe: %v", err)
 	}
-	capacity := workerHostPipeCapacityBytes(t, probeR)
+	capacity := pipeCapacityBytes(t, probeR)
 	probeR.Close()
 	probeW.Close()
 	textSize := 256 << 10
@@ -116,10 +116,10 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
-	req := validWorkerHostRequest()
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
-	payload, err := encodeWorkerHostRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode worker host request: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits(t *testing.T) {
 	logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
-	t.Setenv(workerHostExecuteEnv, "1")
+	t.Setenv(serveEnv, "1")
 
 	cmd, request, ownership := startRawHost(t)
 

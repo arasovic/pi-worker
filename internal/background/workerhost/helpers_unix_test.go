@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"os"
@@ -11,56 +11,6 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/shirou/gopsutil/v4/process"
-)
-
-// Worker-host child-mode environment variables. TestMain reads them to
-// switch a spawned role-process test child out of its default behavior
-// into one of the worker-host modes below. Unset or empty keeps the
-// behavior every earlier role-process test relies on.
-
-// workerHostExecuteEnv switches a roleWorkerHost child into the real
-// production child-side worker-host handler (receiveWorkerHost).
-const workerHostExecuteEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_EXECUTE"
-
-// workerHostStuckEnv makes a roleWorkerHost child ignore everything and
-// live forever; workerHostStuckPIDFileEnv records its exact pid.
-const workerHostStuckEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_STUCK"
-
-// workerHostStuckPIDFileEnv carries the pid-file path of the stuck mode.
-const workerHostStuckPIDFileEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_STUCK_PIDFILE"
-
-// workerHostCrashEnv makes a roleWorkerHost child exit immediately with
-// code 3 without reading anything.
-const workerHostCrashEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_CRASH"
-
-// workerHostClosedResponseEnv makes a roleWorkerHost child close its
-// response writer — so the parent reads EOF at once — and then ignore
-// everything and live forever, exactly like the stuck mode. It reuses
-// workerHostStuckPIDFileEnv to record its exact pid.
-const workerHostClosedResponseEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_CLOSED_RESPONSE"
-
-// workerHostWriteGraceEnv bounds the child-side response write grace of
-// the execute TestMain mode: the spawned child parses it in TestMain and
-// sets its own workerHostWriteGrace, so real-subprocess tests never
-// mutate the parent process's package global. Unset or empty keeps the
-// production default.
-const workerHostWriteGraceEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_WRITE_GRACE"
-
-// workerHostProtocolFailureEnv makes a roleWorkerHost child answer its
-// one request with one malformed frame (an unknown kind) followed by one
-// strictly valid completed terminal result frame, then exit 0 on its
-// own. Adapter tests use it to prove a later terminal result never
-// overrides an earlier protocol failure. Unset or empty keeps the
-// ownership-EOF behavior every earlier role-process test relies on.
-const workerHostProtocolFailureEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_PROTOCOL_FAILURE"
-
-// Supervisor-driver environment variables. TestMain reads them to switch
-// a roleSupervisor child into the opt-in flow-test driver: after the real
-// child-side supervisor start exchange it consumes its own prepared
-// admission ticket and runs one real worker-host execution.
-const (
-	supervisorDriverOutcomeEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_OUTCOME"
-	supervisorDriverHoldEnv    = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HOLD"
 )
 
 // countStrings counts occurrences of want in values.
@@ -83,7 +33,7 @@ func countStrings(values []string, want string) int {
 // cleanup waits for it (bounded) before closing anything, so the close
 // never races the handler's own pipes close on a failing-test path.
 // Cleanup closes every end the handler has not already closed.
-type workerHostFixture struct {
+type fixture struct {
 	pipes           *roleproc.Child
 	requestWriter   *os.File // parent -> host request pipe write end
 	responseReader  *os.File // host -> parent response pipe read end
@@ -93,7 +43,7 @@ type workerHostFixture struct {
 
 // newWorkerHostFixture creates one real os.Pipe per direction and wraps
 // the child-side ends in the childRolePipes handed to the handler.
-func newWorkerHostFixture(t *testing.T) *workerHostFixture {
+func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	requestReader, requestWriter, err := os.Pipe()
 	if err != nil {
@@ -113,7 +63,7 @@ func newWorkerHostFixture(t *testing.T) *workerHostFixture {
 		responseWriter.Close()
 		t.Fatalf("create ownership pipe: %v", err)
 	}
-	fx := &workerHostFixture{
+	fx := &fixture{
 		pipes: &roleproc.Child{
 			Request:   requestReader,
 			Response:  responseWriter,
@@ -137,7 +87,7 @@ func newWorkerHostFixture(t *testing.T) *workerHostFixture {
 // once the handler finished — before requireNoWorkerHostLeak, so the
 // descriptor check never sees the fixture's own parent ends — and the
 // t.Cleanup registration below then only backstops failing tests.
-func (fx *workerHostFixture) close() {
+func (fx *fixture) close() {
 	if fx.childFinished != nil {
 		select {
 		case <-fx.childFinished:
@@ -171,7 +121,7 @@ func (fx *workerHostFixture) close() {
 
 // workerHostChildOutcome carries one return of the child-side handler
 // across a goroutine boundary.
-type workerHostChildOutcome struct {
+type serveOutcome struct {
 	exchange workerHostExchange
 	err      error
 }
@@ -180,36 +130,36 @@ type workerHostChildOutcome struct {
 // ends on a fresh goroutine and returns the channel that receives the
 // outcome. The fixture records a finished signal so its cleanup waits
 // for the handler to return before closing anything.
-func startWorkerHostChild(fx *workerHostFixture) <-chan workerHostChildOutcome {
-	done := make(chan workerHostChildOutcome, 1)
+func startServer(fx *fixture) <-chan serveOutcome {
+	done := make(chan serveOutcome, 1)
 	finished := make(chan struct{})
 	fx.childFinished = finished
 	go func() {
 		defer close(finished)
 		exchange, err := receiveWorkerHost(fx.pipes)
-		done <- workerHostChildOutcome{exchange: exchange, err: err}
+		done <- serveOutcome{exchange: exchange, err: err}
 	}()
 	return done
 }
 
 // waitWorkerHostChild blocks on done no longer than the bound and fails
 // the test when the handler does not finish in time.
-func waitWorkerHostChild(t *testing.T, done <-chan workerHostChildOutcome, bound time.Duration) workerHostChildOutcome {
+func waitServer(t *testing.T, done <-chan serveOutcome, bound time.Duration) serveOutcome {
 	t.Helper()
 	select {
 	case out := <-done:
 		return out
 	case <-time.After(bound):
 		t.Fatal("worker host child did not finish within the bounded wait")
-		return workerHostChildOutcome{} // unreachable
+		return serveOutcome{} // unreachable
 	}
 }
 
 // sendWorkerHostRequest encodes req and writes exactly one request frame
 // to the fixture request writer, which stays open.
-func sendWorkerHostRequest(t *testing.T, fx *workerHostFixture, req workerHostRequest) {
+func sendRequest(t *testing.T, fx *fixture, req request) {
 	t.Helper()
-	payload, err := encodeWorkerHostRequest(req)
+	payload, err := encodeRequest(req)
 	if err != nil {
 		t.Fatalf("encode worker host request: %v", err)
 	}
@@ -220,16 +170,16 @@ func sendWorkerHostRequest(t *testing.T, fx *workerHostFixture, req workerHostRe
 
 // readWorkerHostFrame reads exactly one response frame from the fixture
 // response reader under a bounded read deadline and decodes it strictly.
-func readWorkerHostFrame(t *testing.T, fx *workerHostFixture) workerHostResponse {
+func readResponse(t *testing.T, fx *fixture) response {
 	t.Helper()
-	if err := fx.responseReader.SetReadDeadline(time.Now().Add(workerHostFixtureReadBound)); err != nil {
+	if err := fx.responseReader.SetReadDeadline(time.Now().Add(fixtureReadBound)); err != nil {
 		t.Fatalf("set response read deadline: %v", err)
 	}
 	payload, err := roleproc.ReadFrame(fx.responseReader, roleproc.FrameLimit)
 	if err != nil {
 		t.Fatalf("read worker host response frame: %v", err)
 	}
-	frame, err := decodeWorkerHostResponse(payload)
+	frame, err := decodeResponse(payload)
 	if err != nil {
 		t.Fatalf("decode worker host response frame: %v", err)
 	}
@@ -237,7 +187,7 @@ func readWorkerHostFrame(t *testing.T, fx *workerHostFixture) workerHostResponse
 }
 
 // workerHostFixtureReadBound bounds one frame read in worker-host tests.
-const workerHostFixtureReadBound = 15 * time.Second
+const fixtureReadBound = 15 * time.Second
 
 // warmUpGopsutilSelfProbe resolves this process's gopsutil identity and
 // boot time before a fixture test measures its leak baseline: gopsutil's
@@ -258,7 +208,7 @@ func warmUpGopsutilSelfProbe(t *testing.T) {
 // requireNoWorkerHostLeak fails when goroutines or file descriptors grew
 // across one worker-host operation: no goroutine or pipe end of a
 // finished exchange may survive.
-func requireNoWorkerHostLeak(t *testing.T, fdsBefore, gosBefore int) {
+func requireNoLeak(t *testing.T, fdsBefore, gosBefore int) {
 	t.Helper()
 	deadline := time.Now().Add(1 * time.Second)
 	for runtime.NumGoroutine() > gosBefore && time.Now().Before(deadline) {

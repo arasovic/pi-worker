@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"context"
@@ -134,15 +134,15 @@ func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 
 	seam := installFailingWorkerHostKill(t)
 
-	a := newWorkerHostAdapter(testExe(t), "/unused/pi")
-	t.Setenv(workerHostStuckEnv, "1")
+	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	t.Setenv(stuckEnv, "1")
 	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
-	t.Setenv(workerHostStuckPIDFileEnv, stuckPIDPath)
+	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	runDone := make(chan pi.WorkerResult, 1)
 	go func() {
-		runDone <- a.Run(ctx, adapterWorkerRequest(t.TempDir()))
+		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
 	}()
 	waitWorkerHostSpawn(t, seam)
 	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
@@ -188,16 +188,16 @@ func TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty(t *testing.T) {
 
 	seam := installFailingWorkerHostKill(t)
 
-	a := newWorkerHostAdapter(testExe(t), "/unused/pi")
-	t.Setenv(workerHostClosedResponseEnv, "1")
+	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	t.Setenv(closedResponseEnv, "1")
 	hostPIDPath := filepath.Join(t.TempDir(), "live-host.pid")
-	t.Setenv(workerHostStuckPIDFileEnv, hostPIDPath)
+	t.Setenv(stuckPIDFileEnv, hostPIDPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
 	runDone := make(chan pi.WorkerResult, 1)
 	go func() {
-		runDone <- a.Run(ctx, adapterWorkerRequest(t.TempDir()))
+		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
 	}()
 	waitWorkerHostSpawn(t, seam)
 	hostPID := int(seam.pid.Load())

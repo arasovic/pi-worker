@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"encoding/json"
@@ -36,22 +36,22 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	bgtest.UseFakePi(t, cfg)
 	t.Setenv("FAKEPI_META", metaPath)
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workerID = 3
 	req.workspace = t.TempDir()
 	req.model = "acme/m-1"
 	req.thinkingLevel = pi.ThinkingMax
 	req.piExecutable = bgtest.FakePi(t)
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
 	// The process-start notification carries the selected worker identity.
-	start := readWorkerHostFrame(t, fx)
-	if start.kind != workerHostFrameProcessStart || start.workerID != 3 || start.pid <= 0 {
+	start := readResponse(t, fx)
+	if start.kind != frameProcessStart || start.workerID != 3 || start.pid <= 0 {
 		t.Fatalf("process-start frame = %+v, want worker identity 3", start)
 	}
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	if final.result.Status != pi.StatusCompleted || final.result.Explanation != "selected answer" {
 		t.Fatalf("terminal result = %+v, want completed", final.result)
 	}
@@ -61,7 +61,7 @@ func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	if final.result.RequestedThinkingLevel != pi.ThinkingMax {
 		t.Fatalf("requested thinking level = %q, want the selected max", final.result.RequestedThinkingLevel)
 	}
-	out := waitWorkerHostChild(t, done, 15*time.Second)
+	out := waitServer(t, done, 15*time.Second)
 	if out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}

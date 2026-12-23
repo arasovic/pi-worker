@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"context"
@@ -48,8 +48,23 @@ var workerHostCleanupBound = 30 * time.Second
 // request zero and result carrying the terminal failure frame that
 // answered the exchange.
 type workerHostExchange struct {
-	request workerHostRequest
+	request request
 	result  pi.WorkerResult
+}
+
+// Serve runs one worker-host role child over the descriptors it inherited and
+// returns its exit code.
+func Serve(stderr io.Writer) int {
+	pipes, err := roleproc.OpenChild(roleproc.WorkerHost)
+	if err != nil {
+		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.WorkerHost, err)
+		return roleproc.ExitPipesUnavailable
+	}
+	if _, err := receiveWorkerHost(pipes); err != nil {
+		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleproc.WorkerHost, err)
+		return roleproc.ExitExchangeFailed
+	}
+	return roleproc.ExitSucceeded
 }
 
 // receiveWorkerHost executes one private worker-host exchange as the
@@ -139,7 +154,7 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 			reason = fmt.Sprintf("ownership lost before the request completed: %v", reason)
 		}
 		terminal := pi.WorkerResult{Status: status, Error: "worker host: " + reason}
-		terminalPayload, encErr := encodeWorkerHostResult(terminal)
+		terminalPayload, encErr := encodeResult(terminal)
 		if encErr != nil {
 			return workerHostExchange{}, errors.Join(fmt.Errorf("receive worker host: %w", readErr), encErr)
 		}
@@ -154,10 +169,10 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 	// Decode one strict execution request. A malformed request must
 	// never launch Pi: the frame is answered with one terminal failure
 	// frame and the exchange ends without a run.
-	req, decodeErr := decodeWorkerHostRequest(payload)
+	req, decodeErr := decodeRequest(payload)
 	if decodeErr != nil {
 		terminal := pi.WorkerResult{Status: pi.StatusFailed, Error: fmt.Sprintf("worker host: decode request frame: %v", decodeErr)}
-		terminalPayload, encErr := encodeWorkerHostResult(terminal)
+		terminalPayload, encErr := encodeResult(terminal)
 		if encErr != nil {
 			return workerHostExchange{}, errors.Join(decodeErr, encErr)
 		}
@@ -187,7 +202,7 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 		if notifyErr != nil {
 			return
 		}
-		frame, encErr := encodeWorkerHostProcessStart(workerID, pid)
+		frame, encErr := encodeProcessStart(workerID, pid)
 		if encErr != nil {
 			notifyErr = encErr
 			cancel()
@@ -209,7 +224,7 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 		if notifyErr != nil {
 			return
 		}
-		frame, encErr := encodeWorkerHostActivity(workerID, activity)
+		frame, encErr := encodeActivity(workerID, activity)
 		if encErr != nil {
 			notifyErr = encErr
 			cancel()
@@ -268,7 +283,7 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 	if notifyErr != nil {
 		return workerHostExchange{request: req, result: workerResult}, notifyErr
 	}
-	terminalPayload, encErr := encodeWorkerHostResult(workerResult)
+	terminalPayload, encErr := encodeResult(workerResult)
 	if encErr != nil {
 		return workerHostExchange{request: req, result: workerResult}, encErr
 	}
@@ -295,7 +310,7 @@ func receiveWorkerHost(pipes *roleproc.Child) (exchange workerHostExchange, err 
 // never has one. A starter that gives up after that reply kills the
 // supervisor first; a host that already got here leaves this file beside
 // the snapshot, and that discard then keeps the run directory.
-func openWorkerHostDebug(req workerHostRequest) (*pi.DebugSink, func(), error) {
+func openWorkerHostDebug(req request) (*pi.DebugSink, func(), error) {
 	if req.debugLog == "" {
 		return nil, func() {}, nil
 	}
@@ -321,7 +336,7 @@ func openWorkerHostDebug(req workerHostRequest) (*pi.DebugSink, func(), error) {
 // error. A failure yields "" and the reason: like the debug file, the
 // transcript never fails a run, so the worker keeps its session in a
 // temporary directory and the caller reports the reason as a warning.
-func makeWorkerHostTranscriptDir(req workerHostRequest) (string, error) {
+func makeWorkerHostTranscriptDir(req request) (string, error) {
 	if req.transcriptDir == "" {
 		return "", nil
 	}
@@ -407,8 +422,8 @@ var workerHostStartProcess = roleproc.Start
 // the cleanup uncertainty explicitly. A fallback kill that fails is
 // never waited out and never reported as a completed kill: the host may
 // still be running, and the result says so.
-func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, payload []byte) (result pi.WorkerResult) {
-	proc, startErr := workerHostStartProcess(a.executable, roleproc.WorkerHost)
+func (a *Adapter) execute(ctx context.Context, req pi.WorkerRequest, payload []byte) (result pi.WorkerResult) {
+	proc, startErr := workerHostStartProcess(a.config.RoleExecutable, roleproc.WorkerHost)
 	if startErr != nil {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusUnavailable, Error: fmt.Sprintf("start worker host: %v", startErr)}
 	}
@@ -499,7 +514,7 @@ func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, p
 				}
 				return workerHostNoTerminalResult(req.Model, origin, bound, reapWorkerHost(proc, bound))
 			default:
-				frame, decodeErr := decodeWorkerHostResponse(out.frame)
+				frame, decodeErr := decodeResponse(out.frame)
 				if decodeErr != nil {
 					// A malformed or unknown frame is a protocol failure.
 					// The host is untrustworthy but may still run Pi, so
@@ -522,12 +537,12 @@ func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, p
 					return workerHostNoTerminalResult(req.Model, origin, bound, reapWorkerHost(proc, bound))
 				}
 				switch frame.kind {
-				case workerHostFrameProcessStart:
+				case frameProcessStart:
 					if req.OnProcessStart != nil {
 						req.OnProcessStart(frame.workerID, frame.pid)
 					}
 					nextReceive()
-				case workerHostFrameActivity:
+				case frameActivity:
 					// Activity is a report: the parent forwards it when an
 					// observer is set and keeps receiving, exactly like a
 					// process-start notification. A nil observer drops it.
@@ -535,7 +550,7 @@ func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, p
 						req.OnActivity(frame.workerID, frame.activity)
 					}
 					nextReceive()
-				case workerHostFrameResult:
+				case frameResult:
 					if protocolFailure {
 						// The stream already produced a malformed or
 						// unknown frame, so this host's later terminal

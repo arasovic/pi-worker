@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"context"
@@ -22,12 +22,12 @@ import (
 func TestWorkerHostAdapterRunsProductionRoleBinary(t *testing.T) {
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()
-	a := newWorkerHostAdapter(bgtest.PiWorker(t), bgtest.FakePi(t))
+	a := NewAdapter(Config{RoleExecutable: bgtest.PiWorker(t), PiExecutable: bgtest.FakePi(t)})
 	bgtest.UseFakePi(t, bgtest.HappyPath("production role answer"))
 
-	ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 	defer cancel()
-	result := a.Run(ctx, adapterWorkerRequest(t.TempDir()))
+	result := a.Run(ctx, adapterRequest(t.TempDir()))
 
 	if result.Status != pi.StatusCompleted {
 		t.Fatalf("result = %+v, want a terminal completed result from the production role child", result)
@@ -38,5 +38,5 @@ func TestWorkerHostAdapterRunsProductionRoleBinary(t *testing.T) {
 	if result.Model != "acme/m-1" {
 		t.Fatalf("result model = %q", result.Model)
 	}
-	requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
+	requireNoLeak(t, fdsBefore, gosBefore)
 }

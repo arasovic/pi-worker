@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"context"
@@ -24,14 +24,14 @@ func TestWorkerHostRaceAdapterCancellationVersusTerminalResult(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		fdsBefore := bgtest.CountFDs()
 		gosBefore := runtime.NumGoroutine()
-		a := startHostExecutingAdapter(t)
+		a := startServingAdapter(t)
 		pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 		bgtest.UseFakePi(t, bgtest.StuckPath())
 		t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-		ctx, cancel := context.WithTimeout(context.Background(), workerHostRunTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
 		done := make(chan pi.WorkerResult, 1)
-		go func() { done <- a.Run(ctx, adapterWorkerRequest(t.TempDir())) }()
+		go func() { done <- a.Run(ctx, adapterRequest(t.TempDir())) }()
 		piPID := bgtest.ReadPIDFile(t, pidPath)
 		// Cancel at a random moment while the run is in flight.
 		time.Sleep(time.Duration(i%3) * 20 * time.Millisecond)
@@ -50,7 +50,7 @@ func TestWorkerHostRaceAdapterCancellationVersusTerminalResult(t *testing.T) {
 			t.Fatalf("iteration %d: Run did not return within the bounded wait", i)
 		}
 		bgtest.WaitProcessGone(t, piPID)
-		requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
+		requireNoLeak(t, fdsBefore, gosBefore)
 	}
 }
 
@@ -70,12 +70,12 @@ func TestWorkerHostRaceOwnerLossDuringExchange(t *testing.T) {
 		bgtest.UseFakePi(t, bgtest.StuckPath())
 		t.Setenv("FAKEPI_PIDFILE", pidPath)
 
-		fx := newWorkerHostFixture(t)
-		req := validWorkerHostRequest()
+		fx := newFixture(t)
+		req := validRequest()
 		req.workspace = t.TempDir()
 		req.piExecutable = bgtest.FakePi(t)
-		sendWorkerHostRequest(t, fx, req)
-		done := startWorkerHostChild(fx)
+		sendRequest(t, fx, req)
+		done := startServer(fx)
 		piPID := bgtest.ReadPIDFile(t, pidPath)
 		time.Sleep(time.Duration(i%3) * 15 * time.Millisecond)
 		if err := fx.ownershipWriter.Close(); err != nil {
@@ -83,7 +83,7 @@ func TestWorkerHostRaceOwnerLossDuringExchange(t *testing.T) {
 		}
 		fx.ownershipWriter = nil
 
-		out := waitWorkerHostChild(t, done, 30*time.Second)
+		out := waitServer(t, done, 30*time.Second)
 		if out.err != nil {
 			t.Fatalf("iteration %d: receiveWorkerHost: %v", i, out.err)
 		}
@@ -95,6 +95,6 @@ func TestWorkerHostRaceOwnerLossDuringExchange(t *testing.T) {
 		// the handler finished its cancellation cleanup — so the leak
 		// check sees no descriptor the fixture itself still owns.
 		fx.close()
-		requireNoWorkerHostLeak(t, fdsBefore, gosBefore)
+		requireNoLeak(t, fdsBefore, gosBefore)
 	}
 }

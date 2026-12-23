@@ -14,7 +14,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
-	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/background/workerhost"
 )
 
 // roleProcessExitCanary is a test-only sentinel frame payload that instructs
@@ -133,159 +133,12 @@ func TestMain(m *testing.M) {
 				}
 			}
 		case string(roleproc.WorkerHost):
-			pipes, err := roleproc.OpenChild(roleproc.WorkerHost)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "openChildRolePipes: %v\n", err)
-				os.Exit(94)
-			}
-			// The flag is set by openChildRolePipes after this exec,
-			// not inherited through exec. Verify CLOEXEC on the
-			// existing handles via F_GETFD.
-			if err := bgtest.CheckCloexec(pipes.Request, pipes.Response, pipes.Ownership); err != nil {
-				fmt.Fprintf(os.Stderr, "CheckCloexec: %v\n", err)
-				os.Exit(96)
-			}
-			// The opt-in stuck mode makes this worker-host child ignore
-			// everything — its request pipe, its ownership pipe — and live
-			// forever, so adapter tests can exercise the bounded fallback
-			// kill. The optional pid-file environment records the exact
-			// child pid for the spawning test. Unset or empty keeps the
-			// ownership-EOF behavior every earlier role-process test
-			// relies on.
-			if os.Getenv(workerHostStuckEnv) != "" {
-				if pidPath := os.Getenv(workerHostStuckPIDFileEnv); pidPath != "" {
-					_ = os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
-				}
-				// A bare select {} would trip the runtime deadlock
-				// detector and exit by itself, defeating the stuck mode.
-				for {
-					time.Sleep(24 * time.Hour)
-				}
-			}
-			// The opt-in closed-response mode closes this worker-host
-			// child's response writer and then lives forever ignoring
-			// everything, exactly like the stuck mode, so adapter tests can
-			// observe a response stream at EOF while the child itself is
-			// still running. The pid-file environment of the stuck mode
-			// records the exact child pid. Unset or empty keeps the
-			// ownership-EOF behavior every earlier role-process test relies
-			// on.
-			if os.Getenv(workerHostClosedResponseEnv) != "" {
-				if pidPath := os.Getenv(workerHostStuckPIDFileEnv); pidPath != "" {
-					_ = os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid())), 0o600)
-				}
-				_ = pipes.Response.Close()
-				// A bare select {} would trip the runtime deadlock
-				// detector and exit by itself, defeating the mode.
-				for {
-					time.Sleep(24 * time.Hour)
-				}
-			}
-			// The opt-in crash mode exits immediately with code 3 without
-			// reading anything, so adapter tests can exercise the
-			// host-exited-without-terminal-result path. Unset or empty
-			// keeps the ownership-EOF behavior.
-			if os.Getenv(workerHostCrashEnv) != "" {
-				pipes.Close()
-				os.Exit(3)
-			}
-			// The opt-in execute mode dispatches the real production
-			// child-side worker-host handler over these pipes. Unset or
-			// empty keeps the ownership-EOF behavior every earlier
-			// role-process test relies on.
-			if os.Getenv(workerHostExecuteEnv) != "" {
-				// The spawning test may bound this child's response write
-				// grace through the child's own environment: the child
-				// parses it here in TestMain and sets its own
-				// workerHostWriteGrace, so real-subprocess tests never
-				// mutate the parent process's package global. Unset or
-				// empty keeps the production default.
-				if grace := os.Getenv(workerHostWriteGraceEnv); grace != "" {
-					d, perr := time.ParseDuration(grace)
-					if perr != nil || d <= 0 {
-						fmt.Fprintf(os.Stderr, "parse %s %q: %v\n", workerHostWriteGraceEnv, grace, perr)
-						os.Exit(85)
-					}
-					workerHostWriteGrace = d
-				}
-				exchange, err := receiveWorkerHost(pipes)
-				if err != nil {
-					fmt.Fprintf(os.Stderr, "receiveWorkerHost: %v\n", err)
-					os.Exit(71)
-				}
-				_ = exchange
-				os.Exit(0)
-			}
-			// The opt-in protocol-failure mode scripts one misbehaving
-			// host exchange: after reading the one request frame it puts
-			// one malformed frame (an unknown kind) on the wire, then one
-			// strictly valid completed terminal result frame, and exits 0
-			// on its own. Adapter tests use it to prove that a later
-			// terminal result never overrides an earlier protocol
-			// failure. Unset or empty keeps the ownership-EOF behavior
-			// every earlier role-process test relies on.
-			if os.Getenv(workerHostProtocolFailureEnv) != "" {
-				runWorkerHostProtocolFailureChild(pipes)
-			}
-			// This test role waits only for owner EOF while keeping
-			// request/response open. It intentionally never reads fd3.
-			defer pipes.Close()
-			buf := make([]byte, 1)
-			for {
-				n, err := pipes.Ownership.Read(buf)
-				switch {
-				case n == 0 && err == io.EOF:
-					// Clean EOF reached.
-					pipes.Close()
-					os.Exit(0)
-				case n > 0:
-					// Ownership pipe carries no bytes; unexpected byte.
-					pipes.Close()
-					os.Exit(97)
-				default:
-					// Other error.
-					pipes.Close()
-					os.Exit(98)
-				}
-			}
+			os.Exit(workerhost.Serve(os.Stderr))
 		}
 	}
 	code := m.Run()
 	bgtest.RemoveBuilds()
 	os.Exit(code)
-}
-
-// runWorkerHostProtocolFailureChild is the opt-in malformed-then-terminal
-// TestMain child mode: it reads exactly one request frame, writes one
-// malformed response frame — a strictly valid JSON document whose kind
-// is unknown, so the strict parent decode refuses it as a protocol
-// failure rather than a transport failure — then one strictly valid
-// completed terminal result frame, closes the child transport ends, and
-// exits 0. It never returns.
-func runWorkerHostProtocolFailureChild(pipes *roleproc.Child) {
-	if _, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit); err != nil {
-		fmt.Fprintf(os.Stderr, "protocol failure child: read request frame: %v\n", err)
-		os.Exit(86)
-	}
-	malformed := []byte(`{"schemaVersion":1,"kind":"not-a-real-kind"}`)
-	if err := roleproc.WriteFrame(pipes.Response, malformed, roleproc.FrameLimit); err != nil {
-		fmt.Fprintf(os.Stderr, "protocol failure child: write malformed frame: %v\n", err)
-		os.Exit(86)
-	}
-	terminal, err := encodeWorkerHostResult(pi.WorkerResult{
-		Status:      pi.StatusCompleted,
-		Explanation: "completed result sent after the malformed frame",
-	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "protocol failure child: encode terminal result: %v\n", err)
-		os.Exit(86)
-	}
-	if err := roleproc.WriteFrame(pipes.Response, terminal, roleproc.FrameLimit); err != nil {
-		fmt.Fprintf(os.Stderr, "protocol failure child: write terminal frame: %v\n", err)
-		os.Exit(86)
-	}
-	pipes.Close()
-	os.Exit(0)
 }
 
 // supervisorHandoffChildAcceptedSnapshot reads exactly one bounded request

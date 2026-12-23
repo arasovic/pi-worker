@@ -1,4 +1,4 @@
-package background
+package workerhost
 
 import (
 	"bytes"
@@ -12,30 +12,30 @@ import (
 
 // workerHostResponseSchemaVersion is the only wire schema version
 // accepted and produced for a worker-host response frame.
-const workerHostResponseSchemaVersion = 1
+const responseSchemaVersion = 1
 
 // workerHostFrameKind names one worker-host response frame kind.
-type workerHostFrameKind string
+type frameKind string
 
 const (
 	// workerHostFrameProcessStart is one process-start notification: the
 	// child host reports the identity of one Pi process it launched —
 	// including every startup-retry identity, in launch order, before the
 	// terminal result frame.
-	workerHostFrameProcessStart workerHostFrameKind = "process-start"
+	frameProcessStart frameKind = "process-start"
 	// workerHostFrameActivity is one activity notification: the child host
 	// reports what the running worker's Pi subprocess is doing — on every
 	// tool start and otherwise at most once per activity interval. There
 	// may be any number of them before the terminal result frame.
-	workerHostFrameActivity workerHostFrameKind = "activity"
+	frameActivity frameKind = "activity"
 	// workerHostFrameResult is the single terminal result frame carrying
 	// exactly one pi.WorkerResult, preserved field for field.
-	workerHostFrameResult workerHostFrameKind = "result"
+	frameResult frameKind = "result"
 )
 
 // workerHostResponse is one decoded worker-host response frame.
-type workerHostResponse struct {
-	kind     workerHostFrameKind
+type response struct {
+	kind     frameKind
 	workerID int // process-start and activity frames
 	pid      int // process-start frames only
 	activity pi.Activity
@@ -46,7 +46,7 @@ type workerHostResponse struct {
 // frame. Result is an inline value so the payload key is always present
 // on the wire for result frames; process-start frames carry only the two
 // id fields.
-type workerHostResponseJSON struct {
+type responseJSON struct {
 	SchemaVersion int             `json:"schemaVersion"`
 	Kind          string          `json:"kind"`
 	WorkerID      *int            `json:"workerId,omitempty"`
@@ -57,16 +57,16 @@ type workerHostResponseJSON struct {
 
 // encodeWorkerHostProcessStart validates one process identity and returns
 // its response frame as JSON bytes.
-func encodeWorkerHostProcessStart(workerID, pid int) ([]byte, error) {
+func encodeProcessStart(workerID, pid int) ([]byte, error) {
 	if workerID <= 0 {
 		return nil, fmt.Errorf("encode worker host response: workerId must be positive, got %d", workerID)
 	}
 	if pid <= 0 {
 		return nil, fmt.Errorf("encode worker host response: pid must be positive, got %d", pid)
 	}
-	data, err := json.Marshal(workerHostResponseJSON{
-		SchemaVersion: workerHostResponseSchemaVersion,
-		Kind:          string(workerHostFrameProcessStart),
+	data, err := json.Marshal(responseJSON{
+		SchemaVersion: responseSchemaVersion,
+		Kind:          string(frameProcessStart),
 		WorkerID:      &workerID,
 		PID:           &pid,
 	})
@@ -79,17 +79,17 @@ func encodeWorkerHostProcessStart(workerID, pid int) ([]byte, error) {
 // encodeWorkerHostActivity validates one activity report and returns its
 // response frame as JSON bytes. The same rules the strict decoder applies
 // are enforced here, so an invalid activity is never put on the wire.
-func encodeWorkerHostActivity(workerID int, activity pi.Activity) ([]byte, error) {
-	if err := validateWorkerHostActivity(workerID, activity); err != nil {
+func encodeActivity(workerID int, activity pi.Activity) ([]byte, error) {
+	if err := validateActivity(workerID, activity); err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}
 	activityData, err := json.Marshal(activity)
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}
-	data, err := json.Marshal(workerHostResponseJSON{
-		SchemaVersion: workerHostResponseSchemaVersion,
-		Kind:          string(workerHostFrameActivity),
+	data, err := json.Marshal(responseJSON{
+		SchemaVersion: responseSchemaVersion,
+		Kind:          string(frameActivity),
 		WorkerID:      &workerID,
 		Activity:      activityData,
 	})
@@ -104,7 +104,7 @@ func encodeWorkerHostActivity(workerID int, activity pi.Activity) ([]byte, error
 // non-zero event time, and a bounded projected tool name. The name is
 // either a built-in name or the fixed unknown placeholder, so the byte
 // bound is a backstop, not the projection itself.
-func validateWorkerHostActivity(workerID int, activity pi.Activity) error {
+func validateActivity(workerID int, activity pi.Activity) error {
 	if workerID <= 0 {
 		return fmt.Errorf("workerId must be positive, got %d", workerID)
 	}
@@ -126,14 +126,14 @@ func validateWorkerHostActivity(workerID int, activity pi.Activity) error {
 // validated here — the strict decode side is what refuses invalid
 // terminal results, and an invalid terminal result must never imply
 // success.
-func encodeWorkerHostResult(result pi.WorkerResult) ([]byte, error) {
+func encodeResult(result pi.WorkerResult) ([]byte, error) {
 	resultData, err := json.Marshal(result)
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}
-	data, err := json.Marshal(workerHostResponseJSON{
-		SchemaVersion: workerHostResponseSchemaVersion,
-		Kind:          string(workerHostFrameResult),
+	data, err := json.Marshal(responseJSON{
+		SchemaVersion: responseSchemaVersion,
+		Kind:          string(frameResult),
 		Result:        resultData,
 	})
 	if err != nil {
@@ -147,76 +147,76 @@ func encodeWorkerHostResult(result pi.WorkerResult) ([]byte, error) {
 // trailing data, a wrong schema version, an unknown kind, payload fields
 // that do not belong to the kind, absent or null payload values, and an
 // invalid terminal worker result are all rejected.
-func decodeWorkerHostResponse(data []byte) (workerHostResponse, error) {
+func decodeResponse(data []byte) (response, error) {
 	if !utf8.Valid(data) {
-		return workerHostResponse{}, fmt.Errorf("decode worker host response: input is not valid UTF-8")
+		return response{}, fmt.Errorf("decode worker host response: input is not valid UTF-8")
 	}
-	var wire workerHostResponseJSON
+	var wire responseJSON
 	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
-		return workerHostResponse{}, fmt.Errorf("decode worker host response: %w", err)
+		return response{}, fmt.Errorf("decode worker host response: %w", err)
 	}
-	if wire.SchemaVersion != workerHostResponseSchemaVersion {
-		return workerHostResponse{}, fmt.Errorf("decode worker host response: schemaVersion must be %d, got %d", workerHostResponseSchemaVersion, wire.SchemaVersion)
+	if wire.SchemaVersion != responseSchemaVersion {
+		return response{}, fmt.Errorf("decode worker host response: schemaVersion must be %d, got %d", responseSchemaVersion, wire.SchemaVersion)
 	}
-	switch workerHostFrameKind(wire.Kind) {
-	case workerHostFrameProcessStart:
+	switch frameKind(wire.Kind) {
+	case frameProcessStart:
 		if wire.Result != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: process-start frame must not carry a result payload")
+			return response{}, fmt.Errorf("decode worker host response: process-start frame must not carry a result payload")
 		}
 		if wire.Activity != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: process-start frame must not carry an activity payload")
+			return response{}, fmt.Errorf("decode worker host response: process-start frame must not carry an activity payload")
 		}
 		if wire.WorkerID == nil || wire.PID == nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: process-start frame requires workerId and pid")
+			return response{}, fmt.Errorf("decode worker host response: process-start frame requires workerId and pid")
 		}
 		if *wire.WorkerID <= 0 {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: process-start workerId must be positive, got %d", *wire.WorkerID)
+			return response{}, fmt.Errorf("decode worker host response: process-start workerId must be positive, got %d", *wire.WorkerID)
 		}
 		if *wire.PID <= 0 {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: process-start pid must be positive, got %d", *wire.PID)
+			return response{}, fmt.Errorf("decode worker host response: process-start pid must be positive, got %d", *wire.PID)
 		}
-		return workerHostResponse{kind: workerHostFrameProcessStart, workerID: *wire.WorkerID, pid: *wire.PID}, nil
-	case workerHostFrameActivity:
+		return response{kind: frameProcessStart, workerID: *wire.WorkerID, pid: *wire.PID}, nil
+	case frameActivity:
 		if wire.PID != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity frame must not carry a pid payload")
+			return response{}, fmt.Errorf("decode worker host response: activity frame must not carry a pid payload")
 		}
 		if wire.Result != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity frame must not carry a result payload")
+			return response{}, fmt.Errorf("decode worker host response: activity frame must not carry a result payload")
 		}
 		if wire.WorkerID == nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity frame requires workerId")
+			return response{}, fmt.Errorf("decode worker host response: activity frame requires workerId")
 		}
 		if len(wire.Activity) == 0 || isJSONNull(wire.Activity) {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity frame requires an activity payload")
+			return response{}, fmt.Errorf("decode worker host response: activity frame requires an activity payload")
 		}
 		var activity pi.Activity
 		if err := durable.DecodeStrict(bytes.NewReader(wire.Activity), &activity); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity: %w", err)
+			return response{}, fmt.Errorf("decode worker host response: activity: %w", err)
 		}
-		if err := validateWorkerHostActivity(*wire.WorkerID, activity); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity: %w", err)
+		if err := validateActivity(*wire.WorkerID, activity); err != nil {
+			return response{}, fmt.Errorf("decode worker host response: activity: %w", err)
 		}
-		return workerHostResponse{kind: workerHostFrameActivity, workerID: *wire.WorkerID, activity: activity}, nil
-	case workerHostFrameResult:
+		return response{kind: frameActivity, workerID: *wire.WorkerID, activity: activity}, nil
+	case frameResult:
 		if wire.WorkerID != nil || wire.PID != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: result frame must not carry a process identity payload")
+			return response{}, fmt.Errorf("decode worker host response: result frame must not carry a process identity payload")
 		}
 		if wire.Activity != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: result frame must not carry an activity payload")
+			return response{}, fmt.Errorf("decode worker host response: result frame must not carry an activity payload")
 		}
 		if len(wire.Result) == 0 || isJSONNull(wire.Result) {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: result frame requires a result payload")
+			return response{}, fmt.Errorf("decode worker host response: result frame requires a result payload")
 		}
 		var result pi.WorkerResult
 		if err := durable.DecodeStrict(bytes.NewReader(wire.Result), &result); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: result: %w", err)
+			return response{}, fmt.Errorf("decode worker host response: result: %w", err)
 		}
-		if err := validateWorkerHostTerminalResult(result); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: %w", err)
+		if err := validateResult(result); err != nil {
+			return response{}, fmt.Errorf("decode worker host response: %w", err)
 		}
-		return workerHostResponse{kind: workerHostFrameResult, result: result}, nil
+		return response{kind: frameResult, result: result}, nil
 	default:
-		return workerHostResponse{}, fmt.Errorf("decode worker host response: unknown kind %q", wire.Kind)
+		return response{}, fmt.Errorf("decode worker host response: unknown kind %q", wire.Kind)
 	}
 }
 
@@ -225,7 +225,7 @@ func decodeWorkerHostResponse(data []byte) (workerHostResponse, error) {
 // produces a defined status, so an absent or unknown status proves the
 // terminal frame is invalid — and an invalid terminal result never
 // implies success.
-func validateWorkerHostTerminalResult(result pi.WorkerResult) error {
+func validateResult(result pi.WorkerResult) error {
 	switch result.Status {
 	case pi.StatusCompleted, pi.StatusFailed, pi.StatusTimedOut,
 		pi.StatusCancelled, pi.StatusUnavailable, pi.StatusError:
@@ -233,4 +233,9 @@ func validateWorkerHostTerminalResult(result pi.WorkerResult) error {
 	default:
 		return fmt.Errorf("result status %q is not a defined worker status", result.Status)
 	}
+}
+
+// isJSONNull reports whether raw holds the JSON null literal.
+func isJSONNull(raw json.RawMessage) bool {
+	return bytes.Equal(raw, []byte("null"))
 }

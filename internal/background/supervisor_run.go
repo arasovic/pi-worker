@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/background/workerhost"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -173,15 +174,15 @@ var supervisorStderr io.Writer = os.Stderr
 // snapshot through the production private worker host. executable names the
 // same-binary role executable that spawns worker-host children.
 func runAcceptedRun(ctx context.Context, executable string, result supervisorStartResult) error {
-	adapter := newWorkerHostAdapter(executable, result.request.piExecutable)
+	config := workerhost.Config{RoleExecutable: executable, PiExecutable: result.request.piExecutable}
 	if result.request.debug {
-		adapter.debugLog = filepath.Join(result.request.backgroundRoot, result.request.runID, runlog.DebugLogFileName)
-		adapter.debugStart = result.request.acceptedAt
+		config.DebugLog = filepath.Join(result.request.backgroundRoot, result.request.runID, runlog.DebugLogFileName)
+		config.DebugStart = result.request.acceptedAt
 	}
 	if !result.request.noTranscript {
-		adapter.runDir = filepath.Join(result.request.backgroundRoot, result.request.runID)
+		config.RunDir = filepath.Join(result.request.backgroundRoot, result.request.runID)
 	}
-	return runAcceptedRunWith(ctx, adapter, result)
+	return runAcceptedRunWith(ctx, workerhost.NewAdapter(config), result)
 }
 
 // runAcceptedRunWith drives an accepted supervisor start result through

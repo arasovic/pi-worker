@@ -1,6 +1,6 @@
 //go:build darwin
 
-package background
+package workerhost
 
 import (
 	"os"
@@ -11,7 +11,7 @@ import (
 // not queryable there through x/sys. Tests fall back to a fixed payload
 // far above the default pipe capacity. Linux implements the same
 // function with F_GETPIPE_SZ.
-func workerHostPipeCapacityBytes(t *testing.T, f *os.File) int {
+func pipeCapacityBytes(t *testing.T, f *os.File) int {
 	t.Helper()
 	_ = f
 	return 0

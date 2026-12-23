@@ -15,10 +15,18 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/background/workerhost"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 	"golang.org/x/sys/unix"
+)
+
+// The flow tests switch a supervisor child into a driver that runs one real
+// worker host after the start exchange.
+const (
+	supervisorDriverOutcomeEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_OUTCOME"
+	supervisorDriverHoldEnv    = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HOLD"
 )
 
 // supervisorDriverEvent is one JSON-lines event the flow-test supervisor
@@ -151,11 +159,9 @@ func runSupervisorWorkerDriver(pipes *roleproc.Child, outcomePath, hold string) 
 	if err != nil {
 		exitErr("resolve executable: %v", err)
 	}
-	// The spawned worker-host child must dispatch the real handler.
-	_ = os.Setenv(workerHostExecuteEnv, "1")
 	task := req.tasks[0]
 	var piPIDs []int
-	adapter := newWorkerHostAdapter(exe, req.piExecutable)
+	adapter := workerhost.NewAdapter(workerhost.Config{RoleExecutable: exe, PiExecutable: req.piExecutable})
 	runCtx, runCancel := context.WithTimeout(context.Background(), req.executionTimeout)
 	workerResult := adapter.Run(runCtx, pi.WorkerRequest{
 		Model:         task.Model,

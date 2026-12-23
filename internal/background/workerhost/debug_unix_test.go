@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package workerhost
 
 import (
 	"encoding/json"
@@ -36,16 +36,16 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 		t.Fatalf("create directory at the debug file: %v", err)
 	}
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
 	req.debugLog = debugLog
 	req.debugStart = time.Now().UTC()
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	if final.result.Status != pi.StatusCompleted || final.result.Explanation != "debug answer" {
 		t.Fatalf("terminal result = %+v, want the worker completed despite its debug file", final.result)
 	}
@@ -53,7 +53,7 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 	if !strings.HasPrefix(final.result.Warning, retry+"debug log unavailable: ") {
 		t.Fatalf("warning = %q, want the retry warning joined with the debug log warning", final.result.Warning)
 	}
-	if out := waitWorkerHostChild(t, done, 15*time.Second); out.err != nil {
+	if out := waitServer(t, done, 15*time.Second); out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
 }
@@ -68,20 +68,20 @@ func TestWorkerHostKeepsTheTranscriptInItsDirectory(t *testing.T) {
 		t.Fatalf("create run directory: %v", err)
 	}
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
 	req.transcriptDir = dir
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	want := filepath.Join(dir, "fakepi-session.jsonl")
 	if final.result.Status != pi.StatusCompleted || final.result.Transcript != want || final.result.Warning != "" {
 		t.Fatalf("terminal result = %+v, want completed with transcript %q and no warning", final.result, want)
 	}
-	if out := waitWorkerHostChild(t, done, 15*time.Second); out.err != nil {
+	if out := waitServer(t, done, 15*time.Second); out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
 	info, err := os.Stat(dir)
@@ -106,19 +106,19 @@ func TestWorkerHostRefusesAnExistingTranscriptDir(t *testing.T) {
 		t.Fatalf("create transcript directory first: %v", err)
 	}
 
-	fx := newWorkerHostFixture(t)
-	req := validWorkerHostRequest()
+	fx := newFixture(t)
+	req := validRequest()
 	req.workspace = t.TempDir()
 	req.piExecutable = bgtest.FakePi(t)
 	req.transcriptDir = dir
-	sendWorkerHostRequest(t, fx, req)
-	done := startWorkerHostChild(fx)
+	sendRequest(t, fx, req)
+	done := startServer(fx)
 
-	final := readWorkerHostTerminalFrame(t, fx)
+	final := readResult(t, fx)
 	if final.result.Status != pi.StatusCompleted || final.result.Transcript != "" || !strings.HasPrefix(final.result.Warning, "transcript unavailable: ") {
 		t.Fatalf("terminal result = %+v, want completed with no transcript and a transcript warning", final.result)
 	}
-	if out := waitWorkerHostChild(t, done, 15*time.Second); out.err != nil {
+	if out := waitServer(t, done, 15*time.Second); out.err != nil {
 		t.Fatalf("receiveWorkerHost: %v", out.err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
