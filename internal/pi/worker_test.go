@@ -180,13 +180,7 @@ func TestWorkerHeartbeatCoversSetupAndStopsBeforeTheFinalStatus(t *testing.T) {
 	clock := &fakeClock{t: time.Unix(0, 0)}
 	var out bytes.Buffer
 	sink := newDebugSinkWithClock(&out, clock.t, clock.now)
-	// Unbuffered ticks: a send succeeds only while the heartbeat loop waits.
-	timer := &deterministicHeartbeatTimer{
-		ticks:  make(chan time.Time),
-		resets: make(chan time.Duration, 64),
-		stops:  make(chan struct{}, 1),
-	}
-	sink.newHeartbeatTimer = func(time.Duration) debugTimer { return timer }
+	timer := driveHeartbeat(sink)
 
 	result, _ := runScripted(t, context.Background(), New(fakePiBin), answerScript("done"), WorkerRequest{
 		Debug: sink,
@@ -201,10 +195,8 @@ func TestWorkerHeartbeatCoversSetupAndStopsBeforeTheFinalStatus(t *testing.T) {
 	if result.Status != StatusCompleted {
 		t.Fatalf("status = %q, error = %q", result.Status, result.Error)
 	}
-	select {
-	case timer.ticks <- clock.now():
+	if timer.running() {
 		t.Error("heartbeat loop still running after Run")
-	default:
 	}
 	bodies := debugBodies(t, out.String())
 	beat := slices.IndexFunc(bodies, func(body string) bool { return strings.Contains(body, "phase=waiting-for-pi") })
