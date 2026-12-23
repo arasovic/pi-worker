@@ -85,7 +85,7 @@ type wireConfig struct {
 func loadFile(path string, r io.Reader) (Config, error) {
 	var wire wireConfig
 	if err := durable.DecodeStrict(r, &wire); err != nil {
-		return Config{}, fmt.Errorf("load config %s: %v", path, err)
+		return Config{}, fmt.Errorf("load config %s: %w", path, err)
 	}
 
 	var cfg Config
@@ -109,7 +109,7 @@ func loadFile(path string, r io.Reader) (Config, error) {
 		}
 		mw, err := parsePositiveInt(wire.MaxModelWorkers)
 		if err != nil {
-			return Config{}, fmt.Errorf("load config %s: maxModelWorkers must be a positive integer: %v", path, err)
+			return Config{}, fmt.Errorf("load config %s: maxModelWorkers must be a positive integer: %w", path, err)
 		}
 		cfg = Config{
 			SchemaVersion:   2,
