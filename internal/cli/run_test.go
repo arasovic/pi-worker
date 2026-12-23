@@ -181,30 +181,28 @@ func TestRunTakesTheWorkerLimitFromTheConfiguration(t *testing.T) {
 	requireExist(t, true, filepath.Join(filepath.Dir(configPath), "admission"))
 }
 
-func TestRunCtrlC(t *testing.T) {
-	t.Run("during the worker", func(t *testing.T) {
-		cli := newTestCLI()
-		newGitWorkspace(t)
-		manager := cli.useFakePi(t, heldScript("done", time.Minute))
-		pidFile := filepath.Join(t.TempDir(), "pi.pid")
-		t.Setenv("FAKEPI_PIDFILE", pidFile)
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		r := cli.startInFlight(ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
-		waitForPrompt(t)
-		piPID := readPIDFile(t, pidFile)
-		cancel()
+func TestRunCtrlCEndsTheWorkerAndStoresACancelledRun(t *testing.T) {
+	cli := newTestCLI()
+	newGitWorkspace(t)
+	manager := cli.useFakePi(t, heldScript("done", time.Minute))
+	pidFile := filepath.Join(t.TempDir(), "pi.pid")
+	t.Setenv("FAKEPI_PIDFILE", pidFile)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := cli.startInFlight(ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go"})
+	waitForPrompt(t)
+	piPID := readPIDFile(t, pidFile)
+	cancel()
 
-		code, stdout, stderr := r.finish(t, 30*time.Second)
-		if code != 8 || decodeObject(t, stdout)["outcome"] != "cancelled" {
-			t.Fatalf("run = (%d, %q, %q), want exit 8 and the cancelled run", code, stdout, stderr)
-		}
-		snap, err := manager.Status(runIDFromRunLine(t, stderr))
-		if err != nil || !snap.Terminal || snap.Outcome == nil || *snap.Outcome != contracts.OutcomeCancelled {
-			t.Fatalf("stored run = (%+v, %v), want it over and cancelled", snap, err)
-		}
-		waitForProcessGone(t, "fake Pi", piPID)
-	})
+	code, stdout, stderr := r.finish(t, 30*time.Second)
+	if code != 8 || decodeObject(t, stdout)["outcome"] != "cancelled" {
+		t.Fatalf("run = (%d, %q, %q), want exit 8 and the cancelled run", code, stdout, stderr)
+	}
+	snap, err := manager.Status(runIDFromRunLine(t, stderr))
+	if err != nil || !snap.Terminal || snap.Outcome == nil || *snap.Outcome != contracts.OutcomeCancelled {
+		t.Fatalf("stored run = (%+v, %v), want it over and cancelled", snap, err)
+	}
+	waitForProcessGone(t, "fake Pi", piPID)
 }
 
 // A run whose time is spent or that is cancelled before it is accepted starts
