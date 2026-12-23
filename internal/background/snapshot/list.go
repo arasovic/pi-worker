@@ -43,7 +43,7 @@ func (s *Store) listEntry(runID string) runlog.Run {
 	path := filepath.Join(s.root, runID)
 	snap, err := s.Load(runID)
 	if err != nil {
-		return runlog.Run{RunID: runID, Models: []string{}, Outcome: "unknown", Path: path}
+		return runlog.Run{RunID: runID, Models: []string{}, Outcome: runlog.OutcomeUnknown, Path: path}
 	}
 	return runlog.Run{
 		RunID:     snap.RunID,
@@ -63,9 +63,9 @@ func (s Snapshot) listedOutcome(runDir string) string {
 	case s.Terminal && s.Outcome != nil:
 		return string(*s.Outcome)
 	case runlog.OwnerAlive(runDir, s.Supervisor.PID, s.Supervisor.CreateTime):
-		return "running"
+		return runlog.OutcomeRunning
 	default:
-		return "interrupted"
+		return runlog.OutcomeInterrupted
 	}
 }
 
