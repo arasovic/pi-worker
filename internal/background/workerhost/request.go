@@ -72,36 +72,44 @@ func encodeRequest(req request) ([]byte, error) {
 // decodeRequest reads one request frame. It refuses unknown fields, trailing
 // data and invalid values.
 func decodeRequest(data []byte) (request, error) {
-	if !utf8.Valid(data) {
-		return request{}, fmt.Errorf("decode worker host request: input is not valid UTF-8")
+	req, err := parseRequest(data)
+	if err == nil {
+		err = validateRequest(req)
 	}
-	var wire requestJSON
-	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
-		return request{}, fmt.Errorf("decode worker host request: %w", err)
-	}
-	if wire.SchemaVersion != requestSchemaVersion {
-		return request{}, fmt.Errorf("decode worker host request: schemaVersion must be %d, got %d", requestSchemaVersion, wire.SchemaVersion)
-	}
-	req := request{
-		workerID:      wire.WorkerID,
-		workspace:     wire.Workspace,
-		model:         wire.Model,
-		thinkingLevel: pi.ThinkingLevel(wire.ThinkingLevel),
-		prompt:        wire.Prompt,
-		piExecutable:  wire.PiExecutable,
-		debugLog:      wire.DebugLog,
-		debugStart:    wire.DebugStart,
-		transcriptDir: wire.TranscriptDir,
-	}
-	d, err := time.ParseDuration(wire.ExecutionTimeout)
 	if err != nil {
-		return request{}, fmt.Errorf("decode worker host request: executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)
-	}
-	req.executionTimeout = d
-	if err := validateRequest(req); err != nil {
 		return request{}, fmt.Errorf("decode worker host request: %w", err)
 	}
 	return req, nil
+}
+
+// parseRequest turns a frame into a request without judging its values.
+func parseRequest(data []byte) (request, error) {
+	if !utf8.Valid(data) {
+		return request{}, fmt.Errorf("input is not valid UTF-8")
+	}
+	var wire requestJSON
+	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
+		return request{}, err
+	}
+	if wire.SchemaVersion != requestSchemaVersion {
+		return request{}, fmt.Errorf("schemaVersion must be %d, got %d", requestSchemaVersion, wire.SchemaVersion)
+	}
+	timeout, err := time.ParseDuration(wire.ExecutionTimeout)
+	if err != nil {
+		return request{}, fmt.Errorf("executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)
+	}
+	return request{
+		workerID:         wire.WorkerID,
+		workspace:        wire.Workspace,
+		model:            wire.Model,
+		thinkingLevel:    pi.ThinkingLevel(wire.ThinkingLevel),
+		prompt:           wire.Prompt,
+		piExecutable:     wire.PiExecutable,
+		executionTimeout: timeout,
+		debugLog:         wire.DebugLog,
+		debugStart:       wire.DebugStart,
+		transcriptDir:    wire.TranscriptDir,
+	}, nil
 }
 
 // validateRequest applies to both directions. Its checks repeat those of

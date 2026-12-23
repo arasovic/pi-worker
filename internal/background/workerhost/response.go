@@ -49,16 +49,7 @@ func encodeProcessStart(workerID, pid int) ([]byte, error) {
 	if pid <= 0 {
 		return nil, fmt.Errorf("encode worker host response: pid must be positive, got %d", pid)
 	}
-	data, err := json.Marshal(responseJSON{
-		SchemaVersion: responseSchemaVersion,
-		Kind:          string(frameProcessStart),
-		WorkerID:      &workerID,
-		PID:           &pid,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode worker host response: %w", err)
-	}
-	return data, nil
+	return marshalResponse(frameProcessStart, responseJSON{WorkerID: &workerID, PID: &pid})
 }
 
 func encodeActivity(workerID int, activity pi.Activity) ([]byte, error) {
@@ -69,16 +60,7 @@ func encodeActivity(workerID int, activity pi.Activity) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}
-	data, err := json.Marshal(responseJSON{
-		SchemaVersion: responseSchemaVersion,
-		Kind:          string(frameActivity),
-		WorkerID:      &workerID,
-		Activity:      activityData,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("encode worker host response: %w", err)
-	}
-	return data, nil
+	return marshalResponse(frameActivity, responseJSON{WorkerID: &workerID, Activity: activityData})
 }
 
 // validateActivity applies to both directions. LastTool is a built-in name or a
@@ -106,11 +88,12 @@ func encodeResult(result pi.WorkerResult) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}
-	data, err := json.Marshal(responseJSON{
-		SchemaVersion: responseSchemaVersion,
-		Kind:          string(frameResult),
-		Result:        resultData,
-	})
+	return marshalResponse(frameResult, responseJSON{Result: resultData})
+}
+
+func marshalResponse(kind frameKind, wire responseJSON) ([]byte, error) {
+	wire.SchemaVersion, wire.Kind = responseSchemaVersion, string(kind)
+	data, err := json.Marshal(wire)
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host response: %w", err)
 	}

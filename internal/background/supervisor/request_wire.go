@@ -87,7 +87,7 @@ func decodeRequest(data []byte) (Request, error) {
 	if wire.SchemaVersion != requestSchemaVersion {
 		return fail(fmt.Errorf("schemaVersion must be %d, got %d", requestSchemaVersion, wire.SchemaVersion))
 	}
-	req, err := wire.fromJSON()
+	req, err := wire.toRequest()
 	if err != nil {
 		return fail(err)
 	}
@@ -131,8 +131,8 @@ func (req Request) toJSON() requestJSON {
 	return wire
 }
 
-// fromJSON returns a request that shares no memory with wire.
-func (wire requestJSON) fromJSON() (Request, error) {
+// toRequest returns a request that shares no memory with wire.
+func (wire requestJSON) toRequest() (Request, error) {
 	timeout, err := time.ParseDuration(wire.ExecutionTimeout)
 	if err != nil {
 		return Request{}, fmt.Errorf("executionTimeout is not a valid duration: %q", wire.ExecutionTimeout)

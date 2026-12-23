@@ -335,14 +335,14 @@ func TestSupervisorStartRequestEncodeValidation(t *testing.T) {
 	}
 }
 
-// TestSupervisorStartRequestDecodedOwnsMemory checks that fromJSON clones
+// TestSupervisorStartRequestDecodedOwnsMemory checks that toRequest clones
 // the wire's verify, write, data, and worktree memory: mutating the wire
 // after conversion leaves the decoded request untouched.
 func TestSupervisorStartRequestDecodedOwnsMemory(t *testing.T) {
 	wire := validStartRequest().toJSON()
-	decoded, err := wire.fromJSON()
+	decoded, err := wire.toRequest()
 	if err != nil {
-		t.Fatalf("fromJSON: %v", err)
+		t.Fatalf("toRequest: %v", err)
 	}
 
 	wire.Verify[0] = "changed"
