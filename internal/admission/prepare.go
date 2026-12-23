@@ -3,7 +3,6 @@ package admission
 import (
 	"errors"
 	"fmt"
-	"math"
 )
 
 // Request describes one admission request.
@@ -22,24 +21,25 @@ func (g *Gate) Prepare(requests []Request) ([]*QueueTicket, error) {
 	if err := validateBatch(requests); err != nil {
 		return nil, fmt.Errorf("admission prepare: %w", err)
 	}
-	// The ids are generated before the lock is taken.
-	drafts, err := g.draftTickets(requests)
-	if err != nil {
-		return nil, fmt.Errorf("admission prepare: %w", err)
+	tickets := make([]*QueueTicket, len(requests))
+	for i := range tickets {
+		tickets[i] = &QueueTicket{gate: g, ticketID: g.newTicketID()}
 	}
-	err = g.updateState(func(st *state) (bool, error) {
-		if err := st.enqueue(drafts); err != nil {
-			return false, err
+	err := g.updateState(func(st *state) (bool, error) {
+		for i, r := range requests {
+			st.enqueue(ticket{
+				ID:              tickets[i].ticketID,
+				RunID:           r.RunID,
+				WorkerID:        r.WorkerID,
+				OwnerPID:        g.owner.PID,
+				OwnerCreateTime: g.owner.CreateTime,
+				State:           ticketQueued,
+			})
 		}
 		return true, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("admission prepare: %w", err)
-	}
-
-	tickets := make([]*QueueTicket, len(drafts))
-	for i, draft := range drafts {
-		tickets[i] = &QueueTicket{gate: g, ticketID: draft.ID}
 	}
 	return tickets, nil
 }
@@ -69,47 +69,10 @@ func validateBatch(requests []Request) error {
 	return nil
 }
 
-// draftTickets returns the queued tickets of the requests, without sequences.
-func (g *Gate) draftTickets(requests []Request) ([]ticket, error) {
-	drafts := make([]ticket, len(requests))
-	for i, r := range requests {
-		id, err := g.newTicketID()
-		if err != nil {
-			return nil, fmt.Errorf("request %d: %w", i+1, err)
-		}
-		drafts[i] = ticket{
-			ID:              id,
-			RunID:           r.RunID,
-			WorkerID:        r.WorkerID,
-			OwnerPID:        g.owner.PID,
-			OwnerCreateTime: g.owner.CreateTime,
-			State:           ticketQueued,
-		}
-	}
-	seen := make(map[string]bool, len(drafts))
-	for i, draft := range drafts {
-		if seen[draft.ID] {
-			return nil, fmt.Errorf("request %d: duplicate generated ticket id %q", i+1, draft.ID)
-		}
-		seen[draft.ID] = true
-	}
-	return drafts, nil
-}
-
-// enqueue appends the drafts to the queue with the next sequences.
-func (s *state) enqueue(drafts []ticket) error {
-	for i, draft := range drafts {
-		if s.find(draft.ID) >= 0 {
-			return fmt.Errorf("request %d: duplicate generated ticket id %q collides with existing ticket", i+1, draft.ID)
-		}
-	}
-	if s.NextSequence > math.MaxInt-len(drafts) {
-		return errors.New("sequence overflow")
-	}
-	for _, draft := range drafts {
-		draft.Sequence = s.NextSequence
-		s.NextSequence++
-		s.Tickets = append(s.Tickets, draft)
-	}
-	return nil
+// enqueue appends t with the next sequence. A repeated id or a sequence that
+// overflows makes the state invalid, which refuses the save.
+func (s *state) enqueue(t ticket) {
+	t.Sequence = s.NextSequence
+	s.NextSequence++
+	s.Tickets = append(s.Tickets, t)
 }

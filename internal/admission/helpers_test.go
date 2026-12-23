@@ -38,7 +38,7 @@ func openTestGate(t *testing.T, root string, maxLive int) *Gate {
 	g.procs = fakeProcesses(nil)
 	g.pollEvery = time.Millisecond
 	var ids atomic.Int32
-	g.newTicketID = func() (string, error) { return fmt.Sprintf("t%d", ids.Add(1)), nil }
+	g.newTicketID = func() string { return fmt.Sprintf("t%d", ids.Add(1)) }
 	if err := g.open(); err != nil {
 		t.Fatalf("open: %v", err)
 	}

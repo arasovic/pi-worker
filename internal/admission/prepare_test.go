@@ -3,6 +3,8 @@
 package admission
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"math"
@@ -45,7 +47,7 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 	one := []Request{{RunID: "run", WorkerID: 1}}
 	two := []Request{{RunID: "run", WorkerID: 1}, {RunID: "run", WorkerID: 2}}
 	ids := func(id string) func(*Gate) {
-		return func(g *Gate) { g.newTicketID = func() (string, error) { return id, nil } }
+		return func(g *Gate) { g.newTicketID = func() string { return id } }
 	}
 	for name, tc := range map[string]struct {
 		requests     []Request
@@ -53,24 +55,15 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 		nextSequence int
 		want         string
 	}{
-		"no requests":       {want: "requests must not be empty"},
-		"empty runId":       {requests: []Request{{WorkerID: 1}}, want: "request 1: runId must not be empty"},
-		"zero workerId":     {requests: []Request{{RunID: "run"}}, want: "request 1: workerId must be positive, got 0"},
-		"negative workerId": {requests: []Request{{RunID: "run", WorkerID: -3}}, want: "workerId must be positive, got -3"},
-		"two runs":          {requests: []Request{{RunID: "a", WorkerID: 1}, {RunID: "b", WorkerID: 2}}, want: `request 2: runId "b" must match first runId "a"`},
-		"repeated worker":   {requests: []Request{one[0], one[0]}, want: "request 2: duplicate workerId 1"},
-		"no id for a ticket": {requests: two, want: "request 2: no entropy", rig: func(g *Gate) {
-			calls := 0
-			g.newTicketID = func() (string, error) {
-				if calls++; calls == 2 {
-					return "", errors.New("no entropy")
-				}
-				return "new", nil
-			}
-		}},
-		"one id twice in a batch": {requests: two, rig: ids("new"), want: `request 2: duplicate generated ticket id "new"`},
-		"id of a queued ticket":   {requests: one, rig: ids("held"), want: "collides with existing ticket"},
-		"sequences used up":       {requests: two, nextSequence: math.MaxInt - 1, want: "sequence overflow"},
+		"no requests":             {want: "requests must not be empty"},
+		"empty runId":             {requests: []Request{{WorkerID: 1}}, want: "request 1: runId must not be empty"},
+		"zero workerId":           {requests: []Request{{RunID: "run"}}, want: "request 1: workerId must be positive, got 0"},
+		"negative workerId":       {requests: []Request{{RunID: "run", WorkerID: -3}}, want: "workerId must be positive, got -3"},
+		"two runs":                {requests: []Request{{RunID: "a", WorkerID: 1}, {RunID: "b", WorkerID: 2}}, want: `request 2: runId "b" must match first runId "a"`},
+		"repeated worker":         {requests: []Request{one[0], one[0]}, want: "request 2: duplicate workerId 1"},
+		"one id twice in a batch": {requests: two, rig: ids("new"), want: `save: duplicate ticket id "new"`},
+		"id of a queued ticket":   {requests: one, rig: ids("held"), want: `save: duplicate ticket id "held"`},
+		"sequences used up":       {requests: two, nextSequence: math.MaxInt - 1, want: "save: nextSequence must be positive"},
 		"failed save": {requests: one, want: "save: disk full", rig: func(g *Gate) {
 			g.save = func(state) error { return errors.New("disk full") }
 		}},
@@ -96,15 +89,14 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 	}
 }
 
-func TestPrepareSavesTheRemovalOfGoneOwnersEvenWhenItFails(t *testing.T) {
+func TestAFailedUpdateStillRemovesGoneOwners(t *testing.T) {
 	root := t.TempDir()
 	gone := queuedTicket("gone", 1, OwnerIdentity{PID: 9999, CreateTime: 1})
 	saveState(t, root, 3, gone, queuedTicket("held", 2, testOwner))
 	g := openTestGate(t, root, 1)
-	g.newTicketID = func() (string, error) { return "held", nil }
 
-	if _, err := g.Prepare([]Request{{RunID: "run", WorkerID: 1}}); err == nil {
-		t.Fatal("Prepare with a used id = nil, want an error")
+	if _, err := g.tryGrant(context.Background(), "missing"); !errors.Is(err, errQueueTicketMissing) {
+		t.Fatalf("tryGrant of a missing ticket = %v", err)
 	}
 	if got := queue(t, root); got != "held:queued" {
 		t.Errorf("queue = %q, want only the held ticket", got)
@@ -118,7 +110,7 @@ func TestConcurrentPreparesKeepEveryBatchWhole(t *testing.T) {
 	for i := range runs {
 		// Each Gate opens the lock file itself, as another process would.
 		g := openTestGate(t, root, 1)
-		g.newTicketID = randomTicketID
+		g.newTicketID = rand.Text
 		run := fmt.Sprintf("run%d", i)
 		wg.Go(func() {
 			if _, err := g.Prepare([]Request{{run, 1}, {run, 2}, {run, 3}}); err != nil {

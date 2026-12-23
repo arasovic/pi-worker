@@ -34,7 +34,7 @@ func TestPrepareFailureLeavesNothing(t *testing.T) {
 			plant: func(_ *testing.T, req *Request) { req.RunID = "bogus" }},
 		{name: "corrupt admission state", want: []string{"open admission gate"},
 			plant: func(t *testing.T, req *Request) { writeState(t, *req, []byte(`{"schemaVersion":`)) }},
-		{name: "ticket sequence overflow", want: []string{"prepare admission tickets", "sequence overflow"},
+		{name: "ticket sequence overflow", want: []string{"prepare admission tickets", "nextSequence must be positive"},
 			plant: func(t *testing.T, req *Request) {
 				writeState(t, *req, mustMarshalJSON(t, bgtest.AdmissionState{
 					SchemaVersion: 1, NextSequence: math.MaxInt, Tickets: []bgtest.AdmissionTicket{},

@@ -2,7 +2,6 @@ package admission
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,7 +22,7 @@ type Gate struct {
 	procs       processes
 	file        stateFile
 	save        func(state) error
-	newTicketID func() (string, error)
+	newTicketID func() string
 	pollEvery   time.Duration
 }
 
@@ -51,7 +50,7 @@ func newGate(root string, maxLive int) *Gate {
 		procs:       systemProcesses(),
 		file:        file,
 		save:        file.save,
-		newTicketID: randomTicketID,
+		newTicketID: rand.Text,
 		pollEvery:   defaultPollInterval,
 	}
 }
@@ -112,12 +111,4 @@ func (g *Gate) reapStale(st *state) bool {
 		return g.procs.status(OwnerIdentity{PID: t.OwnerPID, CreateTime: t.OwnerCreateTime}) == ownerStale
 	})
 	return len(st.Tickets) != before
-}
-
-func randomTicketID() (string, error) {
-	var buf [16]byte
-	if _, err := rand.Read(buf[:]); err != nil {
-		return "", fmt.Errorf("generate ticket id: %w", err)
-	}
-	return hex.EncodeToString(buf[:]), nil
 }
