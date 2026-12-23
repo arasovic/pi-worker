@@ -158,9 +158,11 @@ func TestFailedStampIsARunError(t *testing.T) {
 			req := validRequest("a", "b")
 			req.Workspace = newRepo(t)
 			req.Tasks[0].Writes, req.Tasks[1].Writes = declaredPaths("a.txt"), declaredPaths("b.txt")
+			// One task at a time, so that the nth command is always the same one.
+			accepted := preparedAdmission(t, openGate(t, 1), time.Now(), 2)
 			failNthGit(t, "diff --name-only", test.nth)
 
-			result, err := runAdmitted(t, context.Background(), succeed, req)
+			result, err := New(succeed, accepted).Run(context.Background(), req)
 
 			if err == nil || !strings.HasPrefix(err.Error(), test.want) || !reflect.DeepEqual(result, Result{}) {
 				t.Errorf("result = %+v, error = %v, want only %q", result, err, test.want)
