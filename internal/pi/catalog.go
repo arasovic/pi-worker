@@ -9,8 +9,8 @@ import (
 	"time"
 )
 
-// CatalogRequest describes one catalog query: the workspace the read-only
-// catalog process runs in, and the optional run-level debug sink.
+// CatalogRequest describes one catalog query, with the workspace of the
+// read-only catalog process and the optional run-level debug sink.
 type CatalogRequest struct {
 	Workspace string
 	Debug     *DebugSink

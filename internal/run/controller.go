@@ -86,8 +86,8 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	return result, tasks.admissionErr
 }
 
-// verify runs the check command once, and only on a completed run with a live
-// context: a partial run leaves the workspace half written.
+// verify runs the check command once. It runs only for a completed run with a
+// live context, because a partial run leaves the workspace half written.
 func (c *Controller) verify(ctx context.Context, req Request, result *Result) error {
 	if c.verifier == nil || len(req.Verify) == 0 || result.Status != contracts.RunCompleted || ctx.Err() != nil {
 		return nil

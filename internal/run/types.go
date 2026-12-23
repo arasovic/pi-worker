@@ -31,12 +31,12 @@ type Task struct {
 	Model         string
 	ThinkingLevel pi.ThinkingLevel
 	Writes        WriteDeclaration
-	// Data is read by the caller: the controller reads no files.
+	// Data is read by the caller. The controller reads no files.
 	Data []DataFile
 }
 
-// DataFile is one file carried into a prompt: the path that labels it and the
-// content that was read.
+// DataFile is one file carried into a prompt, with the path that labels it and
+// the content that was read.
 type DataFile struct {
 	Path    string
 	Content []byte

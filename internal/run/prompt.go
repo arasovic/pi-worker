@@ -30,8 +30,8 @@ func workerRequest(req Request, index int, token string) (pi.WorkerRequest, []pi
 }
 
 // newFrameToken returns the random token in every MATERIAL delimiter of one
-// run. File content is untrusted: without a token its author cannot guess, a
-// line in a file could close its section early.
+// run. File content is untrusted. Its author cannot guess the token, so a line
+// in a file cannot close its section early.
 func newFrameToken() (string, error) {
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -64,7 +64,7 @@ func composeTaskPrompt(task Task, token string) (string, []pi.DataFile) {
 	return b.String(), reports
 }
 
-// dataRecord is the form of a carried file that may be stored: no content.
+// dataRecord is the storable form of a carried file. It has no content.
 func dataRecord(file DataFile) pi.DataFile {
 	sum := sha256.Sum256(file.Content)
 	return pi.DataFile{Path: file.Path, Bytes: len(file.Content), SHA256: hex.EncodeToString(sum[:])}

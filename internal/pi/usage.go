@@ -132,8 +132,8 @@ func (a *usageAccumulator) add(usage Usage) {
 	}
 }
 
-// isZero reports whether every accumulated figure is zero: all token
-// counts, all cost channels, and the optional fields absent or zero.
+// isZero reports whether every token count and cost is zero and the optional
+// fields are absent or zero.
 func (u Usage) isZero() bool {
 	return u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrite == 0 &&
 		u.TotalTokens == 0 &&
@@ -143,12 +143,9 @@ func (u Usage) isZero() bool {
 		u.Cost.CacheWrite == 0 && u.Cost.Total == 0
 }
 
-// snapshot returns the summed usage, or nil when nothing was measured.
-// Nil means "never measured, or only zeros reported": a completed run
-// cannot genuinely consume zero tokens — a prompt was sent — so an
-// all-zero total means the provider reported nothing, and the field must
-// be absent rather than claim a free run. The optional fields stay
-// absent unless some message reported them.
+// snapshot returns the summed usage. It is nil when nothing or only zeros were
+// reported. A run that sent a prompt cannot cost zero tokens, so the field must
+// be absent. Optional fields appear only when a message reported them.
 func (a *usageAccumulator) snapshot() *Usage {
 	a.commit()
 	if a.total.isZero() {
@@ -167,13 +164,9 @@ type cacheWarmAccumulator struct {
 	usageAccumulator
 }
 
-// OnEvent tracks one completed cache-warm request. It acts only on
-// entry_appended frames whose entry is a usage entry of kind cache_warm,
-// decodes the entry's usage, and adds it to the running warm total. Any
-// other frame, and a frame whose usage is missing, null, unparseable,
-// negative, or an object without the tracked counts, is skipped silently
-// and never returned as an error: a measurement problem must never fail
-// a run that otherwise worked.
+// OnEvent adds one completed cache-warm request, an entry_appended frame with a
+// usage entry of kind cache_warm. Anything else, including unusable usage, is
+// skipped without an error, because a measurement problem must not fail a run.
 func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) error {
 	if event.Type != "entry_appended" {
 		return nil

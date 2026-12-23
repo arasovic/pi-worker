@@ -3,7 +3,7 @@ package pi
 import "context"
 
 // WaitSettled blocks until the turn started by Prompt settles. agent_end is not
-// the end: retries, compaction and queued work can follow it.
+// the end, since retries, compaction and queued work can follow it.
 func (c *rpcClient) WaitSettled(ctx context.Context) error {
 	for !c.settled {
 		frame, err := c.nextFrame(ctx)

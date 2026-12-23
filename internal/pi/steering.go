@@ -6,7 +6,7 @@ import (
 	"io"
 )
 
-// Steering a turn that is in flight. No production caller uses it yet: the
+// Steering a turn that is in flight. No production caller uses it yet. The
 // supervisor never sets WorkerRequest.Controls, and the worker host refuses a
 // request that does.
 
@@ -36,11 +36,11 @@ func (c *rpcClient) Steer(ctx context.Context, message string) error {
 	return err
 }
 
-// WaitSettledControlled is WaitSettled that also serves controls, one at a
-// time: a request is written and answered before the next control is read. A
-// turn that settles with a control pending still waits for its response. A
-// closed channel only ends further controls. A pending control receives the
-// error that ends the wait.
+// WaitSettledControlled is WaitSettled that also serves controls one at a time.
+// A request is written and answered before the next control is read. A turn
+// that settles with a control pending still waits for its response. A closed
+// channel only ends further controls. A pending control receives the error that
+// ends the wait.
 func (c *rpcClient) WaitSettledControlled(ctx context.Context, controls <-chan WorkerControl) error {
 	wait := controlledWait{client: c, controls: controls}
 	for !wait.finished() {

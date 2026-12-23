@@ -132,7 +132,7 @@ func (c *rpcClient) GetLastAssistantText(ctx context.Context) (string, error) {
 	return parseAssistantText(data)
 }
 
-// The parsers below are strict: anything Pi does not document is a protocol
+// The parsers below are strict. Anything Pi does not document is a protocol
 // violation.
 
 func parseModels(data json.RawMessage) ([]ModelProjection, error) {
@@ -245,8 +245,8 @@ func parseState(data json.RawMessage) (sessionState, error) {
 	return state, nil
 }
 
-// parseAssistantText treats a missing text like a null one: Pi drops the key
-// when there is no assistant text.
+// parseAssistantText treats a missing text like a null one, because Pi drops the
+// key when there is no assistant text.
 func parseAssistantText(data json.RawMessage) (string, error) {
 	if isAbsent(data) {
 		return "", newProtocolError("get_last_assistant_text data must be an object")

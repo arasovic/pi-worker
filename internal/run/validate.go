@@ -33,7 +33,7 @@ func validate(req Request) error {
 	return ValidateWrites(req.Tasks)
 }
 
-// ValidateWrites checks the write declarations of a run: every task declares
+// ValidateWrites checks the write declarations of a run. Every task declares
 // or none does, each path is usable, and no two tasks declare overlapping
 // paths. The CLI calls it to report a usage error before the run starts.
 func ValidateWrites(tasks []Task) error {

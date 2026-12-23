@@ -10,7 +10,7 @@ const activityInterval = 10 * time.Second
 
 // activityAccumulator turns the event stream into Activity reports. A tool start
 // is reported at once, other events at most once per activityInterval. There is
-// no timer: it decides as events arrive.
+// no timer, so it decides as events arrive.
 type activityAccumulator struct {
 	workerID int
 	observe  ActivityObserver
@@ -20,7 +20,7 @@ type activityAccumulator struct {
 	activity Activity
 }
 
-// OnEvent never returns an error: a report must not fail a run.
+// OnEvent never returns an error, because a report must not fail a run.
 func (a *activityAccumulator) OnEvent(event rpcEvent) error {
 	now := a.now().UTC()
 	a.activity.LastEventAt = now
@@ -28,8 +28,8 @@ func (a *activityAccumulator) OnEvent(event rpcEvent) error {
 		var projection struct {
 			ToolName string `json:"toolName"`
 		}
-		// Malformed and unknown fields are opaque: a bad projection simply
-		// reports the fixed unknown tool name. The raw name never travels.
+		// Malformed and unknown fields are opaque. A bad projection reports the fixed
+		// unknown tool name. The raw name never travels.
 		_ = json.Unmarshal(event.Raw, &projection)
 		a.activity.ToolCalls++
 		a.activity.LastTool = toolName(projection.ToolName)

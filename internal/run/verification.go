@@ -39,7 +39,7 @@ type Verifier interface {
 	Verify(ctx context.Context, dir string, argv []string) (Verification, error)
 }
 
-// defaultVerifier executes commands directly with os/exec: no shell and
+// defaultVerifier executes commands directly with os/exec, with no shell and
 // no assembled command strings.
 type defaultVerifier struct {
 	waitDelay time.Duration // zero means defaultVerifyWaitDelay
@@ -71,9 +71,8 @@ func (v *defaultVerifier) Verify(ctx context.Context, dir string, argv []string)
 		capture.discardLog()
 		return verification, fmt.Errorf("verification context: %w", ctxErr)
 	}
-	// ErrWaitDelay means the check exited 0 but left a process holding
-	// the output pipe; the check's answer is its own exit code, so this
-	// is a passing check.
+	// ErrWaitDelay means the check exited 0 but left a process holding the output
+	// pipe. The answer of a check is its own exit code, so it passed.
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
@@ -221,10 +220,8 @@ func (c *verifyCapture) excerpt() string {
 }
 
 // formatVerifyExcerpt keeps the first 2 KiB and the last 6 KiB of a long
-// capture, moving each cut to a rune boundary so no multi-byte
-// character is split, and marks the elided middle with the dropped byte
-// count. The byte budgets are upper bounds: the head and the tail may
-// come out a few bytes short of their budgets, never longer.
+// capture and marks the elided middle with the dropped byte count. Cuts move to
+// rune boundaries, so head and tail may be a few bytes short, never longer.
 func formatVerifyExcerpt(head, tail []byte, total int64) string {
 	headEnd := verifyHeadBytes
 	for headEnd > 0 && !utf8.RuneStart(head[headEnd]) {

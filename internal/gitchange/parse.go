@@ -47,8 +47,8 @@ func parseNumstatTracked(out string) ([]FileChange, error) {
 	return tracked, nil
 }
 
-// parseNumstatNoIndex reads the two-path form: the counts, then the two
-// compared paths as fields of their own. The second is the file.
+// parseNumstatNoIndex reads the two-path form. The counts come first, then the
+// two compared paths as fields of their own. The second is the file.
 func parseNumstatNoIndex(out string) (FileChange, error) {
 	fields := strings.Split(out, "\x00")
 	if len(fields) < 3 || fields[0] == "" {

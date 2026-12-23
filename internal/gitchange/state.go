@@ -34,8 +34,8 @@ type StateChange struct {
 }
 
 // Inspect returns the git state of dir. It returns nil and no error when no work
-// tree can be confirmed: dir is outside one, git is missing or the check failed.
-// An unborn branch leaves Head empty.
+// tree can be confirmed, for example outside one, without git or after a failed
+// check. An unborn branch leaves Head empty.
 func Inspect(ctx context.Context, dir string) (*State, error) {
 	inside, err := gitexec.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(inside) != "true" {
@@ -69,7 +69,7 @@ func Inspect(ctx context.Context, dir string) (*State, error) {
 }
 
 // diffState returns nil unless HEAD, the branch or the stash list moved. A
-// change of Dirty alone is not reported: modified files are what a run is for.
+// change of Dirty alone is not reported, because a run is expected to modify files.
 func diffState(before, after *State) *StateChange {
 	stash := stashDiff(before, after)
 	if before.Head == after.Head && before.Branch == after.Branch && stash == nil {

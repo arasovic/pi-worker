@@ -1,6 +1,6 @@
-// Package pi implements the pi-worker foreground worker: it launches the
-// host Pi executable in RPC mode and drives it through a closed set of
-// documented outbound JSONL request types.
+// Package pi implements the pi-worker foreground worker. It launches the host
+// Pi executable in RPC mode and drives it through a closed set of documented
+// outbound JSONL request types.
 package pi
 
 import (
@@ -13,7 +13,7 @@ import (
 )
 
 // maxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
-// final-text frames can exceed 1 MiB during long reviews; 8 MiB keeps those
+// final-text frames can exceed 1 MiB during long reviews. 8 MiB keeps those
 // workflows usable while retaining a fixed per-worker memory ceiling.
 const maxFrameBytes = 8 << 20
 
@@ -45,9 +45,9 @@ func newTransportError(err error) error {
 	return &transportError{err: err}
 }
 
-// ProtocolError reports a deterministic RPC protocol violation: malformed
-// JSON, empty or oversized frames, unknown request IDs, or a response that does
-// not match its request.
+// ProtocolError reports a deterministic RPC protocol violation, such as
+// malformed JSON, an empty or oversized frame, an unknown request ID or a
+// response that does not match its request.
 type ProtocolError struct {
 	Message string
 }

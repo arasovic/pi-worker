@@ -84,8 +84,8 @@ func measureChanges(ctx context.Context, dir string, before *State, dirty map[st
 }
 
 // compareWithBase lists what differs from the commit base and drops what was
-// already so before the run. Any failure fails the whole measurement: part of
-// a manifest presented as all of it is worse than none.
+// already so before the run. Any failure fails the whole measurement, because a
+// partial manifest presented as complete is worse than none.
 func compareWithBase(ctx context.Context, root, base string, dirty map[string]fileStamp) (*Changes, error) {
 	found, err := listWorkspace(ctx, root, base)
 	if err != nil {
@@ -247,8 +247,8 @@ func (m *manifest) changes() *Changes {
 }
 
 // measureNoFinalNewline reads the last byte of a listed text file. It is best
-// effort: a file that cannot be read gets no flag. A symlink is skipped
-// because reading it would measure its target.
+// effort, so an unreadable file gets no flag. A symlink is skipped because
+// reading it would measure its target.
 func measureNoFinalNewline(root string, f *FileChange) {
 	if f.Binary {
 		return

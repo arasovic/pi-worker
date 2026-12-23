@@ -15,7 +15,7 @@ import (
 // toolAllowlist is the coding worker's tool set, per docs/pi-cli-surface.md.
 const toolAllowlist = "read,grep,find,ls,edit,write,bash"
 
-// catalogToolAllowlist is read-only: a catalog query must not edit or execute.
+// catalogToolAllowlist is read-only, so a catalog query cannot edit or execute.
 const catalogToolAllowlist = "read,grep,find,ls"
 
 // defaultCloseGrace is how long Close waits for the child to exit on stdin EOF
@@ -116,9 +116,9 @@ func (p *piProcess) Running() bool {
 	return p.started && !p.reaped
 }
 
-// Pid is the process id while Running, and 0 otherwise: after the reap the
-// number may belong to someone else. The child leads its own process group on
-// Unix, so it is the group id too.
+// Pid is the process id while Running, and 0 otherwise, because after the reap
+// the number may belong to someone else. The child leads its own process group
+// on Unix, so it is the group id too.
 func (p *piProcess) Pid() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()

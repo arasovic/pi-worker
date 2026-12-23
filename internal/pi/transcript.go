@@ -21,8 +21,8 @@ type transcriptAccumulator struct {
 	mostRecent []byte // the last earlier message that had text
 	text       []byte // the message in flight
 
-	// The latest assistant message: whether it ended with stopReason "error",
-	// Pi's errorMessage for that, and whether it had content but no text.
+	// The latest assistant message. These record whether it ended with stopReason
+	// "error", Pi's errorMessage for that, and whether it had content but no text.
 	hasAssistantError    bool
 	assistantErrorText   string
 	assistantWithoutText bool
@@ -32,7 +32,7 @@ type transcriptAccumulator struct {
 	textDeltas        int
 }
 
-// OnEvent never returns an error: a frame it cannot read just adds nothing.
+// OnEvent never returns an error. An unreadable frame adds nothing.
 func (a *transcriptAccumulator) OnEvent(event rpcEvent) error {
 	switch event.Type {
 	case "message_start":

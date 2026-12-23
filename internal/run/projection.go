@@ -12,8 +12,8 @@ import (
 // full prompt.
 const PromptCap = 4096
 
-// TaskProjection is what a run record keeps of one task: a bounded prompt and,
-// for carried files, path, size and hash but never content.
+// TaskProjection is what a run record keeps of one task. It holds a bounded
+// prompt and the path, size and hash of each carried file, never the content.
 type TaskProjection struct {
 	Model           string        `json:"model"`
 	ThinkingLevel   string        `json:"thinkingLevel"`

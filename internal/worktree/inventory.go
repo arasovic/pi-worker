@@ -7,7 +7,7 @@ import (
 	"slices"
 )
 
-// Entry describes one managed worktree: a checkout at
+// Entry describes one managed worktree, the checkout at
 // <root>/.pi-worker/worktrees/<name> on branch run/<name>.
 type Entry struct {
 	Name   string

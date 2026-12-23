@@ -31,7 +31,7 @@ func (h eventHandlers) OnEvent(event rpcEvent) error {
 	return nil
 }
 
-// rpcClient speaks Pi's JSONL RPC. It is single-flight: one goroutine sends one
+// rpcClient speaks Pi's JSONL RPC. It is single-flight. One goroutine sends one
 // request at a time, and events arrive between a request and its response.
 type rpcClient struct {
 	in      *frameReader
@@ -122,8 +122,8 @@ func (c *rpcClient) nextFrame(ctx context.Context) ([]byte, error) {
 	}
 }
 
-// handleFrame returns a response frame. Any other frame is an event: it is
-// handled here and the response is nil.
+// handleFrame returns a response frame. Any other frame is an event, which is
+// handled here and returns a nil response.
 func (c *rpcClient) handleFrame(frame []byte) (*wireResponse, error) {
 	var head struct {
 		Type string `json:"type"`

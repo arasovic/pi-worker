@@ -50,11 +50,11 @@ func readProcTable() ([]procRow, error) {
 	for _, p := range procs {
 		ppid, err := p.Ppid()
 		if err != nil {
-			continue // vanishing process; not part of the tree anymore
+			continue // gone, so no longer part of the tree
 		}
 		created, err := p.CreateTime()
 		if err != nil {
-			continue // unreadable identity; never kill without one
+			continue // never kill without an identity
 		}
 		table = append(table, procRow{pid: p.Pid, ppid: ppid, createTime: created})
 	}
@@ -157,7 +157,7 @@ func killDescendantTarget(target descendantTarget) {
 	}
 	created, err := p.CreateTime()
 	if err != nil || created != target.createTime {
-		return // pid reused by an unrelated process; do not kill it
+		return // reused pid, not ours to kill
 	}
 	_ = syscall.Kill(int(target.pid), syscall.SIGKILL)
 }

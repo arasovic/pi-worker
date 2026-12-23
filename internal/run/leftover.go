@@ -93,7 +93,7 @@ func createdFloor(since time.Time) int64 {
 
 // findRunProcesses returns, by pid, the live processes created since that carry
 // the marker of runID. Older ones are skipped unread. It returns nil when the
-// listing fails: a lookup must never fail a run.
+// listing fails, because a lookup must never fail a run.
 func findRunProcesses(runID string, since time.Time, environ func(pid int32) ([]string, error)) []LeftoverProcess {
 	procs, err := process.Processes()
 	if err != nil {

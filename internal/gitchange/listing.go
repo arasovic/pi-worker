@@ -21,7 +21,7 @@ type listing struct {
 	untrackedDirs map[string]bool // the untracked entries git listed as directories
 }
 
-// listWorkspace ignores submodules: their content belongs to another
+// listWorkspace ignores submodules, whose content belongs to another
 // repository. Renames are not detected, so every path is literal.
 func listWorkspace(ctx context.Context, root, base string) (listing, error) {
 	out, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-renames", "--ignore-submodules=all", "-z", base, "--")

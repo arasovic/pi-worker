@@ -73,7 +73,7 @@ func capture(ctx context.Context, dir string, claims [][]string, limit time.Dura
 	limited, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	b.before, b.err = Inspect(limited, dir)
-	// Read now: later, a context that died during the run looks the same.
+	// Read now. Later, a context that died during the run looks the same.
 	b.startedDone = ctx.Err() != nil
 	if b.err == nil && b.before != nil && b.before.Head != "" {
 		b.err = b.captureFiles(limited)
@@ -156,8 +156,8 @@ func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]f
 	return claimed
 }
 
-// stampNow stamps the dirty paths under its own limit: a run that was
-// cancelled still has to be measured.
+// stampNow stamps the dirty paths under its own limit, because a cancelled run
+// still has to be measured.
 func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
 	defer cancel()
@@ -178,7 +178,7 @@ func (b *Baseline) Report() Report {
 	return report
 }
 
-// stateChange is best effort: a failed second inspection reports nothing.
+// stateChange is best effort. A failed second inspection reports nothing.
 func (b *Baseline) stateChange() *StateChange {
 	if b.before == nil {
 		return nil

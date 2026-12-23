@@ -43,7 +43,7 @@ type sessionState struct {
 
 // thinkingLevelRejectedError reports a well-formed Pi rejection of an exact
 // thinking level. Worker policy may recover only by retaining the previously
-// confirmed Pi default; protocol and transport failures use different errors.
+// confirmed Pi default. Protocol and transport failures use different errors.
 type thinkingLevelRejectedError struct {
 	Level ThinkingLevel
 }
@@ -83,11 +83,10 @@ func lowestThinkingLevel(levels []ThinkingLevel) (ThinkingLevel, bool) {
 	return "", false
 }
 
-// nearestThinkingLevel returns the level in levels closest to requested by
-// thinkingLevelOrder: the nearest level below the request when one exists,
-// otherwise the nearest level above it. It reports false when levels holds
-// none of the vocabulary. The order comes from thinkingLevelOrder, never
-// from the order Pi listed the levels.
+// nearestThinkingLevel returns the level in levels closest to requested. It
+// takes the nearest lower level when one exists and the nearest higher level
+// otherwise, ordered by thinkingLevelOrder whatever order Pi listed. It
+// reports false when levels holds no known level.
 func nearestThinkingLevel(levels []ThinkingLevel, requested ThinkingLevel) (ThinkingLevel, bool) {
 	requestedIndex := slices.Index(thinkingLevelOrder, requested)
 	if requestedIndex < 0 {

@@ -72,8 +72,8 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	return stamps, nil
 }
 
-// snapshotStamp stamps one path. A read failure is an error: a path whose
-// identity was not captured must not be dropped from the manifest later.
+// snapshotStamp stamps one path. A read failure is an error, because a path
+// whose identity was not captured must not be dropped from the manifest later.
 func snapshotStamp(root, path string) (fileStamp, error) {
 	info, err := os.Lstat(filepath.Join(root, path))
 	if os.IsNotExist(err) {
@@ -97,8 +97,8 @@ func snapshotStamp(root, path string) (fileStamp, error) {
 	return stamp, nil
 }
 
-// hashPathContent hashes what git would compare: the bytes of a regular file,
-// streamed, or the target of a symlink, not followed. hashed is false for any
+// hashPathContent hashes what git would compare, which is the streamed bytes of
+// a regular file or the unfollowed target of a symlink. hashed is false for any
 // other kind of entry.
 func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byte, hashed bool, err error) {
 	full := filepath.Join(root, path)
