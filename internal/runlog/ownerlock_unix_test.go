@@ -5,7 +5,7 @@ package runlog
 import (
 	"bufio"
 	"errors"
-	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,6 +16,56 @@ import (
 	"testing"
 )
 
+// ownerLock leaves runDir with a lock that is held until the test ends, or with
+// a lock file nobody holds, as a dead owner does. It returns the held file.
+func ownerLock(t *testing.T, runDir string, held bool) *os.File {
+	t.Helper()
+	f, err := AcquireOwnerLock(runDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if !held {
+		f.Close()
+	}
+	return f
+}
+
+func TestOwnerLockStates(t *testing.T) {
+	dir := t.TempDir()
+	if got := ProbeOwnerLock(dir); got != LockAbsent {
+		t.Fatalf("probe of an empty directory = %v, want LockAbsent", got)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("after the probe: %v, %v, want nothing created", entries, err)
+	}
+
+	owner := ownerLock(t, dir, true)
+	other, err := os.OpenFile(filepath.Join(dir, OwnerLockName), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if got := ProbeOwnerLock(dir); got != LockHeld {
+		t.Errorf("probe while held = %v, want LockHeld", got)
+	}
+	if ok, err := TryLockOwner(other); ok || err != nil {
+		t.Errorf("TryLockOwner while held = %v, %v, want false, nil", ok, err)
+	}
+
+	owner.Close()
+	if got := ProbeOwnerLock(dir); got != LockFree {
+		t.Errorf("probe after release = %v, want LockFree", got)
+	}
+	if ok, err := TryLockOwner(other); !ok || err != nil {
+		t.Errorf("TryLockOwner after release = %v, %v, want true, nil", ok, err)
+	}
+	other.Close()
+	if ok, err := TryLockOwner(other); ok || err == nil {
+		t.Errorf("TryLockOwner of a closed file = %v, %v, want false and an error", ok, err)
+	}
+}
+
 // TestHelperOwnerLock takes the lock in a process of its own, says so and holds
 // it until it is killed.
 func TestHelperOwnerLock(t *testing.T) {
@@ -23,95 +73,49 @@ func TestHelperOwnerLock(t *testing.T) {
 	if dir == "" {
 		return
 	}
-	f, err := AcquireOwnerLock(dir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "acquire: %v\n", err)
+	if _, err := AcquireOwnerLock(dir); err != nil {
 		os.Exit(1)
 	}
-	fmt.Println("acquired")
-	buf := make([]byte, 1)
-	_, _ = os.Stdin.Read(buf)
-	f.Close()
+	os.Stdout.WriteString("acquired\n")
+	io.Copy(io.Discard, os.Stdin)
 	os.Exit(0)
 }
 
-func TestOwnerLockProbeSeesHeldThenFree(t *testing.T) {
-	dir := t.TempDir()
-	f, err := AcquireOwnerLock(dir)
-	if err != nil {
-		t.Fatalf("AcquireOwnerLock: %v", err)
-	}
-	defer f.Close()
-	if got := ProbeOwnerLock(dir); got != LockHeld {
-		t.Fatalf("probe while held = %v, want LockHeld", got)
-	}
-	f.Close()
-	if got := ProbeOwnerLock(dir); got != LockFree {
-		t.Fatalf("probe after close = %v, want LockFree", got)
-	}
-}
-
 // A killed owner leaves the file behind, and the lock reads as free.
-func TestOwnerLockReleasedWhenOwnerProcessDies(t *testing.T) {
+func TestOwnerLockIsFreeAfterTheOwnerIsKilled(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperOwnerLock$")
 	cmd.Env = append(os.Environ(), "PI_WORKER_RUNLOG_TEST_OWNER_DIR="+dir)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		t.Fatalf("stdin pipe: %v", err)
+		t.Fatal(err)
 	}
 	defer stdin.Close()
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatalf("stdout pipe: %v", err)
+		t.Fatal(err)
 	}
-	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start helper: %v", err)
+		t.Fatal(err)
 	}
-	waited := false
-	t.Cleanup(func() {
-		if !waited {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	})
-
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil || line != "acquired\n" {
-		t.Fatalf("helper said %q, %v; want acquired", line, err)
+	t.Cleanup(func() { cmd.Process.Kill() })
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatalf("helper said %q, %v", line, err)
 	}
 	if got := ProbeOwnerLock(dir); got != LockHeld {
-		t.Fatalf("probe while owner lives = %v, want LockHeld", got)
+		t.Fatalf("probe while the owner lives = %v, want LockHeld", got)
 	}
-	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
-		t.Fatalf("kill helper: %v", err)
-	}
-	_ = cmd.Wait()
-	waited = true
+	cmd.Process.Kill()
+	cmd.Wait()
 	if got := ProbeOwnerLock(dir); got != LockFree {
-		t.Fatalf("probe after owner killed = %v, want LockFree", got)
+		t.Fatalf("probe after the owner was killed = %v, want LockFree", got)
 	}
 }
 
-func TestOwnerLockProbeNeverCreatesTheFile(t *testing.T) {
-	dir := t.TempDir()
-	if got := ProbeOwnerLock(dir); got != LockAbsent {
-		t.Fatalf("probe of empty dir = %v, want LockAbsent", got)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read dir: %v", err)
-	}
-	if len(entries) != 0 {
-		t.Fatalf("probe left %d entries in the run directory, want none", len(entries))
-	}
-}
-
-func TestOwnerLockAcquireRefusesExistingName(t *testing.T) {
+func TestAcquireOwnerLockRefusesAnExistingName(t *testing.T) {
 	for name, plant := range map[string]func(path string) error{
 		"regular file": func(path string) error { return os.WriteFile(path, nil, 0o600) },
-		"symlink to file": func(path string) error {
+		"symlink to a file": func(path string) error {
 			target := filepath.Join(filepath.Dir(path), "target")
 			if err := os.WriteFile(target, nil, 0o600); err != nil {
 				return err
@@ -122,71 +126,35 @@ func TestOwnerLockAcquireRefusesExistingName(t *testing.T) {
 			return os.Symlink(filepath.Join(filepath.Dir(path), "missing"), path)
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := plant(filepath.Join(dir, OwnerLockName)); err != nil {
-				t.Fatalf("plant: %v", err)
-			}
-			f, err := AcquireOwnerLock(dir)
-			if err == nil {
-				f.Close()
-				t.Fatal("AcquireOwnerLock accepted a pre-existing owner.lock")
-			}
-			if !errors.Is(err, fs.ErrExist) {
-				t.Fatalf("AcquireOwnerLock error = %v, want fs.ErrExist", err)
-			}
-		})
+		dir := t.TempDir()
+		if err := plant(filepath.Join(dir, OwnerLockName)); err != nil {
+			t.Fatal(err)
+		}
+		if f, err := AcquireOwnerLock(dir); !errors.Is(err, fs.ErrExist) {
+			f.Close()
+			t.Errorf("%s: AcquireOwnerLock = %v, want fs.ErrExist", name, err)
+		}
 	}
 }
 
 // Two probes at once must not take each other for the owner.
 func TestOwnerLockProbesAreShared(t *testing.T) {
 	dir := t.TempDir()
-	f, err := AcquireOwnerLock(dir)
-	if err != nil {
-		t.Fatalf("AcquireOwnerLock: %v", err)
-	}
-	f.Close()
-
+	ownerLock(t, dir, false)
 	other, err := os.Open(filepath.Join(dir, OwnerLockName))
 	if err != nil {
-		t.Fatalf("open lock: %v", err)
+		t.Fatal(err)
 	}
 	defer other.Close()
 	if err := syscall.Flock(int(other.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-		t.Fatalf("hold shared lock: %v", err)
+		t.Fatal(err)
 	}
 	if got := ProbeOwnerLock(dir); got != LockFree {
 		t.Fatalf("probe beside another probe = %v, want LockFree", got)
 	}
 }
 
-func TestTryLockOwnerFailsWhileHeld(t *testing.T) {
-	dir := t.TempDir()
-	owner, err := AcquireOwnerLock(dir)
-	if err != nil {
-		t.Fatalf("AcquireOwnerLock: %v", err)
-	}
-	defer owner.Close()
-
-	f, err := os.OpenFile(filepath.Join(dir, OwnerLockName), os.O_RDWR, 0)
-	if err != nil {
-		t.Fatalf("open lock: %v", err)
-	}
-	defer f.Close()
-	if ok, err := TryLockOwner(f); ok || err != nil {
-		t.Fatalf("TryLockOwner while held = %v, %v; want false, nil", ok, err)
-	}
-	owner.Close()
-	if ok, err := TryLockOwner(f); !ok || err != nil {
-		t.Fatalf("TryLockOwner after release = %v, %v; want true, nil", ok, err)
-	}
-	f.Close()
-	if ok, err := TryLockOwner(f); ok || err == nil {
-		t.Fatalf("TryLockOwner of a closed file = %v, %v; want false and an error", ok, err)
-	}
-}
-
+// A lock that cannot be probed counts as alive.
 func TestOwnerLockProbeDoesNotFollowASymlink(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")
@@ -197,40 +165,24 @@ func TestOwnerLockProbeDoesNotFollowASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := ProbeOwnerLock(dir); got != LockUnknown {
-		t.Fatalf("probe of a symlink = %v, want LockUnknown", got)
+		t.Errorf("probe of a symlink = %v, want LockUnknown", got)
 	}
 	machine := newScriptedMachine()
 	machine.onExists = func(int) (bool, error) { return false, nil }
 	if !machine.reader(dir).ownerAlive(dir, 4242, 0) {
-		t.Fatal("ownerAlive with a lock that cannot be probed = false, want true")
+		t.Error("ownerAlive = false, want true")
 	}
 }
 
-func TestOwnerAliveWithoutLockFileUsesPidRule(t *testing.T) {
+func TestOwnerAliveWithoutALockAsksForThePID(t *testing.T) {
 	machine := newScriptedMachine()
-	const pid = 4242
 	dir := t.TempDir()
 	for _, alive := range []bool{true, false} {
 		machine.onExists = func(int) (bool, error) { return alive, nil }
-		if got := machine.reader(dir).ownerAlive(dir, pid, 0); got != alive {
-			t.Fatalf("OwnerAlive without lock file, pid alive=%v = %v", alive, got)
+		if got := machine.reader(dir).ownerAlive(dir, 4242, 0); got != alive {
+			t.Errorf("pid alive %v: ownerAlive = %v", alive, got)
 		}
 	}
-}
-
-// ownerLock leaves runDir with a lock that is held until the test ends, or with
-// a lock file nobody holds, as a dead owner does.
-func ownerLock(t *testing.T, runDir string, held bool) {
-	t.Helper()
-	f, err := AcquireOwnerLock(runDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !held {
-		f.Close()
-		return
-	}
-	t.Cleanup(func() { f.Close() })
 }
 
 // The lock of a run directory outranks the pid lookup, in both directions.
