@@ -32,7 +32,7 @@ func TestCreateArchiveHasExpectedEntriesAndMetadata(t *testing.T) {
 
 	outputPath := filepath.Join(root, "pi-worker_v0.1.0_linux_amd64.tar.gz")
 	buildDate := time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC)
-	if err := createArchive(binaryPath, licensePath, noticesPath, outputPath, buildDate); err != nil {
+	if err := newBuilder().createArchive(binaryPath, licensePath, noticesPath, outputPath, buildDate); err != nil {
 		t.Fatalf("createArchive() unexpected error: %v", err)
 	}
 
@@ -93,10 +93,10 @@ func TestCreateArchiveBytesAndGzipMetadataAreDeterministic(t *testing.T) {
 	buildDate := time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC)
 	firstPath := filepath.Join(root, "first.tar.gz")
 	secondPath := filepath.Join(root, "second.tar.gz")
-	if err := createArchive(binaryPath, licensePath, noticesPath, firstPath, buildDate); err != nil {
+	if err := newBuilder().createArchive(binaryPath, licensePath, noticesPath, firstPath, buildDate); err != nil {
 		t.Fatalf("create first archive: %v", err)
 	}
-	if err := createArchive(binaryPath, licensePath, noticesPath, secondPath, buildDate); err != nil {
+	if err := newBuilder().createArchive(binaryPath, licensePath, noticesPath, secondPath, buildDate); err != nil {
 		t.Fatalf("create second archive: %v", err)
 	}
 
@@ -152,7 +152,7 @@ func TestCreateArchiveRejectsSymlinkSources(t *testing.T) {
 			case "notice":
 				noticePath = link
 			}
-			if err := createArchive(binaryPath, licensePath, noticePath, filepath.Join(root, name+".tar.gz"), time.Time{}); err == nil {
+			if err := newBuilder().createArchive(binaryPath, licensePath, noticePath, filepath.Join(root, name+".tar.gz"), time.Time{}); err == nil {
 				t.Fatalf("createArchive archived symlink source %s", name)
 			}
 		})
@@ -180,7 +180,7 @@ func TestCreateArchiveRejectsNonRegularSource(t *testing.T) {
 		t.Fatalf("create non-regular source: %v", err)
 	}
 
-	err := createArchive(binaryPath, licensePath, noticePath, filepath.Join(root, "archive.tar.gz"), time.Time{})
+	err := newBuilder().createArchive(binaryPath, licensePath, noticePath, filepath.Join(root, "archive.tar.gz"), time.Time{})
 	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Fatalf("createArchive() error = %v, want non-regular source error", err)
 	}
@@ -201,8 +201,8 @@ func TestCreateArchiveUsesOpenedSourceMetadata(t *testing.T) {
 		}
 	}
 
-	oldOpenSource := openArchiveSource
-	openArchiveSource = func(path string) (io.ReadCloser, error) {
+	build := newBuilder()
+	build.openSource = func(path string) (sourceFile, error) {
 		if path == licensePath {
 			if err := os.WriteFile(path, []byte("opened"), 0o644); err != nil {
 				return nil, err
@@ -210,10 +210,9 @@ func TestCreateArchiveUsesOpenedSourceMetadata(t *testing.T) {
 		}
 		return os.Open(path)
 	}
-	t.Cleanup(func() { openArchiveSource = oldOpenSource })
 
 	outputPath := filepath.Join(root, "archive.tar.gz")
-	if err := createArchive(binaryPath, licensePath, noticePath, outputPath, time.Time{}); err != nil {
+	if err := build.createArchive(binaryPath, licensePath, noticePath, outputPath, time.Time{}); err != nil {
 		t.Fatalf("createArchive() unexpected error: %v", err)
 	}
 	for _, entry := range readTarEntries(t, outputPath) {
@@ -229,7 +228,7 @@ func TestCreateArchiveUsesOpenedSourceMetadata(t *testing.T) {
 
 func TestCreateArchiveRequiresSourceFiles(t *testing.T) {
 	root := t.TempDir()
-	if err := createArchive(filepath.Join(root, "missing"), filepath.Join(root, "LICENSE"), filepath.Join(root, "THIRD_PARTY_NOTICES"), filepath.Join(root, "archive.tar.gz"), time.Time{}); err == nil {
+	if err := newBuilder().createArchive(filepath.Join(root, "missing"), filepath.Join(root, "LICENSE"), filepath.Join(root, "THIRD_PARTY_NOTICES"), filepath.Join(root, "archive.tar.gz"), time.Time{}); err == nil {
 		t.Fatal("expected createArchive to fail with missing source files")
 	}
 }
@@ -251,13 +250,12 @@ func TestCreateArchivePreservesWriteAndCloseErrors(t *testing.T) {
 
 	writeErr := errors.New("archive write failed")
 	closeErr := errors.New("archive output close failed")
-	oldOpenOutput := openArchiveOutput
-	openArchiveOutput = func(string) (io.WriteCloser, error) {
+	build := newBuilder()
+	build.createOutput = func(string) (io.WriteCloser, error) {
 		return &failWriteCloser{writeErr: writeErr, closeErr: closeErr}, nil
 	}
-	t.Cleanup(func() { openArchiveOutput = oldOpenOutput })
 
-	err := createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
+	err := build.createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
 	if !errors.Is(err, writeErr) {
 		t.Fatalf("createArchive() error = %v, want primary write error", err)
 	}
@@ -282,17 +280,16 @@ func TestCreateArchivePropagatesSourceCloseError(t *testing.T) {
 	}
 
 	wantErr := errors.New("source close failed")
-	oldOpenSource := openArchiveSource
-	openArchiveSource = func(path string) (io.ReadCloser, error) {
+	build := newBuilder()
+	build.openSource = func(path string) (sourceFile, error) {
 		file, err := os.Open(path)
 		if err != nil {
 			return nil, err
 		}
 		return &closeErrorReader{ReadCloser: file, err: wantErr}, nil
 	}
-	t.Cleanup(func() { openArchiveSource = oldOpenSource })
 
-	err := createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
+	err := build.createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("createArchive() error = %v, want source close error", err)
 	}
@@ -314,13 +311,12 @@ func TestCreateArchivePropagatesOutputCloseError(t *testing.T) {
 	}
 
 	wantErr := errors.New("output close failed")
-	oldOpenOutput := openArchiveOutput
-	openArchiveOutput = func(string) (io.WriteCloser, error) {
+	build := newBuilder()
+	build.createOutput = func(string) (io.WriteCloser, error) {
 		return &closeErrorWriter{err: wantErr}, nil
 	}
-	t.Cleanup(func() { openArchiveOutput = oldOpenOutput })
 
-	err := createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
+	err := build.createArchive(binaryPath, licensePath, noticesPath, filepath.Join(root, "archive.tar.gz"), time.Time{})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("createArchive() error = %v, want output close error", err)
 	}
