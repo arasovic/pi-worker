@@ -9,58 +9,38 @@ import (
 	"github.com/arasovic/pi-worker/internal/piversion"
 )
 
-func TestDecideEmptyModel(t *testing.T) {
-	result := Decide("", func(string) (string, error) { return "/usr/bin/pi", nil },
-		func(context.Context, string) (string, error) { return piversion.VerifiedVersion, nil })
-	if result.Ready {
-		t.Fatal("empty model must not be ready")
+func TestDecide(t *testing.T) {
+	tests := []struct {
+		name, model, version string
+		lookupErr, probeErr  error
+		reason               []string // empty when the host is ready
+	}{
+		{name: "ready", model: "some-model", version: piversion.VerifiedVersion + "\n"},
+		{name: "no model", version: piversion.VerifiedVersion, reason: []string{"no model", ModelEnvVar}},
+		{name: "no pi", model: "some-model", lookupErr: errors.New("not found"), reason: []string{"no pi executable", "not found"}},
+		{name: "probe fails", model: "some-model", probeErr: errors.New("exit status 1"), reason: []string{"probe failed", "exit status 1"}},
+		{name: "another version", model: "some-model", version: "0.1.2", reason: []string{"0.1.2", piversion.VerifiedVersion}},
+		{name: "not a version", model: "some-model", version: "pi 0.85.1 (build 1234)", reason: []string{"not a semantic version"}},
 	}
-	if !strings.Contains(result.Reason, ModelEnvVar) || !strings.Contains(result.Reason, "model") {
-		t.Fatalf("reason %q does not name the missing model", result.Reason)
-	}
-}
-
-func TestDecideLookupFails(t *testing.T) {
-	result := Decide("some-model", func(string) (string, error) { return "", errors.New("not found") },
-		func(context.Context, string) (string, error) { return piversion.VerifiedVersion, nil })
-	if result.Ready {
-		t.Fatal("failed lookup must not be ready")
-	}
-	if !strings.Contains(result.Reason, ExecutableName) {
-		t.Fatalf("reason %q does not name the missing executable", result.Reason)
-	}
-}
-
-func TestDecideUnverifiedVersion(t *testing.T) {
-	result := Decide("some-model", func(string) (string, error) { return "/usr/bin/pi", nil },
-		func(context.Context, string) (string, error) { return "0.1.2", nil })
-	if result.Ready {
-		t.Fatal("unverified version must not be ready")
-	}
-	if !strings.Contains(result.Reason, "0.1.2") || !strings.Contains(result.Reason, piversion.VerifiedVersion) {
-		t.Fatalf("reason %q does not name found and verified versions", result.Reason)
-	}
-}
-
-func TestDecideInvalidVersionOutput(t *testing.T) {
-	result := Decide("some-model", func(string) (string, error) { return "/usr/bin/pi", nil },
-		func(context.Context, string) (string, error) { return "pi 0.85.1 (build 1234)", nil })
-	if result.Ready {
-		t.Fatal("unparseable version output must not be ready")
-	}
-}
-
-func TestDecideReady(t *testing.T) {
-	const model = "some-model"
-	result := Decide(model, func(string) (string, error) { return "/usr/bin/pi", nil },
-		func(context.Context, string) (string, error) { return piversion.VerifiedVersion + "\n", nil })
-	if !result.Ready {
-		t.Fatalf("expected ready, got reason %q", result.Reason)
-	}
-	if result.Executable != "/usr/bin/pi" {
-		t.Fatalf("executable = %q, want /usr/bin/pi", result.Executable)
-	}
-	if result.Model != model {
-		t.Fatalf("model = %q, want %q", result.Model, model)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Decide(tt.model,
+				func(string) (string, error) { return "/usr/bin/pi", tt.lookupErr },
+				func(context.Context, string) (string, error) { return tt.version, tt.probeErr })
+			if len(tt.reason) == 0 {
+				if want := (Result{Ready: true, Executable: "/usr/bin/pi", Model: tt.model}); got != want {
+					t.Errorf("Decide = %+v, want %+v", got, want)
+				}
+				return
+			}
+			if got.Ready {
+				t.Errorf("Decide = %+v, want not ready", got)
+			}
+			for _, part := range tt.reason {
+				if !strings.Contains(got.Reason, part) {
+					t.Errorf("reason = %q, want it to contain %q", got.Reason, part)
+				}
+			}
+		})
 	}
 }

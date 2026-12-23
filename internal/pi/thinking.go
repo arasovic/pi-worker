@@ -59,18 +59,6 @@ type thinkingOutcome struct {
 	warning   string
 }
 
-func (o thinkingOutcome) apply(result WorkerResult) WorkerResult {
-	result.RequestedThinkingLevel = o.requested
-	result.ThinkingLevel = o.effective
-	result.ThinkingFallback = o.fallback
-	result.Warning = o.warning
-	return result
-}
-
-func thinkingLevelsContain(levels []ThinkingLevel, requested ThinkingLevel) bool {
-	return slices.Contains(levels, requested)
-}
-
 // lowestThinkingLevel returns the least-reasoning level among levels, by
 // thinkingLevelOrder rather than by the order Pi listed them, or false when
 // levels holds none of the vocabulary.
