@@ -10,6 +10,7 @@ const VerifiedVersion = "1.10.0"
 // Status says how a version output relates to VerifiedVersion.
 type Status string
 
+// The values of Status.
 const (
 	StatusVerified   Status = "verified"
 	StatusUnverified Status = "unverified"

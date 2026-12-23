@@ -5,9 +5,11 @@ import "fmt"
 
 // The release build sets these three with -ldflags -X, so their names are part
 // of its command line.
-var Version = "dev"
-var Commit = "unknown"
-var BuildDate = "unknown"
+var (
+	Version   = "dev"
+	Commit    = "unknown"
+	BuildDate = "unknown"
+)
 
 // Info is the build information of the running binary.
 type Info struct {
