@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	}
 	// Set once for the whole binary, so that tests can run in parallel.
 	os.Setenv("HOME", home)
-	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	os.Unsetenv("XDG_CONFIG_HOME") // so that the default below HOME applies
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	// git's own directory first: the macOS /usr/bin/git is a shim that costs
 	// more than most git commands.
