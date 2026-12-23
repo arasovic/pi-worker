@@ -41,7 +41,7 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) checkVersionAndTimes(p *problems) {
-	if s.SchemaVersion != SchemaVersion {
+	if s.SchemaVersion != schemaVersion {
 		p.add("schemaVersion must be 1")
 	}
 	if s.AcceptedAt.IsZero() {

@@ -15,12 +15,13 @@ import (
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// SchemaVersion is the current snapshot format version.
-const SchemaVersion = 1
+// schemaVersion is the current snapshot format version.
+const schemaVersion = 1
 
 // RunState labels one phase of a run.
 type RunState string
 
+// The run states. All but the first two are terminal.
 const (
 	RunAccepted  RunState = "accepted"
 	RunRunning   RunState = "running"
@@ -34,6 +35,7 @@ const (
 // WorkerState describes one worker during the run.
 type WorkerState string
 
+// The worker states. All but the first two are terminal.
 const (
 	WorkerQueued      WorkerState = "queued"
 	WorkerRunning     WorkerState = "running"
@@ -111,7 +113,7 @@ func New(a Acceptance) (Snapshot, error) {
 	// Whole seconds, the precision a run id carries.
 	acceptedAt := a.AcceptedAt.UTC().Truncate(time.Second)
 	s := Snapshot{
-		SchemaVersion: SchemaVersion,
+		SchemaVersion: schemaVersion,
 		RunID:         a.RunID,
 		State:         RunAccepted,
 		AcceptedAt:    acceptedAt,

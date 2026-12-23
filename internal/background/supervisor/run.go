@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/background/workerhost"
 	"github.com/arasovic/pi-worker/internal/pi"
@@ -42,7 +41,7 @@ func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResu
 	live := newLiveRun(prep.store, prep.snapshot)
 	live.identify = s.identify
 	record := startRunRecord(req)
-	outcome, runErr := runTasks(ctx, worker, req, prep.tickets, live, record)
+	outcome, runErr := runTasks(ctx, worker, result, live, record)
 
 	var errs []error
 	if runErr != nil {
@@ -67,12 +66,13 @@ func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResu
 // runTasks runs the tasks as a foreground run does, except that admission uses
 // the tickets taken at acceptance. Debug stays off here, since each worker host
 // writes its own.
-func runTasks(ctx context.Context, worker pi.Worker, req Request, tickets []*admission.QueueTicket, live *liveRun, record *runlog.Recorder) (run.Result, error) {
+func runTasks(ctx context.Context, worker pi.Worker, accepted startResult, live *liveRun, record *runlog.Recorder) (run.Result, error) {
+	req := accepted.request
 	options := []run.Option{run.WithGitInspector(run.NewDefaultGitInspector())}
 	if len(req.Verify) > 0 {
 		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
 	}
-	options = append(options, run.WithPreparedAdmission(req.RunID, req.AcceptedAt, req.ExecutionTimeout, tickets))
+	options = append(options, run.WithPreparedAdmission(req.RunID, req.AcceptedAt, req.ExecutionTimeout, accepted.preparation.tickets))
 	return run.New(worker, options...).Run(ctx, run.Request{
 		Tasks:     req.Tasks,
 		Workspace: req.Workspace,

@@ -183,14 +183,14 @@ func TestFrameCodec(t *testing.T) {
 	t.Run("over_limit", func(t *testing.T) {
 		const lim = 8
 		payload := make([]byte, lim+1) // above limit → reject
-		if err := WriteFrame(&bytes.Buffer{}, payload, lim); err != ErrFrameTooLarge {
-			t.Fatalf("wanted ErrFrameTooLarge, got %v", err)
+		if err := WriteFrame(&bytes.Buffer{}, payload, lim); err != errFrameTooLarge {
+			t.Fatalf("wanted errFrameTooLarge, got %v", err)
 		}
 		announced := make([]byte, 4)
 		announced[0] = byte(lim + 1) // announced length == limit+1 → reject
 		r := &prefixReader{data: announced}
-		if _, err := ReadFrame(r, lim); err != ErrFrameTooLarge {
-			t.Fatalf("wanted ErrFrameTooLarge, got %v", err)
+		if _, err := ReadFrame(r, lim); err != errFrameTooLarge {
+			t.Fatalf("wanted errFrameTooLarge, got %v", err)
 		}
 	})
 
@@ -317,8 +317,8 @@ func TestFrameCodec(t *testing.T) {
 		prefix[3] = byte(smallLim + 1) // announce size == limit+1 → reject
 		r := &prefixReader{data: prefix}
 		_, err := ReadFrame(r, smallLim)
-		if err != ErrFrameTooLarge {
-			t.Fatalf("wanted ErrFrameTooLarge, got %v", err)
+		if err != errFrameTooLarge {
+			t.Fatalf("wanted errFrameTooLarge, got %v", err)
 		}
 	})
 
@@ -355,8 +355,8 @@ func TestFrameCodec(t *testing.T) {
 		prefix := make([]byte, 4)
 		binary.BigEndian.PutUint32(prefix, math.MaxUint32)
 		trackReader := &countingReader{base: &prefixReader{data: prefix}}
-		if _, err := ReadFrame(trackReader, 8); err != ErrFrameTooLarge {
-			t.Fatalf("wanted ErrFrameTooLarge, got %v", err)
+		if _, err := ReadFrame(trackReader, 8); err != errFrameTooLarge {
+			t.Fatalf("wanted errFrameTooLarge, got %v", err)
 		}
 		if trackReader.count != 1 {
 			t.Errorf("expected 1 Read call for prefix, got %d", trackReader.count)

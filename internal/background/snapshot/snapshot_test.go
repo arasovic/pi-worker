@@ -37,8 +37,8 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	if snap.SchemaVersion != SchemaVersion {
-		t.Errorf("schemaVersion = %d; want %d", snap.SchemaVersion, SchemaVersion)
+	if snap.SchemaVersion != schemaVersion {
+		t.Errorf("schemaVersion = %d; want %d", snap.SchemaVersion, schemaVersion)
 	}
 	if snap.RunID != makeRunID(fixtureTime) {
 		t.Errorf("runId = %q; want %q", snap.RunID, makeRunID(fixtureTime))

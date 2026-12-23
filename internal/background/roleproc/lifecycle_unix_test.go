@@ -89,7 +89,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 // TestRoleProcessOversized verifies that a payload exceeding the frame
 // limit is rejected without any data leaving the parent.  A worker-host
 // child is started, its frameLimit is lowered to 8, a 9-byte Send is
-// attempted (which must fail with ErrFrameTooLarge), and the
+// attempted (which must fail with errFrameTooLarge), and the
 // process is cleanly torn down.  Wait confirms ProcessState exited.
 func TestRoleProcessOversized(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
@@ -100,8 +100,8 @@ func TestRoleProcessOversized(t *testing.T) {
 
 	p.frameLimit = 8
 
-	if err := p.Send(make([]byte, 9)); err != ErrFrameTooLarge {
-		t.Fatalf("Send(9): got %v, want ErrFrameTooLarge", err)
+	if err := p.Send(make([]byte, 9)); err != errFrameTooLarge {
+		t.Fatalf("Send(9): got %v, want errFrameTooLarge", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

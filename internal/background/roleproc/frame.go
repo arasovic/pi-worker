@@ -11,8 +11,8 @@ import (
 // FrameLimit is the largest payload of one role protocol frame.
 const FrameLimit = 64 << 20
 
-// ErrFrameTooLarge reports a payload, or an announced length, above the limit.
-var ErrFrameTooLarge = errors.New("frame payload exceeds limit")
+// errFrameTooLarge reports a payload, or an announced length, above the limit.
+var errFrameTooLarge = errors.New("frame payload exceeds limit")
 
 // WriteFrame writes payload after its length as a big-endian uint32. A payload
 // above limit is refused before anything is written.
@@ -24,7 +24,7 @@ func WriteFrame(w io.Writer, payload []byte, limit int) error {
 		return fmt.Errorf("limit must be positive")
 	}
 	if len(payload) > limit || uint64(len(payload)) > math.MaxUint32 {
-		return ErrFrameTooLarge
+		return errFrameTooLarge
 	}
 	if err := writeFull(w, binary.BigEndian.AppendUint32(nil, uint32(len(payload)))); err != nil {
 		return err
@@ -66,7 +66,7 @@ func ReadFrame(r io.Reader, limit int) ([]byte, error) {
 	}
 	length := binary.BigEndian.Uint32(prefix[:])
 	if uint64(length) > uint64(limit) {
-		return nil, ErrFrameTooLarge
+		return nil, errFrameTooLarge
 	}
 	if length == 0 {
 		return nil, nil

@@ -7,7 +7,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
-	"github.com/arasovic/pi-worker/internal/background/snapshot"
 )
 
 // startResult is the outcome of the child's side of the handshake. accepted
@@ -53,10 +52,7 @@ func receiveStartWith(pipes *roleproc.Child, prepare prepareFunc) (result startR
 		cause := fmt.Errorf("receive supervisor start: prepare returned no preparation")
 		return startResult{}, joinErrors(cause, reject(pipes.Response, cause))
 	}
-	if begun, err := writeAccepted(pipes.Response, prep.snapshot); err != nil {
-		return failAccepted(pipes.Response, prep, err, begun)
-	}
-	return startResult{request: req, preparation: prep, accepted: true}, nil
+	return confirm(pipes.Response, req, prep)
 }
 
 // rejectOnly rejects with cause. The starter then has the cause, so it is
@@ -68,15 +64,19 @@ func rejectOnly(w io.Writer, cause error) error {
 	return nil
 }
 
-// rejectPrepared rolls back, once, a preparation that came with an error, and
-// rejects the start. A preparation that cannot be rolled back stays on the
-// result.
-func rejectPrepared(w io.Writer, prep *preparation, cause error) (startResult, error) {
-	var result startResult
+// unprepare rolls a preparation back and returns cause, joined with the failure
+// to do so. A preparation that could not be rolled back stays on the result.
+func unprepare(prep *preparation, cause error) (startResult, error) {
 	if err := prep.rollback(); err != nil {
-		cause = joinErrors(cause, err)
-		result.preparation = prep
+		return startResult{preparation: prep}, joinErrors(cause, err)
 	}
+	return startResult{}, cause
+}
+
+// rejectPrepared rolls back a preparation that came with an error and rejects
+// the start.
+func rejectPrepared(w io.Writer, prep *preparation, cause error) (startResult, error) {
+	result, cause := unprepare(prep, cause)
 	if err := reject(w, cause); err != nil {
 		return result, joinErrors(cause, err)
 	}
@@ -86,35 +86,24 @@ func rejectPrepared(w io.Writer, prep *preparation, cause error) (startResult, e
 	return result, cause
 }
 
-// writeAccepted sends the accepted reply. begun reports whether any byte of it
-// reached the pipe.
-func writeAccepted(w io.Writer, snap snapshot.Snapshot) (begun bool, err error) {
-	payload, err := encodeAccepted(snap)
+// confirm sends the accepted reply, which hands the run over. A run whose reply
+// does not get through is rolled back.
+func confirm(w io.Writer, req Request, prep *preparation) (startResult, error) {
+	payload, err := encodeAccepted(prep.snapshot)
 	if err != nil {
-		return false, fmt.Errorf("receive supervisor start: encode accepted reply frame: %w", err)
+		result, cause := unprepare(prep, fmt.Errorf("receive supervisor start: encode accepted reply frame: %w", err))
+		return result, joinErrors(cause, reject(w, cause))
 	}
 	counter := &byteCounter{w: w}
 	if err := roleproc.WriteFrame(counter, payload, roleproc.FrameLimit); err != nil {
-		return counter.n > 0, fmt.Errorf("receive supervisor start: write accepted reply frame: %w", err)
-	}
-	return true, nil
-}
-
-// failAccepted rolls back a run whose accepted reply did not get through.
-func failAccepted(w io.Writer, prep *preparation, cause error, begun bool) (startResult, error) {
-	var result startResult
-	errs := []error{cause}
-	if err := prep.rollback(); err != nil {
-		errs = append(errs, err)
-		result.preparation = prep
-	}
-	// A rejection after part of the accepted frame would be read as its rest.
-	if !begun {
-		if err := reject(w, joinErrors(errs...)); err != nil {
-			errs = append(errs, err)
+		result, cause := unprepare(prep, fmt.Errorf("receive supervisor start: write accepted reply frame: %w", err))
+		// A rejection after part of the accepted frame would be read as its rest.
+		if counter.n > 0 {
+			return result, cause
 		}
+		return result, joinErrors(cause, reject(w, cause))
 	}
-	return result, joinErrors(errs...)
+	return startResult{request: req, preparation: prep, accepted: true}, nil
 }
 
 // reject sends a rejection that carries the text of cause.

@@ -7,6 +7,7 @@ import "errors"
 // Role is the private argument that makes the binary run as a role child.
 type Role string
 
+// The roles this binary can be started in.
 const (
 	Supervisor Role = "__pi-worker-background-supervisor"
 	WorkerHost Role = "__pi-worker-background-worker-host"
