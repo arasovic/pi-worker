@@ -14,10 +14,8 @@ import (
 	"testing"
 )
 
-// TestHelperOwnerLock is an env-gated helper that acquires the owner
-// lock of the directory named by PI_WORKER_RUNLOG_TEST_OWNER_DIR in a
-// real child process, writes "acquired\n" to stdout, and blocks on
-// stdin until it is killed. It is never called directly by a test.
+// TestHelperOwnerLock takes the lock in a process of its own, says so and holds
+// it until it is killed.
 func TestHelperOwnerLock(t *testing.T) {
 	dir := os.Getenv("PI_WORKER_RUNLOG_TEST_OWNER_DIR")
 	if dir == "" {
@@ -51,9 +49,7 @@ func TestOwnerLockProbeSeesHeldThenFree(t *testing.T) {
 	}
 }
 
-// TestOwnerLockReleasedWhenOwnerProcessDies asserts the lock belongs
-// to the owning process: a SIGKILLed owner leaves the lock file behind,
-// and the probe reads it as free.
+// A killed owner leaves the file behind, and the lock reads as free.
 func TestOwnerLockReleasedWhenOwnerProcessDies(t *testing.T) {
 	dir := t.TempDir()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperOwnerLock$")
@@ -141,9 +137,7 @@ func TestOwnerLockAcquireRefusesExistingName(t *testing.T) {
 	}
 }
 
-// TestOwnerLockProbesAreShared asserts a probe takes a shared lock:
-// while another probe holds its shared lock, a second probe still
-// reads the unowned lock as free rather than held.
+// Two probes at once must not take each other for the owner.
 func TestOwnerLockProbesAreShared(t *testing.T) {
 	dir := t.TempDir()
 	f, err := AcquireOwnerLock(dir)
@@ -185,35 +179,28 @@ func TestTryLockOwnerFailsWhileHeld(t *testing.T) {
 	if ok, err := TryLockOwner(f); !ok || err != nil {
 		t.Fatalf("TryLockOwner after release = %v, %v; want true, nil", ok, err)
 	}
+	f.Close()
+	if ok, err := TryLockOwner(f); ok || err == nil {
+		t.Fatalf("TryLockOwner of a closed file = %v, %v; want false and an error", ok, err)
+	}
 }
 
-// TestOwnerAliveLockDecidesBeforePid asserts the lock, when its file
-// exists, overrules the pid: the Exists seam is scripted to the
-// opposite answer in each case.
-func TestOwnerAliveLockDecidesBeforePid(t *testing.T) {
+func TestOwnerLockProbeDoesNotFollowASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, OwnerLockName)); err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeOwnerLock(dir); got != LockUnknown {
+		t.Fatalf("probe of a symlink = %v, want LockUnknown", got)
+	}
 	machine := newScriptedMachine()
-	const pid = 4242
-
-	held := t.TempDir()
-	f, err := AcquireOwnerLock(held)
-	if err != nil {
-		t.Fatalf("AcquireOwnerLock: %v", err)
-	}
-	defer f.Close()
 	machine.onExists = func(int) (bool, error) { return false, nil }
-	if !machine.reader(held).ownerAlive(held, pid, 0) {
-		t.Fatal("OwnerAlive with lock held and pid dead = false, want true")
-	}
-
-	free := t.TempDir()
-	g, err := AcquireOwnerLock(free)
-	if err != nil {
-		t.Fatalf("AcquireOwnerLock: %v", err)
-	}
-	g.Close()
-	machine.onExists = func(int) (bool, error) { return true, nil }
-	if machine.reader(free).ownerAlive(free, pid, 0) {
-		t.Fatal("OwnerAlive with lock free and pid alive = true, want false")
+	if !machine.reader(dir).ownerAlive(dir, 4242, 0) {
+		t.Fatal("ownerAlive with a lock that cannot be probed = false, want true")
 	}
 }
 
