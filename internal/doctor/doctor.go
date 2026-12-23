@@ -7,9 +7,9 @@ import (
 	"io/fs"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
 )
 
 type CheckStatus string
@@ -72,7 +72,7 @@ type Dependencies struct {
 	CatalogFactory func(string) pi.ModelCatalog
 	Catalog        pi.ModelCatalog
 	Workspace      func() (string, error)
-	GitInspector   run.GitInspector
+	InspectGit     func(context.Context, string) (*gitchange.State, error)
 	Debug          *pi.DebugSink
 }
 
@@ -155,7 +155,7 @@ func Run(ctx context.Context, deps Dependencies) (Result, error) {
 	}
 
 	// The workspace check is advisory and appended last. It asks the same
-	// guard a run asks — GitInspector.Inspect — so doctor and run can
+	// guard a run asks — gitchange.Inspect — so doctor and run can
 	// never disagree about the same directory. A warning never makes the
 	// environment unready: a run outside a confirmed git work tree still
 	// runs, but its change manifest is omitted with the
@@ -169,10 +169,10 @@ func Run(ctx context.Context, deps Dependencies) (Result, error) {
 	switch {
 	case workspaceErr != nil:
 		add(&result, "workspace", CheckWarning, "Workspace could not be determined; git state was not checked")
-	case deps.GitInspector == nil:
+	case deps.InspectGit == nil:
 		add(&result, "workspace", CheckWarning, "No git inspector is configured; git state was not checked")
 	default:
-		state, err := deps.GitInspector.Inspect(ctx, workspace)
+		state, err := deps.InspectGit(ctx, workspace)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return result, contextFailure(ctxErr)
 		}

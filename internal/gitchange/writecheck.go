@@ -1,7 +1,8 @@
-package run
+package gitchange
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -45,87 +46,28 @@ func SkippedManifestUnavailable() *WriteCheck {
 	return &WriteCheck{Skipped: reasonManifestUnavailable}
 }
 
-// anyWritesDeclared reports whether at least one task carried a write
-// declaration — the run-level "did the caller declare at all" bit the
-// controller uses to decide whether the check runs at all. A task that
-// declared an empty set has declared, so it counts; the bit is about the
-// declaration happening at all, never about how many paths it named. It
-// must not degrade into a len(Paths) test: the writes-nothing declaration
-// carries zero paths and still declares.
-func anyWritesDeclared(tasks []Task) bool {
-	for _, task := range tasks {
-		if task.Writes.Declared {
-			return true
-		}
-	}
-	return false
-}
-
-// checkWrites compares the paths a run changed, as recorded in the
-// change manifest, against every task's declared write paths pooled
-// together, and returns the write check. A verdict or a skip reason is
-// always returned; the caller decides whether the check runs at all by
-// whether at least one task carried a write declaration. The comparison
-// is pure over two in-memory slices: it runs no commands, so it takes no
-// context and has no timeout of its own. workspace is the coordinate
-// system of the declarations; the boundary translates them to the
-// manifest's repository-root coordinates before comparing.
-func checkWrites(changes *Changes, tasks []Task, workspace string) *WriteCheck {
-	return checkWritesWithExtra(changes, tasks, workspace, nil)
-}
-
-func checkWritesWithExtra(changes *Changes, tasks []Task, workspace string, extraUndeclared []string) *WriteCheck {
-	if changes == nil || changes.Omitted != "" {
-		if len(extraUndeclared) > 0 {
-			sorted := make([]string, len(extraUndeclared))
-			copy(sorted, extraUndeclared)
-			sort.Strings(sorted)
-			sorted = dedupSortedPaths(sorted)
-			return writeCheckFromPaths(sorted)
-		}
-		return &WriteCheck{Skipped: reasonManifestUnavailable}
-	}
-	declared := make([]string, 0)
-	for _, task := range tasks {
-		for _, path := range task.Writes.Paths {
-			declared = append(declared, reanchorWritePath(changes.root, workspace, path))
-		}
-	}
+// checkWrites names the changed paths that no task declared. claims holds the
+// declared paths per task and workspace is the directory they are relative to.
+// strays are paths already known to be undeclared, and they are reported even
+// when the manifest is not available.
+func checkWrites(changes *Changes, claims [][]string, workspace string, strays []string) *WriteCheck {
 	var undeclared []string
-	for _, path := range changes.allPaths {
-		if !pathDeclared(declared, path) {
-			undeclared = append(undeclared, path)
+	if changes.Omitted == "" {
+		var declared []string
+		for _, paths := range claims {
+			declared = append(declared, reanchorAll(changes.root, workspace, paths)...)
 		}
-	}
-	merged := mergeUndeclaredPaths(undeclared, extraUndeclared)
-	return writeCheckFromPaths(merged)
-}
-
-func mergeUndeclaredPaths(base, extra []string) []string {
-	if len(extra) == 0 {
-		sorted := make([]string, len(base))
-		copy(sorted, base)
-		sort.Strings(sorted)
-		return dedupSortedPaths(sorted)
-	}
-	combined := make([]string, 0, len(base)+len(extra))
-	combined = append(combined, base...)
-	combined = append(combined, extra...)
-	sort.Strings(combined)
-	return dedupSortedPaths(combined)
-}
-
-func dedupSortedPaths(sorted []string) []string {
-	if len(sorted) == 0 {
-		return nil
-	}
-	deduped := make([]string, 0, len(sorted))
-	for _, p := range sorted {
-		if len(deduped) == 0 || deduped[len(deduped)-1] != p {
-			deduped = append(deduped, p)
+		for _, path := range changes.allPaths {
+			if !pathDeclared(declared, path) {
+				undeclared = append(undeclared, path)
+			}
 		}
+	} else if len(strays) == 0 {
+		return SkippedManifestUnavailable()
 	}
-	return deduped
+	undeclared = append(undeclared, strays...)
+	slices.Sort(undeclared)
+	return writeCheckFromPaths(slices.Compact(undeclared))
 }
 
 func writeCheckFromPaths(paths []string) *WriteCheck {
@@ -139,24 +81,16 @@ func writeCheckFromPaths(paths []string) *WriteCheck {
 	return check
 }
 
-func projectedTaskStamps(stamps map[string]fileStamp, task Task, root, workspace string) map[string]fileStamp {
-	if stamps == nil {
-		return nil
-	}
-	if !task.Writes.Declared {
-		return map[string]fileStamp{}
-	}
-	declared := make([]string, 0, len(task.Writes.Paths))
-	for _, p := range task.Writes.Paths {
-		declared = append(declared, reanchorWritePath(root, workspace, p))
-	}
-	out := make(map[string]fileStamp, len(stamps))
+// claimedBy keeps the stamps of the paths that task declared it writes.
+func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]fileStamp {
+	declared := reanchorAll(b.root, b.workspace, b.claims[task])
+	claimed := make(map[string]fileStamp, len(stamps))
 	for path, stamp := range stamps {
 		if pathDeclared(declared, path) {
-			out[path] = stamp
+			claimed[path] = stamp
 		}
 	}
-	return out
+	return claimed
 }
 
 func fileStampEqual(a, b fileStamp) bool {
@@ -183,7 +117,7 @@ func fileStampEqual(a, b fileStamp) bool {
 	return true
 }
 
-func diffProjectedStamps(settled, final map[string]fileStamp) []string {
+func diffStamps(settled, final map[string]fileStamp) []string {
 	keys := make(map[string]bool, len(settled)+len(final))
 	for k := range settled {
 		keys[k] = true
@@ -205,26 +139,6 @@ func diffProjectedStamps(settled, final map[string]fileStamp) []string {
 	}
 	sort.Strings(diff)
 	return diff
-}
-
-// writesDeclaredOnEveryTask reports whether every task carried a write
-// declaration, the all-or-none condition ValidateWrites enforces: a run
-// where some tasks declared and others did not is rejected before any
-// worker starts, while a run where every task declared — the empty set
-// included — or none did stays legal. A task that declared an empty set
-// has declared, so a writes-nothing task counts; the empty declaration
-// list counts as none declared, which is why anyWritesDeclared guards
-// the rejection in ValidateWrites.
-func writesDeclaredOnEveryTask(tasks []Task) bool {
-	if len(tasks) == 0 {
-		return false
-	}
-	for _, task := range tasks {
-		if !task.Writes.Declared {
-			return false
-		}
-	}
-	return true
 }
 
 // reanchorWritePath translates one workspace-relative declaration into
@@ -254,6 +168,14 @@ func reanchorWritePath(root, workspace, path string) string {
 		return path
 	}
 	return filepath.Clean(anchored)
+}
+
+func reanchorAll(root, workspace string, paths []string) []string {
+	anchored := make([]string, 0, len(paths))
+	for _, path := range paths {
+		anchored = append(anchored, reanchorWritePath(root, workspace, path))
+	}
+	return anchored
 }
 
 // pathDeclared reports whether any declared path covers changed: the

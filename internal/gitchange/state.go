@@ -1,4 +1,4 @@
-package run
+package gitchange
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
-// GitState is the git state of a workspace at one instant.
-type GitState struct {
+// State is the git state of a workspace at one instant.
+type State struct {
 	Head    string `json:"head"`
 	Branch  string `json:"branch,omitempty"`
 	Dirty   bool   `json:"dirty"`
@@ -21,68 +21,30 @@ type GitState struct {
 	StashEntries []string `json:"-"`
 }
 
-// GitStashChange names the stash entries a run added and removed. Entries
+// StashChange names the stash entries a run added and removed. Entries
 // are compared by identity, not by position or count, so an index shift is
 // not a change and a drop paired with a push is not silence.
-type GitStashChange struct {
+type StashChange struct {
 	Added   []string `json:"added,omitempty"`
 	Removed []string `json:"removed,omitempty"`
 }
 
-// GitChange is the workspace git state before and after a run.
-type GitChange struct {
-	Before GitState        `json:"before"`
-	After  GitState        `json:"after"`
-	Stash  *GitStashChange `json:"stash,omitempty"`
+// StateChange is the workspace git state before and after a run.
+type StateChange struct {
+	Before State        `json:"before"`
+	After  State        `json:"after"`
+	Stash  *StashChange `json:"stash,omitempty"`
 }
 
-// GitInspector reads the git state of a workspace directory.
-type GitInspector interface {
-	// Inspect returns nil, nil when the work tree could not be
-	// confirmed: dir is not inside a git work tree, git is missing
-	// entirely, or the guard failed for a transient reason. The three
-	// collapse into one result on purpose — the caller cannot tell
-	// them apart — and the change manifest reports a single stated
-	// omission reason for all of them instead of treating the field as
-	// absent.
-	Inspect(ctx context.Context, dir string) (*GitState, error)
-}
-
-// DefaultGitInspector runs read-only git commands through gitexec.
-type DefaultGitInspector struct{}
-
-// NewDefaultGitInspector returns the git-backed inspector.
-func NewDefaultGitInspector() GitInspector {
-	return &DefaultGitInspector{}
-}
-
-// Inspect collects the git state of dir at one instant. The guard runs
-// first: when the work tree cannot be confirmed — the guard command
-// fails (dir is not inside a git work tree, git is missing, or the
-// failure was transient) or prints anything other than "true" —
-// Inspect returns nil, nil and the caller decides what a stated
-// omission means, never treating the manifest as silently absent.
-// After the guard, HEAD comes from rev-parse HEAD and is left empty
-// when that fails — the unborn-branch case, which is not an error. The
-// branch is rev-parse --abbrev-ref HEAD trimmed, with the literal
-// "HEAD" meaning detached and left empty; an unborn branch makes that
-// command fail after printing the same literal "HEAD", which is the
-// same unborn-HEAD case and equally not an error. Dirty is true when
-// git status --porcelain prints anything; the status command forces
-// status.showUntrackedFiles=all so a repository configured to hide
-// untracked files from that display still reports a tree that is
-// genuinely dirty — dirtiness must not depend on the user's display
-// preference. The stash list comes from git stash list --format=%H %gs,
-// one "<sha> <subject>" identity per non-empty line in git's order
-// (newest first); Stashes is the number of entries. A failure of any
-// command after the guard other than the unborn-HEAD case is returned
-// as an error.
-func (i *DefaultGitInspector) Inspect(ctx context.Context, dir string) (*GitState, error) {
+// Inspect returns the git state of dir, or nil and no error when no work
+// tree could be confirmed: dir is outside one, git is missing, or the check
+// itself failed. An unborn branch leaves Head empty and is not an error.
+func Inspect(ctx context.Context, dir string) (*State, error) {
 	inside, err := gitexec.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(inside) != "true" {
 		return nil, nil
 	}
-	state := &GitState{}
+	state := &State{}
 	if head, err := gitexec.Run(ctx, dir, "rev-parse", "HEAD"); err == nil {
 		state.Head = strings.TrimSpace(head)
 	}
@@ -126,12 +88,22 @@ func nonEmptyLines(output string) []string {
 	return lines
 }
 
+// diffState returns nil unless HEAD, the branch or the stash list moved. A
+// change of Dirty alone is not reported: modified files are what a run is for.
+func diffState(before, after *State) *StateChange {
+	stash := stashDiff(before, after)
+	if before.Head == after.Head && before.Branch == after.Branch && stash == nil {
+		return nil
+	}
+	return &StateChange{Before: *before, After: *after, Stash: stash}
+}
+
 // stashDiff names the stash entries a run added and removed: entries
 // present in after but not before are Added, entries present in before
 // but not after are Removed, each in git stash list order (newest
 // first). The sha makes every entry unique, so a plain set difference is
 // correct. It returns nil when nothing appeared and nothing disappeared.
-func stashDiff(before, after *GitState) *GitStashChange {
+func stashDiff(before, after *State) *StashChange {
 	beforeSet := make(map[string]struct{}, len(before.StashEntries))
 	for _, entry := range before.StashEntries {
 		beforeSet[entry] = struct{}{}
@@ -154,5 +126,5 @@ func stashDiff(before, after *GitState) *GitStashChange {
 	if len(added) == 0 && len(removed) == 0 {
 		return nil
 	}
-	return &GitStashChange{Added: added, Removed: removed}
+	return &StashChange{Added: added, Removed: removed}
 }

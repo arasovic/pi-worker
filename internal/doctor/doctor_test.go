@@ -29,9 +29,9 @@ func readyDependencies() Dependencies {
 		},
 		Catalog:   &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
 		Workspace: func() (string, error) { return ".", nil },
-		GitInspector: &gitInspectorFake{
+		InspectGit: (&gitInspectorFake{
 			state: &run.GitState{Head: "deadbeef", Branch: "main"},
-		},
+		}).Inspect,
 	}
 }
 
@@ -341,7 +341,7 @@ func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*run.GitState
 func TestRunWorkspaceCheckConfirmsGitWorkTree(t *testing.T) {
 	deps := readyDependencies()
 	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
-	deps.GitInspector = inspector
+	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckOK || !strings.Contains(result.Checks[5].Message, "confirmed git work tree") {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -356,7 +356,7 @@ func TestRunWorkspaceCheckUnconfirmedWorkTreeIsWarningAndReady(t *testing.T) {
 	// A nil state with no error is Inspect's collapse of every way a work
 	// tree cannot be confirmed: not inside one, git missing, or a
 	// transient guard failure.
-	deps.GitInspector = &gitInspectorFake{}
+	deps.InspectGit = (&gitInspectorFake{}).Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -373,7 +373,7 @@ func TestRunWorkspaceCheckErrorAfterGuardIsWarningAndReady(t *testing.T) {
 	// An error can only come from a command after the guard, so the work
 	// tree was confirmed; the message must never read as an unconfirmed
 	// work tree.
-	deps.GitInspector = &gitInspectorFake{state: &run.GitState{}, err: errors.New("git status: exit status 1")}
+	deps.InspectGit = (&gitInspectorFake{state: &run.GitState{}, err: errors.New("git status: exit status 1")}).Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -385,7 +385,7 @@ func TestRunWorkspaceCheckErrorAfterGuardIsWarningAndReady(t *testing.T) {
 
 func TestRunWorkspaceCheckWithoutInspectorIsWarningAndReady(t *testing.T) {
 	deps := readyDependencies()
-	deps.GitInspector = nil
+	deps.InspectGit = nil
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning || len(result.Checks) != 6 {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -396,7 +396,7 @@ func TestRunWorkspaceCheckDoesNotAskWithoutAWorkspace(t *testing.T) {
 	deps := readyDependencies()
 	deps.Workspace = nil
 	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
-	deps.GitInspector = inspector
+	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil {
 		// The catalog cannot run without a workspace and doctor inherits

@@ -1,4 +1,4 @@
-package run
+package gitchange
 
 import (
 	"context"
@@ -27,7 +27,7 @@ import (
 // pre-run content hash for tracked paths, regular-file untracked
 // paths, and symlinks — are subtracted, so the
 // manifest answers what this run changed even on a dirty before-state.
-// Unlike GitChange it is not gated by the git tripwire: leaving modified
+// Unlike StateChange it is not gated by the git tripwire: leaving modified
 // files behind is the point of a delegation, and those files are exactly
 // what the manifest exists to name.
 type Changes struct {
@@ -120,13 +120,6 @@ func OmittedMeasurementFailed() *Changes {
 // run touching a thousand files never produces an unbounded document.
 const maxChangeFiles = 100
 
-// changesTimeout bounds the whole manifest measurement, including the
-// untracked pass that can spawn one no-index diff command per file up
-// to the cap. It is a fresh budget of its own, never the after state's
-// five seconds and never the parent context, because a run that timed
-// out mid-edit is exactly the run whose changes a caller most needs.
-const changesTimeout = 30 * time.Second
-
 // measureChanges measures the workspace change manifest against the
 // before-state HEAD, subtracting the before-dirty paths whose identity
 // did not move during the run, or returns a Changes carrying the reason
@@ -140,7 +133,7 @@ const changesTimeout = 30 * time.Second
 // is root-relative and the answer is the same whichever directory
 // inside the repository the run was started from; the worker's own
 // working directory is untouched.
-func measureChanges(ctx context.Context, dir string, before *GitState, dirtyStamps map[string]fileStamp, metadata *gitMetadataSnapshot) *Changes {
+func measureChanges(ctx context.Context, dir string, before *State, dirtyStamps map[string]fileStamp, metadata *trustInputs) *Changes {
 	if before.Head == "" {
 		return &Changes{Omitted: reasonUnbornHead}
 	}
@@ -164,7 +157,7 @@ func measureChanges(ctx context.Context, dir string, before *GitState, dirtyStam
 		if metadata.unsafeIndex || !metadata.trustCtime || !metadata.fileMode {
 			return &Changes{Omitted: reasonMeasurementFail}
 		}
-		drifted, err := snapshotGitMetadataAt(ctx, root, metadata)
+		drifted, err := trustDrifted(ctx, root, metadata)
 		if err != nil || drifted {
 			return &Changes{Omitted: reasonMeasurementFail}
 		}
@@ -655,7 +648,7 @@ type fileStamp struct {
 	hashed      bool
 }
 
-// gitMetadataSnapshot is the read-only pre-run record of the Git trust
+// trustInputs is the read-only pre-run record of the Git trust
 // inputs that can make the post-run path queries lie. Five families of
 // inputs are captured, each from the actual repository rather than from
 // a hard-coded patch:
@@ -709,7 +702,7 @@ type fileStamp struct {
 // A git command failure while capturing any input fails the run's
 // measurement the same way a later command failure does: never a silent
 // snapshot that trusts less than it recorded.
-type gitMetadataSnapshot struct {
+type trustInputs struct {
 	unsafeIndex bool
 	trustCtime  bool
 	// fileMode is the effective core.fileMode value, defaulting to true
@@ -753,13 +746,13 @@ type metadataStamp struct {
 	absent     bool
 }
 
-// snapshotGitMetadata records the index visibility markers, the effective
+// snapshotTrust records the index visibility markers, the effective
 // core.trustctime and core.fileMode values, the effective
 // ignore-rule files beyond the tree, and the in-tree .gitignore rule
 // files before workers start. Every operation is a read-only Git query
 // or an Lstat, plus a content read of the .gitignore rule files
 // themselves; no index refresh or object write is involved.
-func snapshotGitMetadata(ctx context.Context, root string) (*gitMetadataSnapshot, error) {
+func snapshotTrust(ctx context.Context, root string) (*trustInputs, error) {
 	unsafeIndex, err := readIndexMetadata(ctx, root)
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files metadata: %w", err)
@@ -795,7 +788,7 @@ func snapshotGitMetadata(ctx context.Context, root string) (*gitMetadataSnapshot
 	if err != nil {
 		return nil, err
 	}
-	return &gitMetadataSnapshot{
+	return &trustInputs{
 		unsafeIndex:      unsafeIndex,
 		trustCtime:       trustCtime,
 		fileMode:         fileMode,
@@ -1069,7 +1062,7 @@ func gitignoreRuleSetsEqual(a, b map[string]gitignoreRuleStamp) bool {
 	return true
 }
 
-// snapshotGitMetadataAt re-reads the post-run trust inputs from the same
+// trustDrifted re-reads the post-run trust inputs from the same
 // root and the paths selected before the run, and reports whether any of
 // them drifted. Keeping the paths from the before pass avoids trusting a
 // worker-modified Git configuration to identify the files; the three
@@ -1077,7 +1070,7 @@ func gitignoreRuleSetsEqual(a, b map[string]gitignoreRuleStamp) bool {
 // them to different files. Each family is compared independently, so a
 // single drift is enough to make the measurement unavailable: one wrong
 // "clean" is worse than an admitted "unavailable".
-func snapshotGitMetadataAt(ctx context.Context, root string, before *gitMetadataSnapshot) (bool, error) {
+func trustDrifted(ctx context.Context, root string, before *trustInputs) (bool, error) {
 	unsafeIndex, err := readIndexMetadata(ctx, root)
 	if err != nil {
 		return false, err

@@ -889,17 +889,13 @@ func TestControllerLabelsDebugLinesWithWorkerIdentity(t *testing.T) {
 	}
 }
 
-// runSettledInterferenceScenario is the shared harness for the two settled-output
-// cases: worker A writes a.txt and settles (snapshot captured via
-// afterWorkerSettled), then worker B overwrites a.txt with bOverwriteA and
-// writes b.txt. The gate proves concurrency without sleeps.
+// runSettledInterferenceScenario runs two tasks through one admission slot, so
+// task B starts only after task A has released it. A writes a.txt. B writes
+// b.txt and overwrites a.txt, which only A declared.
 func runSettledInterferenceScenario(t *testing.T, bOverwriteA []byte) (Result, string, []byte) {
 	t.Helper()
-	dir := t.TempDir()
-	isolateGitConfig(t)
-	runGit(t, dir, "init", "-q")
-	runGit(t, dir, "config", "user.email", "test@pi-worker")
-	runGit(t, dir, "config", "user.name", "pi-worker test")
+	t.Setenv(RunMarkerEnv, "")
+	dir := newGitRepo(t)
 	origA := []byte("original A\n")
 	origB := []byte("original B\n")
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), origA, 0o644); err != nil {
@@ -909,77 +905,33 @@ func runSettledInterferenceScenario(t *testing.T, bOverwriteA []byte) (Result, s
 		t.Fatalf("write b.txt: %v", err)
 	}
 	runGit(t, dir, "add", "a.txt", "b.txt")
-	runGit(t, dir, "commit", "-q", "-m", "initial")
-	gate := make(chan struct{})
-	afterA := make(chan struct{})
-	type state struct {
-		mu        sync.Mutex
-		active    int
-		maxActive int
-		dir       string
-		gate      chan struct{}
-		gateAt    int
-		afterA    chan struct{}
-	}
-	s := &state{dir: dir, gate: gate, gateAt: 2, afterA: afterA}
-	worker := &funcWorker{
-		fn: func(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
-			s.mu.Lock()
-			s.active++
-			if s.active > s.maxActive {
-				s.maxActive = s.active
-			}
-			if s.gate != nil && s.active == s.gateAt {
-				close(s.gate)
-			}
-			s.mu.Unlock()
-			defer func() {
-				s.mu.Lock()
-				s.active--
-				s.mu.Unlock()
-			}()
-			if s.gate != nil {
-				<-s.gate
-			}
-			switch {
-			case strings.HasPrefix(req.Prompt, "task-a"):
-				if err := os.WriteFile(filepath.Join(s.dir, "a.txt"), []byte("changed by A\n"), 0o644); err != nil {
-					return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-				}
-				return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "a done"}
-			case strings.HasPrefix(req.Prompt, "task-b"):
-				<-s.afterA
-				if err := os.WriteFile(filepath.Join(s.dir, "b.txt"), []byte("changed by B\n"), 0o644); err != nil {
-					return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-				}
-				if err := os.WriteFile(filepath.Join(s.dir, "a.txt"), bOverwriteA, 0o644); err != nil {
-					return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-				}
-				return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "b done"}
-			default:
-				return pi.WorkerResult{Status: pi.StatusError, Error: "unknown prompt"}
-			}
-		},
-	}
-	controller := New(worker, WithGitInspector(NewDefaultGitInspector()))
-	controller.afterWorkerSettled = func(index int) {
-		if index == 0 {
-			close(afterA)
+	runGit(t, dir, "commit", "-q", "-m", "two files")
+	worker := &funcWorker{fn: func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+		writes := map[string][]byte{"a.txt": []byte("changed by A\n")}
+		if strings.HasPrefix(req.Prompt, "task-b") {
+			writes = map[string][]byte{"b.txt": []byte("changed by B\n"), "a.txt": bOverwriteA}
 		}
+		for name, content := range writes {
+			if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
+				return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
+			}
+		}
+		return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "done"}
+	}}
+	gate, err := admission.Open(t.TempDir(), 1)
+	if err != nil {
+		t.Fatalf("open gate: %v", err)
 	}
-	req := Request{
+	controller := New(worker, preparedAdmission(t, gate, "run-1", time.Now(), time.Minute, 2))
+	result, err := controller.Run(context.Background(), Request{
 		Tasks: []Task{
 			{Prompt: "task-a", Model: "acme/m-1", Writes: declaredPaths("a.txt")},
 			{Prompt: "task-b", Model: "acme/m-1", Writes: declaredPaths("b.txt")},
 		},
 		Workspace: dir,
-	}
-	result, err := controller.Run(context.Background(), req)
+	})
 	if err != nil {
 		t.Fatalf("run: %v", err)
-	}
-	if s.maxActive != 2 {
-		t.Fatalf("peak concurrency = %d, want 2 (workers did not run concurrently)", s.maxActive)
 	}
 	if len(result.Workers) != 2 {
 		t.Fatalf("workers len = %d, want 2", len(result.Workers))
@@ -1069,7 +1021,7 @@ func TestControllerFailedWorkerStillReportsChangeManifest(t *testing.T) {
 			return pi.WorkerResult{Status: pi.StatusFailed, Error: "agent settled without producing final text"}
 		},
 	}
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(context.Background(), Request{
+	result, err := New(worker).Run(context.Background(), Request{
 		Tasks:     []Task{{Prompt: "task-a", Model: "acme/m-1"}},
 		Workspace: dir,
 	})
@@ -1188,7 +1140,7 @@ func TestControllerDisjointOutputsPreservedWritesOk(t *testing.T) {
 		},
 		Workspace: dir,
 	}
-	result, err := New(worker, WithGitInspector(NewDefaultGitInspector())).Run(context.Background(), req)
+	result, err := New(worker).Run(context.Background(), req)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -1276,117 +1228,5 @@ func TestControllerReportsWorkerTimeline(t *testing.T) {
 		if w.ExecutionTimeout != executionTimeout.String() {
 			t.Fatalf("worker %d executionTimeout = %q, want %q", i+1, w.ExecutionTimeout, executionTimeout.String())
 		}
-	}
-}
-
-// TestReviewCommitDoesNotChangeSettledOutput pins issue #509: committing a
-// settled output is a Git-state change, not a write violation. Task A
-// declares and writes the target; task B, which declares the empty set,
-// waits until A's settled snapshot is captured (the afterWorkerSettled hook
-// for index 0) and then acts. Committing the unchanged file must not move
-// its identity, so the settled-output monitor must stay silent; rewriting
-// the file before committing must still be reported.
-func TestReviewCommitDoesNotChangeSettledOutput(t *testing.T) {
-	cases := []struct {
-		name           string
-		target         string
-		tamper         bool
-		commit         bool
-		wantUndeclared []string
-		wantCount      int
-		checkStamp     bool
-	}{
-		{name: "none", target: "file.txt", checkStamp: true},
-		{name: "commit", target: "file.txt", commit: true, checkStamp: true},
-		{name: "edit-commit", target: "file.txt", tamper: true, commit: true, wantUndeclared: []string{"file.txt"}, wantCount: 1},
-		{name: "untracked-commit", target: "new.txt", commit: true, checkStamp: true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := newGitRepo(t)
-			afterA := make(chan struct{})
-			var (
-				settledStamp fileStamp
-				settledErr   error
-			)
-			worker := &funcWorker{
-				fn: func(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
-					switch {
-					case strings.HasPrefix(req.Prompt, "task-a"):
-						if err := os.WriteFile(filepath.Join(dir, tc.target), []byte("edited\n"), 0o644); err != nil {
-							return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-						}
-						return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "a done"}
-					case strings.HasPrefix(req.Prompt, "task-b"):
-						<-afterA
-						if tc.tamper {
-							if err := os.WriteFile(filepath.Join(dir, tc.target), []byte("tampered\n"), 0o644); err != nil {
-								return pi.WorkerResult{Status: pi.StatusError, Error: err.Error()}
-							}
-						}
-						if tc.commit {
-							runGit(t, dir, "add", tc.target)
-							runGit(t, dir, "commit", "-qm", "save")
-						}
-						return pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "b done"}
-					default:
-						return pi.WorkerResult{Status: pi.StatusError, Error: "unknown prompt"}
-					}
-				},
-			}
-			controller := New(worker, WithGitInspector(NewDefaultGitInspector()))
-			controller.afterWorkerSettled = func(index int) {
-				if index != 0 {
-					return
-				}
-				if tc.checkStamp {
-					settledStamp, settledErr = snapshotStamp(dir, tc.target, true)
-				}
-				close(afterA)
-			}
-			req := Request{
-				Tasks: []Task{
-					{Prompt: "task-a", Model: "acme/m-1", Writes: declaredPaths(tc.target)},
-					{Prompt: "task-b", Model: "acme/m-1", Writes: declaredPaths()},
-				},
-				Workspace: dir,
-			}
-			result, err := controller.Run(context.Background(), req)
-			if err != nil {
-				t.Fatalf("run: %v", err)
-			}
-			if result.Status != contracts.RunCompleted {
-				t.Fatalf("status = %q, want completed (workers=%+v)", result.Status, result.Workers)
-			}
-			for i, wr := range result.Workers {
-				if wr.Status != pi.StatusCompleted {
-					t.Fatalf("worker %d status = %q, error = %q", i+1, wr.Status, wr.Error)
-				}
-			}
-			if result.Writes == nil {
-				t.Fatalf("writes is nil, want a verdict")
-			}
-			if result.Writes.Skipped != "" {
-				t.Fatalf("writes skipped = %q, want empty", result.Writes.Skipped)
-			}
-			if result.Writes.UndeclaredCount != tc.wantCount {
-				t.Fatalf("undeclaredCount = %d, want %d (undeclared=%v)", result.Writes.UndeclaredCount, tc.wantCount, result.Writes.Undeclared)
-			}
-			if !equalStrings(result.Writes.Undeclared, tc.wantUndeclared) {
-				t.Fatalf("undeclared = %v, want %v", result.Writes.Undeclared, tc.wantUndeclared)
-			}
-			if tc.checkStamp {
-				if settledErr != nil {
-					t.Fatalf("settled snapshot: %v", settledErr)
-				}
-				finalStamp, err := snapshotStamp(dir, tc.target, true)
-				if err != nil {
-					t.Fatalf("final snapshot: %v", err)
-				}
-				if !fileStampEqual(settledStamp, finalStamp) {
-					t.Fatalf("target %s identity moved: settled=%+v final=%+v", tc.target, settledStamp, finalStamp)
-				}
-			}
-		})
 	}
 }

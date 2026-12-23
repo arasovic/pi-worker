@@ -28,13 +28,13 @@ func readyDoctorDependencies() doctor.Dependencies {
 		},
 		Catalog:   &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
 		Workspace: func() (string, error) { return ".", nil },
-		GitInspector: &doctorInspector{
+		InspectGit: (&doctorInspector{
 			state: &run.GitState{Head: "deadbeef", Branch: "main"},
-		},
+		}).Inspect,
 	}
 }
 
-// doctorInspector is a hermetic GitInspector for CLI tests: it returns the
+// doctorInspector is a hermetic git inspection for CLI tests: it returns the
 // configured state without running git, so doctor's human output and JSON
 // stay deterministic.
 type doctorInspector struct {

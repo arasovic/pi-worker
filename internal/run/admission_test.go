@@ -654,9 +654,10 @@ func TestControllerPreparedAdmissionSurfacesReleaseFailure(t *testing.T) {
 	// The worker corrupts the gate's durable state file while it runs:
 	// the deferred Release then reloads the state, hits the malformed
 	// JSON, and fails — after this worker already completed.
-	worker := &changesMutatingWorker{mutate: func(dir string) error {
+	worker := mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(root, "state.json"), []byte("{definitely not valid json"), 0o600)
-	}}
+	})
+
 	acceptedAt := time.Now()
 	controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, 5*time.Minute, 1))
 

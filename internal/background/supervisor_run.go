@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -315,7 +316,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	observer := newSupervisorRunObserver(store, prep.snapshot)
 	recorder := startRunRecord(req)
 	observe := observer.observer()
-	options := []run.Option{run.WithGitInspector(run.NewDefaultGitInspector())}
+	var options []run.Option
 	if len(req.verify) > 0 {
 		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
 	}
@@ -608,11 +609,11 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	result := run.Result{
 		SchemaVersion: contracts.SchemaVersion,
 		Status:        status,
-		Changes:       run.OmittedMeasurementFailed(),
+		Changes:       gitchange.OmittedMeasurementFailed(),
 		Workers:       workers,
 	}
 	if declaredWrites {
-		result.Writes = run.SkippedManifestUnavailable()
+		result.Writes = gitchange.SkippedManifestUnavailable()
 	}
 	terminal, err := buildTerminalRunSnapshot(running, result, observer, cause)
 	if err != nil {

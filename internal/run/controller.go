@@ -19,7 +19,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/contracts"
-	"github.com/arasovic/pi-worker/internal/gitexec"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -165,16 +165,8 @@ type Result struct {
 // workspace git state before and after the run and measures the change
 // manifest against the before-state HEAD.
 type Controller struct {
-	worker             pi.Worker
-	verifier           Verifier
-	gitInspector       GitInspector
-	afterWorkerSettled func(index int)
-
-	// preRunBudget bounds the pre-run git measurement — the before
-	// inspection and the pre-run stamping — on its own. New sets it to
-	// changesTimeout, because the pre-run stamping is the same kind of
-	// work the manifest pass does under that budget.
-	preRunBudget time.Duration
+	worker   pi.Worker
+	verifier Verifier
 
 	// Admission fields. When admissionGated is true, every task
 	// waits on its prepared ticket before execution and releases the
@@ -199,12 +191,6 @@ func WithVerifier(v Verifier) Option {
 	return func(c *Controller) { c.verifier = v }
 }
 
-// WithGitInspector configures the read-only git-state recording around
-// a run.
-func WithGitInspector(g GitInspector) Option {
-	return func(c *Controller) { c.gitInspector = g }
-}
-
 // WithPreparedAdmission configures admission gating with tickets a
 // caller has already prepared as part of accepting the run: every task
 // waits on its ticket before execution and releases the lease after.
@@ -225,7 +211,6 @@ func WithPreparedAdmission(runID string, acceptedAt time.Time, executionTimeout 
 func New(worker pi.Worker, opts ...Option) *Controller {
 	c := &Controller{
 		worker:           worker,
-		preRunBudget:     changesTimeout,
 		executionContext: context.WithTimeout,
 		queueContext: func(ctx context.Context, _ int, deadline time.Time) (context.Context, context.CancelFunc) {
 			return context.WithDeadline(ctx, deadline)
@@ -282,88 +267,9 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 			return Result{}, err
 		}
 	}
-	// The before state is recorded after validation and before the first
-	// worker starts. Git state reporting is diagnostic, not a gate: a
-	// non-git workspace or an inspection error leaves Git nil without
-	// failing the run. The change manifest treats the inspection result
-	// differently and states a reason for every outcome it cannot
-	// measure. A context already done when the inspection ran is one
-	// stated omission: the run never got far enough to look. A failed
-	// inspection after the guard — a failure of git status --porcelain,
-	// git stash list, or rev-parse --abbrev-ref HEAD outside the
-	// unborn-HEAD case — is the measurement-failed reason. And a guard
-	// that never confirmed a work tree — which is indistinguishable
-	// from a directory outside one and from git missing entirely — is
-	// its own stated omission naming only what is known, never which of
-	// the three causes it is. The pre-run measurement runs under its own
-	// budget derived from the run's context, so a hung git command cannot
-	// stall the run before any worker starts.
-	var before *GitState
-	var beforeErr error
-	// The context state is captured here, at the inspection site, where
-	// it is knowable: by the time the change-manifest switch runs, a
-	// context that was live at inspection may have died mid-run and
-	// would look identical to one already done when it started.
-	beforeContextDone := false
-	preCtx, preCancel := context.WithTimeout(ctx, c.preRunBudget)
-	defer preCancel()
-	if c.gitInspector != nil {
-		before, beforeErr = c.gitInspector.Inspect(preCtx, req.Workspace)
-		beforeContextDone = ctx.Err() != nil
-	}
-	// The before-dirty snapshot runs immediately after the inspection
-	// and before any worker starts, under the same parent context the
-	// inspection used: it stamps every path already dirty in the
-	// workspace — tracked paths with their content identity included,
-	// and so are untracked regular files and symlinks, the entry kinds
-	// whose content the stamping defines — so the manifest can subtract
-	// the ones the run never moved. Its error rides the same slot as
-	// the inspection's, so a failed snapshot omits the manifest with the
-	// existing measurement-failed reason. The snapshot is never added
-	// to Inspect or GitState: the after pass has no use for it, the
-	// interface is faked in tests, and paying for more git commands on
-	// every inspection is waste. The git-trust snapshot alongside it
-	// runs on every confirmed work tree, dirty or clean: the
-	// measurement must know the trust state it will run under — index
-	// visibility markers, the effective core.trustctime and
-	// core.fileMode values, and the ignore-rule inputs — before any
-	// worker can change any of it. The
-	// dirty stamping itself runs only when the tree is dirty, because
-	// a clean tree can only yield an empty map, and never on an unborn
-	// HEAD — its diff command would fail and displace the
-	// unborn-head omission — or outside a git work tree.
-	var dirtyStamps map[string]fileStamp
-	var metadata *gitMetadataSnapshot
-	var repoRootVal string
-	measureWorkspace := req.Workspace
-	if before != nil && beforeErr == nil && before.Head != "" {
-		root, err := repoRoot(preCtx, req.Workspace)
-		if err != nil {
-			beforeErr = err
-		} else {
-			repoRootVal = root
-			prefixOut, prefixErr := gitexec.Run(preCtx, req.Workspace, "rev-parse", "--show-prefix")
-			if prefixErr != nil {
-				beforeErr = fmt.Errorf("git rev-parse --show-prefix: %w", prefixErr)
-			} else {
-				// Re-spell the workspace from git's root and prefix so
-				// declarations anchor correctly when req.Workspace differs
-				// from git's spelling only in letter case.
-				measureWorkspace = filepath.Join(root, strings.TrimSuffix(prefixOut, "\n"))
-				metadata, beforeErr = snapshotGitMetadata(preCtx, root)
-				if beforeErr == nil && before.Dirty {
-					dirtyStamps, beforeErr = snapshotDirtyStamps(preCtx, req.Workspace, before.Head)
-				}
-			}
-		}
-	}
-	monitoringEnabled := len(req.Tasks) > 1 && writesDeclaredOnEveryTask(req.Tasks) && before != nil && beforeErr == nil && before.Head != "" && repoRootVal != ""
-	var settledProjections []map[string]fileStamp
+	baseline := gitchange.Capture(ctx, req.Workspace, declaredWrites(req.Tasks))
 	var settlementErr error
 	var settlementMu sync.Mutex
-	if monitoringEnabled {
-		settledProjections = make([]map[string]fileStamp, len(req.Tasks))
-	}
 	results := make([]pi.WorkerResult, len(req.Tasks))
 	var wg sync.WaitGroup
 	// The frame token is generated once per run, before any worker
@@ -408,23 +314,12 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 		// prompt and never sees the files, so its result cannot
 		// know them.
 		result.DataFiles = dataFiles
-		if monitoringEnabled {
-			// Use the manifest budget: same dirty-stamp work as measureChanges.
-			snapCtx, cancel := context.WithTimeout(context.Background(), changesTimeout)
-			stamps, snapErr := snapshotDirtyStamps(snapCtx, req.Workspace, before.Head)
-			cancel()
-			var captured bool
+		if err := baseline.Settle(index); err != nil {
 			settlementMu.Lock()
-			if snapErr != nil && settlementErr == nil {
-				settlementErr = fmt.Errorf("controller: settlement snapshot task %d: %w", index+1, snapErr)
-			} else if snapErr == nil {
-				settledProjections[index] = projectedTaskStamps(stamps, task, repoRootVal, measureWorkspace)
-				captured = true
+			if settlementErr == nil {
+				settlementErr = fmt.Errorf("controller: %w", err)
 			}
 			settlementMu.Unlock()
-			if captured && c.afterWorkerSettled != nil {
-				c.afterWorkerSettled(index)
-			}
 		}
 		return result
 	}
@@ -511,96 +406,19 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 		internalErr = errors.Join(internalErr, e)
 	}
 	admissionErrMu.Unlock()
-	if monitoringEnabled && settlementErr != nil {
+	if settlementErr != nil {
 		return Result{}, errors.Join(settlementErr, internalErr)
 	}
-	var extraUndeclared []string
-	if monitoringEnabled {
-		// Use the manifest budget: same dirty-stamp work as measureChanges.
-		finalCtx, cancel := context.WithTimeout(context.Background(), changesTimeout)
-		finalStamps, finalErr := snapshotDirtyStamps(finalCtx, req.Workspace, before.Head)
-		cancel()
-		if finalErr != nil {
-			return Result{}, fmt.Errorf("controller: final snapshot: %w", finalErr)
-		}
-		for idx := range req.Tasks {
-			settled := settledProjections[idx]
-			finalProj := projectedTaskStamps(finalStamps, req.Tasks[idx], repoRootVal, measureWorkspace)
-			diff := diffProjectedStamps(settled, finalProj)
-			extraUndeclared = append(extraUndeclared, diff...)
-		}
+	if err := baseline.Compare(); err != nil {
+		return Result{}, fmt.Errorf("controller: %w", err)
 	}
 	result := Result{
 		SchemaVersion: contracts.SchemaVersion,
 		Status:        aggregateStatus(ctx, results),
 		Workers:       results,
 	}
-	// The after state is the opposite of verification: it runs on every
-	// terminal status, not only on a completed run, because a run that
-	// timed out mid-checkout is exactly the run whose git state a caller
-	// most needs. It never depends on the parent context — the workers
-	// have already settled, and a deadline is exactly when the state
-	// matters — so it always runs under a fresh five-second budget. An
-	// error from either inspection leaves Git nil and is never returned.
-	if c.gitInspector != nil && before != nil {
-		afterCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		after, err := c.gitInspector.Inspect(afterCtx, req.Workspace)
-		if err == nil && after != nil {
-			stash := stashDiff(before, after)
-			if gitMoved(before, after, stash) {
-				result.Git = &GitChange{Before: *before, After: *after, Stash: stash}
-			}
-		}
-	}
-	// The change manifest runs in the same terminal-status block as the
-	// after state, on every terminal status, under its own fresh
-	// thirty-second budget: the untracked pass can spawn one command per
-	// file up to the cap, and a budget that expires is a measurement
-	// failure that omits with a reason rather than leaving the field
-	// nil. It never depends on the parent context, for the same reason
-	// the after state does not: a run that timed out mid-edit is exactly
-	// the run whose changes a caller most needs.
-	if c.gitInspector != nil {
-		switch {
-		case beforeErr != nil:
-			result.Changes = &Changes{Omitted: reasonMeasurementFail}
-		case before != nil:
-			changesCtx, cancel := context.WithTimeout(context.Background(), changesTimeout)
-			defer cancel()
-			result.Changes = measureChanges(changesCtx, req.Workspace, before, dirtyStamps, metadata)
-		case beforeContextDone:
-			// A context already done when the before-state inspection ran:
-			// nothing was measured and nothing failed, and an absent field
-			// would read as a measured result. Omit with the stated reason.
-			result.Changes = &Changes{Omitted: reasonContextDone}
-		default:
-			// The inspector was configured and ran with a live context but
-			// neither returned a state nor failed: the work tree could not
-			// be confirmed. A directory outside a git work tree, git
-			// missing entirely, and a transient guard failure all arrive
-			// here collapsed into one result, which is the point of the
-			// reason: it states only what is known and never claims which
-			// of the three it is. An absent field would make a consumer
-			// unable to tell a run that changed nothing from a run that
-			// could not be measured.
-			result.Changes = &Changes{Omitted: reasonWorkTreeUnconfirmed}
-		}
-	}
-	// The write check runs after the change manifest, on every terminal
-	// status, whenever the run carried a write declaration: a run that
-	// stopped mid-edit is exactly the run whose stray writes a caller
-	// most needs to know about. It is pure comparison over the
-	// manifest and the declaration in memory — no commands, so no
-	// context and no timeout of its own. No declaration, no field:
-	// silence means the caller never asked.
-	if anyWritesDeclared(req.Tasks) {
-		if monitoringEnabled {
-			result.Writes = checkWritesWithExtra(result.Changes, req.Tasks, measureWorkspace, extraUndeclared)
-		} else {
-			result.Writes = checkWrites(result.Changes, req.Tasks, measureWorkspace)
-		}
-	}
+	report := baseline.Report()
+	result.Git, result.Changes, result.Writes = report.Git, report.Changes, report.Writes
 	// Verification runs once for the whole run after every worker has
 	// settled, and only on a completed run with a live context: a partial
 	// or failed run leaves the workspace half-written, and a cancelled or
@@ -860,17 +678,6 @@ func PathsOverlap(a, b string) bool {
 		}
 	}
 	return true
-}
-
-// gitMoved reports whether the git state moved in a way a bounded edit
-// does not normally move: HEAD, the branch, or the stash entries, where
-// the stash moved when the diff names at least one added or removed
-// entry. A changing Dirty flag alone does not trigger the report;
-// modified files are the point of a delegation.
-func gitMoved(before, after *GitState, stash *GitStashChange) bool {
-	return before.Head != after.Head ||
-		before.Branch != after.Branch ||
-		stash != nil
 }
 
 // aggregateStatus maps the run outcome onto the documented precedence
