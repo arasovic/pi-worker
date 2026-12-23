@@ -92,7 +92,7 @@ func (r *liveRun) persistFailures() []error {
 }
 
 // settle stores the terminal snapshot and then writes the last line of the
-// record, so the record never shows a run as finished before the snapshot does.
+// record, in that order.
 func (r *liveRun) settle(end snapshot.Ending, record *runlog.Recorder) error {
 	runID := r.current().RunID
 	terminal, err := r.current().Finished(end)
@@ -109,7 +109,8 @@ func (r *liveRun) settle(end snapshot.Ending, record *runlog.Recorder) error {
 			return r.giveUp(tooLarge, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", runID, err), record)
 		}
 	}
-	// The record finishes even when the snapshot was not stored.
+	// The record finishes even when the snapshot could not be stored, so the
+	// two can disagree.
 	_ = record.Finish(time.Now(), terminal.Result, nil)
 	if err != nil {
 		return fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", runID, err)
