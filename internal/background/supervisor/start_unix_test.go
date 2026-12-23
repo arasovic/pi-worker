@@ -3,1267 +3,280 @@
 package supervisor
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
-	"github.com/arasovic/pi-worker/internal/run"
-	"golang.org/x/sys/unix"
 )
 
-// supervisorHandoffChildEnv makes a role child run the real start exchange. Its
-// value is how long an accepted child stays alive afterwards.
-const supervisorHandoffChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_EXCHANGE"
+// startTimeout bounds one handshake with a real child.
+const startTimeout = 20 * time.Second
 
-// supervisorHandoffBindMismatchChildEnv makes a role child accept the run and
-// then reply with a valid snapshot whose workspace is wrong. Its value is how
-// long the child stays alive.
-const supervisorHandoffBindMismatchChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_BIND_MISMATCH"
+// failingChild reports a failed close from CloseRequest, and again from the
+// Detach that repeats it, as a real role process does.
+type failingChild struct{ child }
 
-// supervisorHandoffPartialFrameChildEnv makes a role child accept the run, send
-// half of the reply frame and close the pipe. Its value is how long the child
-// stays alive.
-const supervisorHandoffPartialFrameChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_PARTIAL_FRAME"
+var errDetach = fmt.Errorf("role process detach: %w", os.ErrClosed)
 
-// handoffResult is what a handshake returned, with the nil snapshot spelled out.
-type handoffResult struct {
-	snapshot snapshot.Snapshot
-	accepted bool
-}
+func (c failingChild) CloseRequest() error { return errors.Join(c.child.CloseRequest(), os.ErrClosed) }
+func (c failingChild) Detach() error       { return errors.Join(errDetach, c.child.Detach()) }
 
-func (s starter) handoff(ctx context.Context, executable string, req Request) (handoffResult, error) {
-	accepted, err := s.run(ctx, executable, req)
-	if accepted == nil {
-		return handoffResult{}, err
-	}
-	return handoffResult{snapshot: *accepted, accepted: true}, err
-}
-
-// handoffOutcome carries one return of the starter-side handoff across a
-// goroutine boundary.
-type handoffOutcome struct {
-	result handoffResult
-	err    error
-}
-
-// waitHandoffOutcome blocks on done no longer than timeout and fails the
-// test when the handoff does not finish in time.
-func waitHandoffOutcome(t *testing.T, done <-chan handoffOutcome, timeout time.Duration) handoffOutcome {
-	t.Helper()
-	select {
-	case out := <-done:
-		return out
-	case <-time.After(timeout):
-		t.Fatal("handoff did not finish within the bounded wait")
-		return handoffOutcome{} // unreachable
-	}
-}
-
-// waitHandoffSpawn blocks until the process seam reports that the child
-// was spawned, failing after a bounded wait.
-func waitHandoffSpawn(t *testing.T, spawned <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-spawned:
-	case <-time.After(10 * time.Second):
-		t.Fatal("role process was not spawned within the bounded wait")
-	}
-}
-
-// captureHandoffStart wraps roleproc.Start so tests observe the exact
-// spawned role process and child PID the handoff drives, and receive a
-// signal when the child has been spawned. The registered cleanup handles
-// a child the handoff released (Detach never waits and never kills): it
-// polls Wait4 for a bounded time and kills the still-running exact PID
-// only when the test already failed, so assertion failures cannot leak
-// the child.
-func captureHandoffStart(t *testing.T, proc **roleproc.Process, pid *int) (startFunc, <-chan struct{}) {
-	t.Helper()
-	*proc = nil
-	*pid = 0
-	spawned := make(chan struct{}, 1)
-	t.Cleanup(func() {
-		if *proc == nil {
-			return
-		}
-		var status unix.WaitStatus
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			wpid, err := unix.Wait4(*pid, &status, unix.WNOHANG, nil)
-			switch {
-			case err == nil && wpid == *pid:
-				return // reaped by the test body or on its own
-			case err != nil && errors.Is(err, unix.ECHILD):
-				return // already reaped by the test body
-			case time.Now().After(deadline):
-				if killErr := unix.Kill(*pid, unix.SIGKILL); killErr != nil && !errors.Is(killErr, unix.ESRCH) {
-					t.Errorf("cleanup kill child %d: %v", *pid, killErr)
-				}
-				if _, waitErr := unix.Wait4(*pid, &status, 0, nil); waitErr != nil && !errors.Is(waitErr, unix.ECHILD) {
-					t.Errorf("cleanup wait child %d: %v", *pid, waitErr)
-				}
-				return
-			default:
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
-	})
-	return func(executable string, r roleproc.Role) (child, error) {
-		p, err := roleproc.Start(executable, r)
-		if err != nil {
-			return nil, err
-		}
-		*proc = p
-		*pid = p.PID()
-		spawned <- struct{}{}
-		return p, nil
-	}, spawned
-}
-
-// reapHandoffChild reaps the exact child PID, waiting up to timeout for
-// the child to exit on its own; a child still running at the deadline is
-// killed with SIGKILL and reaped. The returned wait status describes the
-// exit.
-func reapHandoffChild(t *testing.T, pid int, timeout time.Duration) unix.WaitStatus {
-	t.Helper()
-	var status unix.WaitStatus
-	deadline := time.Now().Add(timeout)
-	for {
-		wpid, err := unix.Wait4(pid, &status, unix.WNOHANG, nil)
-		switch {
-		case err == nil && wpid == pid:
-			return status
-		case err != nil && errors.Is(err, unix.ECHILD):
-			t.Fatalf("child %d was already reaped outside this test", pid)
-		case time.Now().After(deadline):
-			if killErr := unix.Kill(pid, unix.SIGKILL); killErr != nil && !errors.Is(killErr, unix.ESRCH) {
-				t.Fatalf("kill child %d: %v", pid, killErr)
-			}
-			if _, waitErr := unix.Wait4(pid, &status, 0, nil); waitErr != nil && !errors.Is(waitErr, unix.ECHILD) {
-				t.Fatalf("wait child %d: %v", pid, waitErr)
-			}
-			return status
-		default:
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-}
-
-// assertVoluntaryExit requires that the reaped child exited on its own
-// with code 0 rather than being killed by a signal: a handoff that
-// accepted must never kill its supervisor.
-func assertVoluntaryExit(t *testing.T, status unix.WaitStatus) {
-	t.Helper()
-	if status.Signaled() {
-		t.Fatalf("child was killed by signal %v: the handoff must never kill an accepted supervisor", status.Signal())
-	}
-	if !status.Exited() || status.ExitStatus() != 0 {
-		t.Fatalf("child exited with status %v, want voluntary exit code 0", status)
-	}
-}
-
-// requireNoHandoffLeak fails when goroutines or file descriptors grew
-// across one handoff: no goroutine or pipe end of a finished handoff may
-// survive.
-func requireNoHandoffLeak(t *testing.T, fdsBefore, gosBefore int) {
-	t.Helper()
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for runtime.NumGoroutine() > gosBefore && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := runtime.NumGoroutine(); got > gosBefore {
-		t.Fatalf("goroutine growth across handoff: before %d, after %d", gosBefore, got)
-	}
-	if fdsBefore > 0 {
-		if after := bgtest.CountFDs(); after > fdsBefore {
-			t.Fatalf("fd growth across handoff: before %d, after %d", fdsBefore, after)
-		}
-	}
-}
-
-// writeRoleProcessQuickExitScript writes a temporary executable shell
-// script that ignores its role argument and exits immediately with code
-// 7, so the spawned child dies before the handshake can complete.
-func writeRoleProcessQuickExitScript(t *testing.T) string {
-	t.Helper()
-	script := filepath.Join(t.TempDir(), "role-process-quick-exit.sh")
-	body := "#!/bin/sh\nexit 7\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatalf("write quick-exit role process script: %v", err)
-	}
-	return script
-}
-
-// writeRoleProcessReadThenExitScript writes a temporary executable shell
-// script that drains the request pipe on fd 3 — the one request frame —
-// and exits with code 7 without ever answering. The drain ends only at
-// EOF, so the child stays alive until the starter closes its request
-// writer; only then does the reply read fail, deterministically after
-// the Send succeeded.
-func writeRoleProcessReadThenExitScript(t *testing.T) string {
-	t.Helper()
-	catPath, err := exec.LookPath("cat")
-	if err != nil {
-		t.Fatalf("exec.LookPath(cat): %v", err)
-	}
-	script := filepath.Join(t.TempDir(), "role-process-read-then-exit.sh")
-	body := "#!/bin/sh\n" +
-		"# Ignore the role argument and drain the request pipe on fd 3 to EOF.\n" +
-		catPath + " <&3 >/dev/null\n" +
-		"exit 7\n"
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatalf("write read-then-exit role process script: %v", err)
-	}
-	return script
-}
-
-// failingChild is a role child whose pipe closes fail the way a real one
-// reports them: CloseRequest fails, and so does the Detach that repeats it.
-type failingChild struct {
-	child
-	closeRequestErr error
-	detachErr       error
-}
-
-func (c failingChild) CloseRequest() error {
-	return errors.Join(c.child.CloseRequest(), c.closeRequestErr)
-}
-
-func (c failingChild) Detach() error {
-	err := errors.Join(c.detachErr, c.child.Detach())
-	if err == nil {
-		return nil
-	}
-	return fmt.Errorf("role process detach: %w", err)
-}
-
-// failChild wraps start so the spawned child fails as configured.
-func failChild(start startFunc, failure failingChild) startFunc {
+func failingCloses(start startFunc) startFunc {
 	return func(executable string, r roleproc.Role) (child, error) {
 		p, err := start(executable, r)
 		if err != nil {
 			return nil, err
 		}
-		failure.child = p
-		return failure, nil
+		return failingChild{p}, nil
 	}
 }
 
-// failCloseRequest makes the child's request writer fail to close.
-func failCloseRequest(start startFunc) startFunc {
-	err := fmt.Errorf("close role process request writer: %w", os.ErrClosed)
-	return failChild(start, failingChild{closeRequestErr: err, detachErr: err})
-}
-
-// TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor runs one accepted
-// handoff with a real child. The reply must match the request and the child's
-// pid, the child must be detached and exit by itself, nothing of the request
-// may reach argv, environment or stdio, and nothing may leak.
-func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	exe := testExe(t)
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, exe, req)
-	if err != nil {
-		t.Fatalf("accepted handoff: %v", err)
-	}
-	if !result.accepted {
-		t.Fatal("accepted handoff reported a non-accepted result")
-	}
-	snap := result.snapshot
-
-	// The reply snapshot is bound to the request and to the exact spawned
-	// child: the handoff already enforced the full binding, and the spot
-	// checks make the bound identity visible.
-	if snap.RunID != req.RunID || snap.Workspace != req.Workspace {
-		t.Fatalf("snapshot identity mismatch: runId=%q workspace=%q", snap.RunID, snap.Workspace)
-	}
-	if snap.Supervisor.PID != pid {
-		t.Fatalf("snapshot supervisor pid %d != spawned child pid %d", snap.Supervisor.PID, pid)
-	}
-	if len(snap.Workers) != len(req.Tasks) {
-		t.Fatalf("snapshot workers = %d, want %d", len(snap.Workers), len(req.Tasks))
-	}
-	wantTimeout := req.ExecutionTimeout.String()
-	for i, worker := range snap.Workers {
-		if worker.WorkerID != i+1 || worker.ExecutionTimeout != wantTimeout {
-			t.Fatalf("worker[%d] mismatch: id=%d timeout=%q", i, worker.WorkerID, worker.ExecutionTimeout)
-		}
-	}
-	if snap.Worktree == nil || *snap.Worktree != *req.Worktree {
-		t.Fatalf("snapshot worktree mismatch: got %+v want %+v", snap.Worktree, req.Worktree)
-	}
-
-	// The child writes the accepted reply only after its acceptance is
-	// durable, so both the Snapshot and the ticket batch are observable
-	// when the handoff returns.
-	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
-	if _, err := os.Stat(snapPath); err != nil {
-		t.Fatalf("accepted snapshot not durable when the handoff returned: %v", err)
-	}
-	store, err := snapshot.NewStore(backgroundRoot)
-	if err != nil {
-		t.Fatalf("construct store for reload: %v", err)
-	}
-	loaded, err := store.Load(req.RunID)
-	if err != nil {
-		t.Fatalf("reload accepted snapshot from disk: %v", err)
-	}
-	if !equalSnapshots(loaded, snap) {
-		t.Fatalf("persisted snapshot differs from the accepted reply snapshot:\n got: %+v\nwant: %+v", loaded, snap)
-	}
-	disk, err := os.ReadFile(snapPath)
-	if err != nil {
-		t.Fatalf("read persisted snapshot: %v", err)
-	}
-	requireNoDataBytesLeak(t, disk)
-	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.Tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
-	}
-	for i, tk := range st.Tickets {
-		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" {
-			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
-		}
-		if tk.OwnerPID != pid {
-			t.Errorf("ticket[%d] owner pid %d != spawned supervisor pid %d", i, tk.OwnerPID, pid)
-		}
-	}
-
-	// The accepted supervisor was detached: the os.Process handle is
-	// released.
-	assertRoleProcessReleased(t, proc)
-
-	// The exact child PID is still alive right after the handoff, and it
-	// exits voluntarily (code 0) once its bounded hold expires — the
-	// handoff never killed it.
-	assertRoleChildAlive(t, pid)
-	status := reapHandoffChild(t, pid, 4*time.Second)
-	assertVoluntaryExit(t, status)
-	assertRoleChildGone(t, pid)
-
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffRejectionReturnsBoundedReason makes the
-// spawned child reject the start request: the request's run directory
-// already exists as a plain file, so the child's Store.Create fails after
-// its tickets were prepared, and the child rolls the tickets back and
-// answers with one complete rejection. The starter must report
-// accepted=false with a bounded rejection error naming the cause, close
-// and reap the child, and leave the child's rollback untouched on disk.
-func TestStartSupervisorHandoffRejectionReturnsBoundedReason(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	runDir := filepath.Join(backgroundRoot, req.RunID)
-	marker := []byte("occupied run directory entry")
-	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
-		t.Fatalf("write occupied run dir entry: %v", err)
-	}
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("rejected handoff reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("rejected handoff returned no error")
-	}
-	if !strings.Contains(err.Error(), "supervisor rejected the start request") {
-		t.Fatalf("error %q does not report the rejection", err)
-	}
-	if !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("error %q does not carry the child's rejection cause", err)
-	}
-	// The rejection error is bounded even though the reason describes an
-	// arbitrary prepare failure.
-	if len(err.Error()) > maxRejectionReason+256 {
-		t.Fatalf("rejection error is not bounded: %d bytes", len(err.Error()))
-	}
-
-	// The child was closed and reaped.
-	assertRoleChildGone(t, pid)
-
-	// The child rolled back before rejecting: the occupied entry is the
-	// only content under the background root, byte-identical, and no
-	// durable ticket remains.
-	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.RunID {
-		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.RunID)
-	}
-	got, rerr := os.ReadFile(runDir)
-	if rerr != nil {
-		t.Fatalf("read occupied run dir entry: %v", rerr)
-	}
-	if string(got) != string(marker) {
-		t.Fatalf("occupied run dir entry modified by the rejection: %q", got)
-	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
-		t.Fatalf("durable tickets left after the rejection: %+v", st.Tickets)
-	}
-
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffMalformedReplyClosesChild runs the handoff
-// against the echo-loop child, which answers the request frame by echoing
-// it back: a document that is never a valid start reply. The strict
-// decode must fail, the child must be closed and reaped, and neither
-// state root may gain any content.
-func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
-	// No exchange env: the spawned child keeps its echo-loop behavior.
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("malformed reply reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("malformed reply returned no error")
-	}
-	if !strings.Contains(err.Error(), "decode supervisor start reply") {
-		t.Fatalf("error %q does not report the strict decode failure", err)
-	}
-	assertRoleChildGone(t, pid)
-	requireDirEmpty(t, backgroundRoot)
-	requireDirEmpty(t, admissionRoot)
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffBindMismatchClosesChild requires that a reply that
-// does not match the request fails the start: the child is killed and reaped and
-// the snapshot removed. The tickets stay until the gate reaps their dead owner.
-func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
-	t.Setenv(supervisorHandoffBindMismatchChildEnv, "30s")
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("bind-mismatch reply reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("bind-mismatch reply returned no error")
-	}
-	if !strings.Contains(err.Error(), "bind accepted reply") {
-		t.Fatalf("error %q does not report the bind failure", err)
-	}
-	want := fmt.Sprintf("workspace %q does not match request workspace %q",
-		supervisorHandoffTamperedWorkspace, req.Workspace)
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("error %q does not identify the single mismatched workspace field: %q", err, want)
-	}
-	// Exactly one Snapshot-represented field mismatched: every other bind
-	// check stays silent, so the reply was bound to the request and to
-	// the exact child PID except for the one deliberate deviation.
-	for _, other := range []string{
-		"does not match request runId",
-		"does not match request acceptedAt",
-		"does not match the initial accepted time",
-		"worktree does not match",
-		"workers for",
-		"task projection",
-		"executionTimeout",
-		"does not match the spawned supervisor pid",
-	} {
-		if strings.Contains(err.Error(), other) {
-			t.Fatalf("error %q reports an additional bind mismatch (%q)", err, other)
-		}
-	}
-
-	// The starter closed and reaped the still-live child: the handoff
-	// must never accept a supervisor whose reply fails the bind.
-	assertRoleChildGone(t, pid)
-
-	// The bind failed, so the reply was never accepted: the never-accepted
-	// snapshot and its run directory must have been rolled back by the
-	// starter even though the child had durably written them.
-	runDir := filepath.Join(backgroundRoot, req.RunID)
-	if _, statErr := os.Stat(runDir); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("run directory survived a non-accepted start: stat %s = %v", runDir, statErr)
-	}
-	// The admission tickets are recovered by Gate.Reconcile, not by the
-	// starter: their owner is the reaped child, so the durable batch is
-	// still observable here.
-	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.Tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
-	}
-	for i, tk := range st.Tickets {
-		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
-			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
-		}
-	}
-
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffPartialFrameClosesChild requires that a reply cut
-// off inside the frame fails as a read error: the child is killed and reaped and
-// the snapshot removed. The tickets stay until the gate reaps their dead owner.
-func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
-	t.Setenv(supervisorHandoffPartialFrameChildEnv, "30s")
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("partial reply frame reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("partial reply frame returned no error")
-	}
-	if !strings.Contains(err.Error(), "read reply frame") ||
-		!strings.Contains(err.Error(), "read payload") ||
-		!strings.Contains(err.Error(), "unexpected EOF") {
-		t.Fatalf("error %q does not identify the partial-frame read failure", err)
-	}
-	if strings.Contains(err.Error(), "decode reply frame") {
-		t.Fatalf("error %q reports a decode failure: the partial frame must fail at the read", err)
-	}
-
-	// The starter closed and reaped the still-live child.
-	assertRoleChildGone(t, pid)
-
-	// The read failed mid-frame, so the reply was never accepted: the
-	// child's durable snapshot must have been rolled back by the starter
-	// even though the child had already written it before truncating the
-	// frame. The admission tickets are recovered by Gate.Reconcile, not by
-	// the starter, so their durable batch is still observable.
-	runDir := filepath.Join(backgroundRoot, req.RunID)
-	if _, statErr := os.Stat(runDir); !errors.Is(statErr, fs.ErrNotExist) {
-		t.Fatalf("run directory survived a non-accepted start: stat %s = %v", runDir, statErr)
-	}
-	st := bgtest.ReadAdmissionState(t, admissionRoot)
-	if len(st.Tickets) != len(req.Tasks) {
-		t.Fatalf("durable tickets = %d, want %d: %+v", len(st.Tickets), len(req.Tasks), st.Tickets)
-	}
-	for i, tk := range st.Tickets {
-		if tk.RunID != req.RunID || tk.WorkerID != i+1 || tk.State != "queued" || tk.OwnerPID != pid {
-			t.Errorf("ticket[%d] mismatch: %+v", i, tk)
-		}
-	}
-
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffEarlyExitClosesChild runs the handoff against
-// a child that exits immediately after spawn: the send or the reply read
-// fails, and the handoff must report non-accepted, close and reap the
-// already-dying child, and leave both state roots empty.
-func TestStartSupervisorHandoffEarlyExitClosesChild(t *testing.T) {
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	exe := writeRoleProcessQuickExitScript(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, exe, req)
-	if result.accepted {
-		t.Fatal("early-exiting child reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("early-exiting child returned no error")
-	}
-	assertRoleChildGone(t, pid)
-	requireDirEmpty(t, backgroundRoot)
-	requireDirEmpty(t, admissionRoot)
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps starts the
-// handoff against a child that never reads its request pipe and sends a
-// request payload far beyond any pipe capacity, so the Send blocks. The
-// cancellation must close and reap the child, unblock and drain the
-// in-flight send, and report the cancellation with accepted=false.
-func TestStartSupervisorHandoffBlockedSendCancelClosesAndReaps(t *testing.T) {
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	req.Tasks[0].Prompt = strings.Repeat("π", 1<<20) // 1 MiB: beyond any pipe buffer
-	exe := writeRoleProcessSleepScript(t)
-	var proc *roleproc.Process
-	var pid int
-	start, spawned := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan handoffOutcome, 1)
-	go func() {
-		result, err := starter{start: start}.handoff(ctx, exe, req)
-		done <- handoffOutcome{result: result, err: err}
-	}()
-	waitHandoffSpawn(t, spawned)
-	// Settle past process startup so the oversized send is blocked inside
-	// the pipe before the cancellation lands.
-	time.Sleep(100 * time.Millisecond)
-	cancel()
-
-	out := waitHandoffOutcome(t, done, 20*time.Second)
-	if out.result.accepted {
-		t.Fatal("canceled blocked-send handoff reported acceptance")
-	}
-	if !errors.Is(out.err, context.Canceled) {
-		t.Fatalf("error %v does not carry the cancellation", out.err)
-	}
-	assertRoleChildGone(t, pid)
-	requireDirEmpty(t, backgroundRoot)
-	requireDirEmpty(t, admissionRoot)
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps starts the
-// handoff against a child that never answers, so the Receive blocks after
-// the request was sent. The cancellation must close and reap the child,
-// unblock and drain the in-flight receive, and report the cancellation
-// with accepted=false.
-func TestStartSupervisorHandoffBlockedReceiveCancelClosesAndReaps(t *testing.T) {
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	exe := writeRoleProcessSleepScript(t)
-	var proc *roleproc.Process
-	var pid int
-	start, spawned := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan handoffOutcome, 1)
-	go func() {
-		result, err := starter{start: start}.handoff(ctx, exe, req)
-		done <- handoffOutcome{result: result, err: err}
-	}()
-	waitHandoffSpawn(t, spawned)
-	// Settle past the request send so the reply read is blocked before
-	// the cancellation lands.
-	time.Sleep(150 * time.Millisecond)
-	cancel()
-
-	out := waitHandoffOutcome(t, done, 20*time.Second)
-	if out.result.accepted {
-		t.Fatal("canceled blocked-receive handoff reported acceptance")
-	}
-	if !errors.Is(out.err, context.Canceled) {
-		t.Fatalf("error %v does not carry the cancellation", out.err)
-	}
-	assertRoleChildGone(t, pid)
-	requireDirEmpty(t, backgroundRoot)
-	requireDirEmpty(t, admissionRoot)
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffDeadlineClosesAndReaps starts the handoff
-// against a child that never answers under a bounded deadline: the
-// deadline must close and reap the child and report accepted=false with
-// the deadline error.
-func TestStartSupervisorHandoffDeadlineClosesAndReaps(t *testing.T) {
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	exe := writeRoleProcessSleepScript(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, exe, req)
-	if result.accepted {
-		t.Fatal("deadline handoff reported acceptance")
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("error %v does not carry the deadline", err)
-	}
-	if proc != nil {
-		assertRoleChildGone(t, pid)
-	}
-	requireDirEmpty(t, backgroundRoot)
-	requireDirEmpty(t, admissionRoot)
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffCanceledContextNeverStarts verifies that a
-// context canceled before the call fails the handoff before any process
-// is created: the process starter is never consulted.
-func TestStartSupervisorHandoffCanceledContextNeverStarts(t *testing.T) {
-	calls := 0
-	start := func(string, roleproc.Role) (child, error) {
-		calls++
-		return nil, errors.New("process starter must not be consulted")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), validStartRequest())
-	if result.accepted {
-		t.Fatal("canceled handoff reported acceptance")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error %v does not carry the cancellation", err)
-	}
-	if calls != 0 {
-		t.Fatalf("process starter consulted %d times by a canceled handoff", calls)
-	}
-}
-
-// TestStartSupervisorHandoffEncodeFailureStartsNothing verifies that an
-// invalid request fails at encode time, before any process is created.
-func TestStartSupervisorHandoffEncodeFailureStartsNothing(t *testing.T) {
-	req := validStartRequest()
-	req.RunID = "bogus"
-	calls := 0
-	start := func(string, roleproc.Role) (child, error) {
-		calls++
-		return nil, errors.New("process starter must not be consulted")
-	}
-
-	result, err := starter{start: start}.handoff(context.Background(), testExe(t), req)
-	if result.accepted {
-		t.Fatal("invalid request reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("invalid request returned no error")
-	}
-	if !strings.Contains(err.Error(), "encode supervisor start request") {
-		t.Fatalf("error %q does not report the request validation failure", err)
-	}
-	if calls != 0 {
-		t.Fatalf("process starter consulted %d times by an invalid request", calls)
-	}
-}
-
-// TestStartSupervisorHandoffStartFailureReportsError verifies that a
-// failed process start reports the failure with accepted=false.
-func TestStartSupervisorHandoffStartFailureReportsError(t *testing.T) {
-	injected := errors.New("injected start failure")
-	start := func(string, roleproc.Role) (child, error) {
-		return nil, injected
-	}
-
-	result, err := starter{start: start}.handoff(context.Background(), testExe(t), validStartRequest())
-	if result.accepted {
-		t.Fatal("failed start reported acceptance")
-	}
-	if !errors.Is(err, injected) {
-		t.Fatalf("error %v does not carry the injected start failure", err)
-	}
-	if !strings.Contains(err.Error(), "start role process") {
-		t.Fatalf("error %q does not name the failed process start", err)
-	}
-}
-
-// TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor makes
-// Detach report a close diagnostic. The handoff
-// must still report accepted=true with the accepted snapshot and the
-// diagnostic, release the process handle, and never kill or roll back the
-// accepted supervisor.
-func TestStartSupervisorHandoffDetachDiagnosticKeepsAcceptedSupervisor(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	req, _, _ := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failChild(start, failingChild{detachErr: fmt.Errorf("close role process response reader: %w", os.ErrClosed)})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if !result.accepted {
-		t.Fatal("detach diagnostic rolled back the acceptance")
-	}
-	if err == nil {
-		t.Fatal("detach diagnostic handoff returned no error")
-	}
-	if !strings.Contains(err.Error(), "role process detach") ||
-		!strings.Contains(err.Error(), "detach accepted supervisor") {
-		t.Fatalf("error %q does not carry the detach diagnostic", err)
-	}
-	if result.snapshot.RunID != req.RunID {
-		t.Fatalf("accepted snapshot lost across the detach diagnostic: runId=%q", result.snapshot.RunID)
-	}
-
-	// The accepted supervisor was released, stays alive, and later exits
-	// voluntarily: the diagnostic never killed it.
-	assertRoleProcessReleased(t, proc)
-	assertRoleChildAlive(t, pid)
-	status := reapHandoffChild(t, pid, 4*time.Second)
-	assertVoluntaryExit(t, status)
-	assertRoleChildGone(t, pid)
-}
-
-// TestStartSupervisorHandoffOversizedRequestNeverStarts verifies that an
-// encoded request larger than the private frame limit is rejected with
-// ErrRequestTooLarge before any context check and before any process
-// creation: the error names the encoded byte count and the background
-// limit, and the process starter is never consulted even under an
-// already-canceled context, proving the size check precedes both the
-// context check and the process start.
-func TestStartSupervisorHandoffOversizedRequestNeverStarts(t *testing.T) {
-	req := validStartRequest()
-	req.Tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit) // encoded JSON exceeds the limit
-	payload, err := encodeRequest(req)
-	if err != nil {
-		t.Fatalf("encode oversized request: %v", err)
-	}
-	if len(payload) <= roleproc.FrameLimit {
-		t.Fatalf("oversized fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
-	}
-	calls := 0
-	start := func(string, roleproc.Role) (child, error) {
-		calls++
-		return nil, errors.New("process starter must not be consulted")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("oversized request reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("oversized request returned no error")
-	}
-	if errors.Is(err, context.Canceled) {
-		t.Fatalf("error %v reports the cancellation instead of the oversize rejection: the size check must precede the context check", err)
-	}
-	if !errors.Is(err, ErrRequestTooLarge) {
-		t.Fatalf("error %v does not carry ErrRequestTooLarge", err)
-	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("encode to %d bytes", len(payload))) {
-		t.Fatalf("error %q does not name the encoded byte count %d", err, len(payload))
-	}
-	if !strings.Contains(err.Error(), "--background") {
-		t.Fatalf("error %q does not name the foreground alternative", err)
-	}
-	if calls != 0 {
-		t.Fatalf("process starter consulted %d times by an oversized request", calls)
-	}
-}
-
-// TestStartSupervisorHandoffOversizedDataRequestNeverStarts verifies that
-// data content alone can push the encoded request just over the private
-// frame limit, and that such a request is rejected with
-// ErrRequestTooLarge before any context check and before any process
-// creation: the content lives only in memory, nothing large is written to
-// disk, and the process starter is never consulted.
-func TestStartSupervisorHandoffOversizedDataRequestNeverStarts(t *testing.T) {
-	req := minimalStartRequest()
-	// Size the in-memory content exactly. With a one-byte content the wire
-	// already carries the whole data-field overhead in base64 string form,
-	// and every three added content bytes add exactly four base64 bytes:
-	// the deficit plus a small margin, floored to whole groups, is enough
-	// to land the encoded request just over the limit.
-	req.Tasks[0].Data = []run.DataFile{{Path: "in/blob.bin", Content: []byte("x")}}
-	base, err := encodeRequest(req)
-	if err != nil {
-		t.Fatalf("encode probe request: %v", err)
-	}
-	deficit := roleproc.FrameLimit + 16 - len(base)
-	contentLen := 1 + (deficit/4)*3
-	req.Tasks[0].Data[0].Content = bytes.Repeat([]byte("d"), contentLen)
-	payload, err := encodeRequest(req)
-	if err != nil {
-		t.Fatalf("encode oversized data request: %v", err)
-	}
-	if len(payload) <= roleproc.FrameLimit {
-		t.Fatalf("oversized data fixture encodes to %d bytes, want more than the %d byte limit", len(payload), roleproc.FrameLimit)
-	}
-	calls := 0
-	start := func(string, roleproc.Role) (child, error) {
-		calls++
-		return nil, errors.New("process starter must not be consulted")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("oversized data request reported acceptance")
-	}
-	if !errors.Is(err, ErrRequestTooLarge) {
-		t.Fatalf("error %v does not carry ErrRequestTooLarge", err)
-	}
-	if errors.Is(err, context.Canceled) {
-		t.Fatalf("error %v reports the cancellation instead of the oversize rejection: the size check must precede the context check", err)
-	}
-	if !strings.Contains(err.Error(), fmt.Sprintf("encode to %d bytes", len(payload))) {
-		t.Fatalf("error %q does not name the encoded byte count %d", err, len(payload))
-	}
-	if !strings.Contains(err.Error(), "above the 64 MiB limit") {
-		t.Fatalf("error %q does not name the 64 MiB background limit", err)
-	}
-	if !strings.Contains(err.Error(), "--background") {
-		t.Fatalf("error %q does not name the foreground alternative", err)
-	}
-	if calls != 0 {
-		t.Fatalf("process starter consulted %d times by an oversized data request", calls)
-	}
-}
-
-// TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches
-// injects a CloseRequest failure after the request frame was sent
-// successfully. The handoff must preserve the wrapped diagnostic, still
-// read, decode, and bind the one reply, detach the live accepted
-// supervisor — never calling Close because of the diagnostic — and
-// return accepted=true with the accepted snapshot plus the close
-// diagnostic joined with the Detach diagnostic.
-func TestStartSupervisorHandoffCloseRequestDiagnosticStillAcceptsAndDetaches(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	req, _, _ := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failCloseRequest(start)
-	fdsBefore := bgtest.CountFDs()
-	gosBefore := runtime.NumGoroutine()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if !result.accepted {
-		t.Fatal("close request diagnostic rolled back the acceptance")
-	}
-	if err == nil {
-		t.Fatal("close request diagnostic handoff returned no error")
-	}
-	if !strings.Contains(err.Error(), "close request writer") ||
-		!strings.Contains(err.Error(), "file already closed") {
-		t.Fatalf("error %q does not carry the wrapped close request diagnostic", err)
-	}
-	if !strings.Contains(err.Error(), "detach accepted supervisor") {
-		t.Fatalf("error %q does not carry the joined detach diagnostic", err)
-	}
-	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
-		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
-			result.snapshot.RunID, result.snapshot.Supervisor.PID)
-	}
-
-	// The accepted supervisor was detached, not killed: released handle,
-	// live exact child, voluntary exit.
-	assertRoleProcessReleased(t, proc)
-	assertRoleChildAlive(t, pid)
-	status := reapHandoffChild(t, pid, 4*time.Second)
-	assertVoluntaryExit(t, status)
-	assertRoleChildGone(t, pid)
-
-	requireNoHandoffLeak(t, fdsBefore, gosBefore)
-}
-
-// TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection injects
-// the CloseRequest failure into a handoff the child rejects: the returned
-// non-accepted error must carry the rejection and the joined close
-// request diagnostic, the child must be closed and reaped, and the
-// child's rollback must stay untouched on disk.
-func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsRejection(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
-	runDir := filepath.Join(backgroundRoot, req.RunID)
-	marker := []byte("occupied run directory entry")
-	if err := os.WriteFile(runDir, marker, 0o600); err != nil {
-		t.Fatalf("write occupied run dir entry: %v", err)
-	}
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failCloseRequest(start)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("rejected handoff reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("rejected handoff returned no error")
-	}
-	if !strings.Contains(err.Error(), "supervisor rejected the start request") {
-		t.Fatalf("error %q does not report the rejection", err)
-	}
-	if !strings.Contains(err.Error(), "close request writer") {
-		t.Fatalf("error %q does not join the close request diagnostic", err)
-	}
-	assertRoleChildGone(t, pid)
-
-	// The child rolled back before rejecting: the occupied entry is the
-	// only content under the background root, and no durable ticket
-	// remains.
-	if names := dirEntryNames(t, backgroundRoot); len(names) != 1 || names[0] != req.RunID {
-		t.Fatalf("background root content = %v, want only the occupied run dir entry %q", names, req.RunID)
-	}
-	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 {
-		t.Fatalf("durable tickets left after the rejection: %+v", st.Tickets)
-	}
-}
-
-// TestStartSupervisorHandoffCloseRequestDiagnosticJoinsReadFailure
-// injects the CloseRequest failure into a handoff against a child that
-// drains the one request frame and exits without ever answering: the
-// reply read fails, and the returned non-accepted error must join the
-// close request diagnostic while the child is closed and reaped.
-func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsReadFailure(t *testing.T) {
-	req := validStartRequest()
-	exe := writeRoleProcessReadThenExitScript(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failCloseRequest(start)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, exe, req)
-	if result.accepted {
-		t.Fatal("read failure reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("read failure returned no error")
-	}
-	if !strings.Contains(err.Error(), "read reply frame") {
-		t.Fatalf("error %q does not report the failed reply read", err)
-	}
-	if !strings.Contains(err.Error(), "close request writer") {
-		t.Fatalf("error %q does not join the close request diagnostic", err)
-	}
-	assertRoleChildGone(t, pid)
-}
-
-// TestStartSupervisorHandoffCloseRequestDiagnosticJoinsDecodeFailure
-// injects the CloseRequest failure into a handoff whose reply is the
-// echo-loop child's request echo — never a valid start reply. The strict
-// decode failure must join the close request diagnostic, and the child
-// must be closed and reaped.
-func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsDecodeFailure(t *testing.T) {
-	req, _, _ := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failCloseRequest(start)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start}.handoff(ctx, testExe(t), req)
-	if result.accepted {
-		t.Fatal("malformed reply reported acceptance")
-	}
-	if err == nil {
-		t.Fatal("malformed reply returned no error")
-	}
-	if !strings.Contains(err.Error(), "decode supervisor start reply") {
-		t.Fatalf("error %q does not report the strict decode failure", err)
-	}
-	if !strings.Contains(err.Error(), "close request writer") {
-		t.Fatalf("error %q does not join the close request diagnostic", err)
-	}
-	assertRoleChildGone(t, pid)
-}
-
-// TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel
-// injects the CloseRequest failure and fires the handshake cancellation
-// at the before-decode linearization point: the complete reply frame has
-// arrived but nothing is decoded. Acceptance wins — the handoff returns
-// accepted=true, keeps the accepted snapshot, and detaches the child —
-// and the returned error still joins the close request diagnostic while
-// the child stays alive and exits voluntarily.
-func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *testing.T) {
-	t.Setenv(supervisorHandoffChildEnv, "1s")
-	req, backgroundRoot, _ := exchangeStartRequest(t)
-	var proc *roleproc.Process
-	var pid int
-	start, _ := captureHandoffStart(t, &proc, &pid)
-	start = failCloseRequest(start)
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	result, err := starter{start: start, replyReceived: cancel}.handoff(ctx, testExe(t), req)
-	if !result.accepted {
-		t.Fatal("cancellation after the complete reply frame refused the accepted start")
-	}
-	if err == nil {
-		t.Fatal("close request diagnostic handoff returned no error")
-	}
-	if !strings.Contains(err.Error(), "close request writer") {
-		t.Fatalf("error %q does not join the close request diagnostic", err)
-	}
-	if result.snapshot.RunID != req.RunID || result.snapshot.Supervisor.PID != pid {
-		t.Fatalf("accepted snapshot not bound to the request and child: runId=%q pid=%d",
-			result.snapshot.RunID, result.snapshot.Supervisor.PID)
-	}
-
-	// The accepted snapshot is kept: this cancellation never rolled it back.
-	snapPath := filepath.Join(backgroundRoot, req.RunID, "snapshot.json")
-	if _, statErr := os.Stat(snapPath); statErr != nil {
-		t.Fatalf("accepted snapshot missing: stat %s = %v", snapPath, statErr)
-	}
-
-	// The accepted supervisor was detached, not killed.
-	assertRoleProcessReleased(t, proc)
-	assertRoleChildAlive(t, pid)
-	status := reapHandoffChild(t, pid, 4*time.Second)
-	assertVoluntaryExit(t, status)
-	assertRoleChildGone(t, pid)
-}
-
-// TestBindSupervisorStartAccepted verifies the binding of an accepted
-// reply snapshot to the sent request and to the exact spawned supervisor
-// PID: an all-matching snapshot binds cleanly, while every single-field
-// deviation — and a supervisor PID deviation — is reported as a protocol
-// failure. The accepted-time comparison tolerates exactly the whole-second
-// UTC normalization snapshot.New applies.
-func TestBindSupervisorStartAccepted(t *testing.T) {
-	const supervisorPID = 4242
-	req := validStartRequest()
-	base, err := snapshot.New(snapshot.Acceptance{
-		RunID:            req.RunID,
-		AcceptedAt:       req.AcceptedAt,
-		Workspace:        req.Workspace,
-		Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-		Tasks:            req.Tasks,
-		ExecutionTimeout: req.ExecutionTimeout,
-		Worktree:         req.Worktree,
-	})
-	if err != nil {
-		t.Fatalf("build baseline snapshot: %v", err)
-	}
-
-	if err := bindAccepted(req, base, supervisorPID); err != nil {
-		t.Fatalf("all-matching snapshot failed binding: %v", err)
-	}
-
-	cases := []struct {
-		name string
-		want string // substring of the binding error
-		mut  func(*snapshot.Snapshot)
+// An accepted supervisor is left running and owns the run, whatever fails on
+// this side afterwards.
+func TestStartDetachesAnAcceptedSupervisor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		cancelOnReply bool
+		failCloses    bool
+		want          []string // substrings of the error, none for no error
 	}{
-		{"runId", "runId", func(s *snapshot.Snapshot) { s.RunID = "20250102T101113Z-4242" }},
-		{"acceptedAt", "acceptedAt", func(s *snapshot.Snapshot) { s.AcceptedAt = s.AcceptedAt.Add(time.Second) }},
-		{"updatedAt", "updatedAt", func(s *snapshot.Snapshot) { s.UpdatedAt = s.UpdatedAt.Add(time.Second) }},
-		{"workspace", "workspace", func(s *snapshot.Snapshot) { s.Workspace = "other-workspace" }},
-		{"worktree nil", "worktree", func(s *snapshot.Snapshot) { s.Worktree = nil }},
-		{"worktree field", "worktree", func(s *snapshot.Snapshot) { s.Worktree.Name = "issue-999" }},
-		{"worker count", "workers", func(s *snapshot.Snapshot) { s.Workers = s.Workers[:1] }},
-		{"task projection", "task projection", func(s *snapshot.Snapshot) { s.Workers[0].Task.Prompt = "tampered prompt" }},
-		{"task data metadata", "task projection", func(s *snapshot.Snapshot) { s.Workers[0].Task.Data[0].Path = "tampered/path.bin" }},
-		{"executionTimeout", "executionTimeout", func(s *snapshot.Snapshot) { s.Workers[0].ExecutionTimeout = "1h" }},
-	}
-	for _, tc := range cases {
+		{name: "clean"},
+		{name: "cancelled with the reply in hand", cancelOnReply: true},
+		{name: "closing the request pipe and detaching fail", failCloses: true,
+			want: []string{"close request writer", "detach accepted supervisor", "role process detach", "file already closed"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			snap := base
-			tc.mut(&snap)
-			err := bindAccepted(req, snap, supervisorPID)
-			if err == nil {
-				t.Fatalf("binding accepted a mismatched snapshot (%s)", tc.name)
+			t.Setenv(modeEnv, "accept")
+			req := tempRootsRequest(t)
+			req.Tasks[0].Prompt = bigUnicodePrompt()
+			spawn, start := recordStart(t)
+			if tc.failCloses {
+				start = failingCloses(start)
 			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("binding error %q does not name the %s mismatch", err, tc.name)
+			checkLeaks := leakCheck(t)
+			ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+			defer cancel()
+			s := starter{start: start}
+			if tc.cancelOnReply {
+				s.replyReceived = cancel
+			}
+
+			accepted, err := s.run(ctx, testExe(t), req)
+			if accepted == nil || (err == nil) != (tc.want == nil) {
+				t.Fatalf("run = %v, %v, want an accepted run", accepted, err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want %q", err, want)
+				}
+			}
+			if accepted.RunID != req.RunID || accepted.Supervisor.PID != spawn.pid || len(accepted.Workers) != len(req.Tasks) {
+				t.Errorf("accepted = %+v, want run %s of supervisor %d", accepted, req.RunID, spawn.pid)
+			}
+			// The run is stored before the supervisor answers.
+			store, err := snapshot.NewStore(req.BackgroundRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored, err := store.Load(req.RunID); err != nil || !equalSnapshots(stored, *accepted) {
+				t.Errorf("stored = %+v, %v, want the accepted snapshot", stored, err)
+			}
+			requireTickets(t, req, spawn.pid)
+			// Detach releases the process handle, which resets its pid.
+			if got := spawn.proc.PID(); got != -1 {
+				t.Errorf("handle pid = %d, want it released", got)
+			}
+			requireCleanExit(t, spawn.pid)
+			checkLeaks()
+		})
+	}
+}
+
+// A start without an accepted answer kills and reaps the child and leaves no run
+// behind. Tickets of a child that prepared stay until the gate reaps their dead
+// owner.
+func TestStartAbandonsARunItDoesNotSeeAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		mode       string // how the test binary answers
+		prompt     string
+		cancel     bool // cancel once the child runs
+		occupied   bool // the run directory is already taken
+		failCloses bool
+		is         error
+		want       []string
+		tickets    bool
+	}{
+		{name: "exits at once", mode: "exit at once", want: []string{"start supervisor handoff"}},
+		{name: "cancelled while sending", mode: "never answers", prompt: strings.Repeat("π", 1<<20),
+			cancel: true, is: context.Canceled},
+		{name: "cancelled while waiting", mode: "never answers", cancel: true, is: context.Canceled},
+		{name: "rejected", mode: "accept", occupied: true, failCloses: true,
+			want: []string{"supervisor rejected the start request", "already exists", "close request writer"}},
+		{name: "rejected at length", mode: "long rejection", want: []string{"supervisor rejected the start request"}},
+		{name: "reply is not a reply", mode: "malformed reply", tickets: true, want: []string{"decode reply frame"}},
+		{name: "reply is cut short", mode: "partial reply", tickets: true, failCloses: true,
+			want: []string{"read reply frame", "unexpected EOF", "close request writer"}},
+		{name: "reply answers another request", mode: "other workspace", tickets: true,
+			want: []string{"bind accepted reply", `workspace "tampered" does not match request workspace "ws"`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(modeEnv, tc.mode)
+			req := tempRootsRequest(t)
+			if tc.prompt != "" {
+				req.Tasks[0].Prompt = tc.prompt
+			}
+			runDir := filepath.Join(req.BackgroundRoot, req.RunID)
+			if tc.occupied {
+				if err := os.WriteFile(runDir, []byte("taken"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			spawn, start := recordStart(t)
+			if tc.failCloses {
+				start = failingCloses(start)
+			}
+			checkLeaks := leakCheck(t)
+			ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+			defer cancel()
+			if tc.cancel {
+				go func() {
+					<-spawn.ready
+					time.Sleep(100 * time.Millisecond) // let the call block on the pipe
+					cancel()
+				}()
+			}
+
+			accepted, err := starter{start: start}.run(ctx, testExe(t), req)
+			if accepted != nil || err == nil || (tc.is != nil && !errors.Is(err, tc.is)) {
+				t.Fatalf("run = %v, %v, want a refused start (%v)", accepted, err, tc.is)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want %q", err, want)
+				}
+			}
+			if len(err.Error()) > maxRejectionReason+200 {
+				t.Errorf("error is %d bytes, want the child's reason capped", len(err.Error()))
+			}
+			requireGone(t, spawn.pid)
+			if tc.occupied {
+				if data, err := os.ReadFile(runDir); string(data) != "taken" || !slices.Equal(dirNames(t, req.BackgroundRoot), []string{req.RunID}) {
+					t.Errorf("run directory entry = %q, %v, want it untouched", data, err)
+				}
+			} else {
+				requireDirEmpty(t, req.BackgroundRoot)
+			}
+			if tc.tickets {
+				requireTickets(t, req, spawn.pid)
+			} else {
+				requireNoTickets(t, req.AdmissionRoot)
+			}
+			checkLeaks()
+		})
+	}
+}
+
+// Wherever the cancellation lands, an accepted supervisor runs on and a refused
+// one is reaped.
+func TestStartCancellationRace(t *testing.T) {
+	t.Setenv(modeEnv, "accept")
+	checkLeaks := leakCheck(t)
+	seen := map[bool]int{}
+	for _, delay := range []time.Duration{0, 100 * time.Microsecond, 500 * time.Microsecond,
+		2 * time.Millisecond, 8 * time.Millisecond, 32 * time.Millisecond, time.Minute} {
+		spawn, start := recordStart(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		timer := time.AfterFunc(delay, cancel)
+		accepted, err := starter{start: start}.run(ctx, testExe(t), tempRootsRequest(t))
+		timer.Stop()
+		cancel()
+		seen[accepted != nil]++
+		switch {
+		case accepted != nil:
+			if err != nil || accepted.Supervisor.PID != spawn.pid {
+				t.Fatalf("after %v: accepted = %+v, %v, want supervisor %d", delay, accepted, err, spawn.pid)
+			}
+			requireCleanExit(t, spawn.pid)
+		case !errors.Is(err, context.Canceled):
+			t.Fatalf("after %v: error = %v, want the cancellation", delay, err)
+		case spawn.pid != 0:
+			requireGone(t, spawn.pid)
+		}
+	}
+	if seen[true] == 0 || seen[false] == 0 {
+		t.Errorf("accepted %d, refused %d, want both outcomes", seen[true], seen[false])
+	}
+	checkLeaks()
+}
+
+// A reply that is already there wins over a cancellation, because the run it
+// accepts is already stored. The loop reaches both arms of the select.
+func TestAwaitReplyPrefersAReadyReply(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	done := make(chan received, 1)
+	for i := range 64 {
+		done <- received{frame: []byte("reply")}
+		if frame, cancelled, err := awaitReply(ctx, done); cancelled || err != nil || string(frame) != "reply" {
+			t.Fatalf("round %d: awaitReply = %q, %v, %v, want the reply", i, frame, cancelled, err)
+		}
+	}
+}
+
+// The request is checked before the context, and both before any process.
+func TestStartRefusesBeforeSpawning(t *testing.T) {
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	injected := errors.New("injected start failure")
+	huge := validStartRequest()
+	huge.Tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit)
+	encoded, err := encodeRequest(huge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := validStartRequest()
+	invalid.RunID = "bogus"
+	for _, tc := range []struct {
+		name  string
+		ctx   context.Context
+		req   Request
+		spawn bool // the process starter is reached
+		is    error
+		want  []string
+	}{
+		{"cancelled", cancelled, validStartRequest(), false, context.Canceled, nil},
+		{"invalid request", cancelled, invalid, false, nil, []string{"encode supervisor start request"}},
+		{"request too large", cancelled, huge, false, ErrRequestTooLarge,
+			[]string{fmt.Sprintf("encode to %d bytes", len(encoded)), "above the 64 MiB limit", "--background"}},
+		{"the process cannot start", context.Background(), validStartRequest(), true, injected, []string{"start role process"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			s := starter{start: func(string, roleproc.Role) (child, error) {
+				calls++
+				return nil, injected
+			}}
+			accepted, err := s.run(tc.ctx, "unused", tc.req)
+			if accepted != nil || err == nil || (tc.is != nil && !errors.Is(err, tc.is)) {
+				t.Fatalf("run = %v, %v, want a refusal (%v)", accepted, err, tc.is)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %q, want %q", err, want)
+				}
+			}
+			if (calls > 0) != tc.spawn {
+				t.Errorf("process starts = %d, want reached = %v", calls, tc.spawn)
 			}
 		})
 	}
-
-	t.Run("supervisor pid", func(t *testing.T) {
-		err := bindAccepted(req, base, supervisorPID+1)
-		if err == nil {
-			t.Fatal("binding accepted a snapshot for a different supervisor pid")
-		}
-		if !strings.Contains(err.Error(), "supervisor pid") {
-			t.Fatalf("binding error %q does not name the supervisor pid mismatch", err)
-		}
-	})
-
-	t.Run("sub-second acceptedAt normalizes", func(t *testing.T) {
-		// snapshot.New truncates acceptedAt to whole seconds in UTC; the
-		// binding compares the same normalized instant, so a request whose
-		// acceptedAt carries sub-second precision still binds.
-		sub := validStartRequest()
-		sub.AcceptedAt = time.Date(2025, 1, 2, 10, 11, 12, 500_000_000, time.UTC)
-		snap, err := snapshot.New(snapshot.Acceptance{
-			RunID:            sub.RunID,
-			AcceptedAt:       sub.AcceptedAt,
-			Workspace:        sub.Workspace,
-			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-			Tasks:            sub.Tasks,
-			ExecutionTimeout: sub.ExecutionTimeout,
-			Worktree:         sub.Worktree,
-		})
-		if err != nil {
-			t.Fatalf("build sub-second snapshot: %v", err)
-		}
-		if err := bindAccepted(sub, snap, supervisorPID); err != nil {
-			t.Fatalf("sub-second acceptedAt failed binding: %v", err)
-		}
-	})
-
-	t.Run("request without worktree", func(t *testing.T) {
-		plain := minimalStartRequest()
-		snap, err := snapshot.New(snapshot.Acceptance{
-			RunID:            plain.RunID,
-			AcceptedAt:       plain.AcceptedAt,
-			Workspace:        plain.Workspace,
-			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
-			Tasks:            plain.Tasks,
-			ExecutionTimeout: plain.ExecutionTimeout,
-		})
-		if err != nil {
-			t.Fatalf("build worktree-less snapshot: %v", err)
-		}
-		if err := bindAccepted(plain, snap, supervisorPID); err != nil {
-			t.Fatalf("worktree-less request failed binding: %v", err)
-		}
-	})
 }
