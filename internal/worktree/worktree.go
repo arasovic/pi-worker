@@ -75,6 +75,20 @@ func samePath(a, b string) bool {
 	return sameDir(b, info)
 }
 
+// branchPrefix starts the branch of every managed worktree.
+const branchPrefix = "run/"
+
+// BranchFor returns the branch of the managed worktree name.
+func BranchFor(name string) string {
+	return branchPrefix + name
+}
+
+// managedDir returns the directory of the managed worktrees of the repository
+// whose main worktree is root.
+func managedDir(root string) string {
+	return filepath.Join(root, ".pi-worker", "worktrees")
+}
+
 // runGitFunc is the seam for testing. It defaults to runGit.
 var runGitFunc = runGit
 
@@ -198,8 +212,8 @@ func Prepare(ctx context.Context, cwd, name string) (Prepared, error) {
 		return Prepared{}, &refusal{msg: "--worktree requires the current directory to be inside a git work tree"}
 	}
 
-	path := filepath.Join(root, ".pi-worker", "worktrees", name)
-	branch := "run/" + name
+	path := filepath.Join(managedDir(root), name)
+	branch := BranchFor(name)
 
 	// Refuse existing directory.
 	if _, err := os.Lstat(path); err == nil {

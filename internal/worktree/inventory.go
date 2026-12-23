@@ -68,7 +68,7 @@ func List(ctx context.Context, cwd string) ([]Entry, error) {
 	}
 	for name := range branches {
 		if _, ok := worktrees[name]; !ok {
-			return nil, fmt.Errorf("managed branch %q is missing its checkout", "run/"+name)
+			return nil, fmt.Errorf("managed branch %q is missing its checkout", BranchFor(name))
 		}
 	}
 
@@ -112,9 +112,9 @@ func parseManagedWorktreeList(root, output string) (map[string]entryRef, error) 
 	const maxEntries = 4096
 	const maxLine = 64 * 1024
 
-	managedDir := filepath.Join(root, ".pi-worker", "worktrees")
+	dir := managedDir(root)
 	// Statted once per list and reused by every entry's identity check.
-	managedDirInfo := statIfExists(managedDir)
+	dirInfo := statIfExists(dir)
 	entries := make(map[string]entryRef)
 	scanner := bufio.NewScanner(strings.NewReader(output))
 	scanner.Buffer(make([]byte, 0, 4096), maxLine)
@@ -141,7 +141,7 @@ func parseManagedWorktreeList(root, output string) (map[string]entryRef, error) 
 		if count > maxEntries {
 			return fmt.Errorf("malformed git worktree output: too many entries")
 		}
-		name, managed, err := managedNameFromPath(managedDir, managedDirInfo, cur.path)
+		name, managed, err := managedNameFromPath(dir, dirInfo, cur.path)
 		if err != nil {
 			return err
 		}
@@ -160,14 +160,14 @@ func parseManagedWorktreeList(root, output string) (map[string]entryRef, error) 
 		if cur.sawLocked {
 			return fmt.Errorf("managed checkout %q is locked", cur.path)
 		}
-		expected := "refs/heads/run/" + name
+		expected := "refs/heads/" + BranchFor(name)
 		if cur.branch != expected {
 			return fmt.Errorf("managed checkout %q points to %q, want %q", cur.path, cur.branch, expected)
 		}
 		if _, dup := entries[name]; dup {
 			return fmt.Errorf("duplicate managed checkout %q", cur.path)
 		}
-		entries[name] = entryRef{path: cur.path, branch: "run/" + name}
+		entries[name] = entryRef{path: cur.path, branch: BranchFor(name)}
 		return nil
 	}
 
@@ -237,10 +237,10 @@ func parseManagedBranchNames(output string) (map[string]struct{}, error) {
 		if count > maxEntries {
 			return nil, fmt.Errorf("malformed git ref output: too many entries")
 		}
-		if !strings.HasPrefix(line, "refs/heads/run/") {
+		if !strings.HasPrefix(line, "refs/heads/"+branchPrefix) {
 			continue
 		}
-		name := strings.TrimPrefix(line, "refs/heads/run/")
+		name := strings.TrimPrefix(line, "refs/heads/"+branchPrefix)
 		if !ValidName(name) {
 			return nil, fmt.Errorf("managed branch %q has invalid name %q", line, name)
 		}

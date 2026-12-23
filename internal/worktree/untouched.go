@@ -29,8 +29,8 @@ func RemoveUntouched(ctx context.Context, cwd string, expected Prepared) error {
 	}
 
 	// Compute exact managed path and branch; require expected identity.
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", expected.Name)
-	wantBranch := "run/" + expected.Name
+	wantPath := filepath.Join(managedDir(root), expected.Name)
+	wantBranch := BranchFor(expected.Name)
 	if !samePath(expected.Path, wantPath) {
 		return fmt.Errorf("expected path %q does not match computed %q", expected.Path, wantPath)
 	}

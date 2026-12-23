@@ -142,7 +142,7 @@ func (s Snapshot) Validate() error {
 		if !worktree.ValidName(wt.Name) {
 			errs = append(errs, "worktree name is invalid")
 		}
-		if wt.Branch != "run/"+wt.Name {
+		if wt.Branch != worktree.BranchFor(wt.Name) {
 			errs = append(errs, "worktree branch must be run/<name>")
 		}
 		if wt.Path == "" {

@@ -197,8 +197,8 @@ func validateSupervisorStartRequest(req supervisorStartRequest) error {
 		if !worktree.ValidName(req.worktree.Name) {
 			return fmt.Errorf("worktree: invalid name %q", req.worktree.Name)
 		}
-		if req.worktree.Branch != "run/"+req.worktree.Name {
-			return fmt.Errorf("worktree: branch must be run/%s, got %q", req.worktree.Name, req.worktree.Branch)
+		if want := worktree.BranchFor(req.worktree.Name); req.worktree.Branch != want {
+			return fmt.Errorf("worktree: branch must be %s, got %q", want, req.worktree.Branch)
 		}
 		if req.worktree.Path == "" {
 			return fmt.Errorf("worktree: path is required")
