@@ -115,7 +115,7 @@ func TestProcessTeardownKillsDescendants(t *testing.T) {
 			if err := proc.Close(); err != nil {
 				t.Fatalf("close: %v", err)
 			}
-			if _, err := os.Stat(proc.SessionDir()); !os.IsNotExist(err) {
+			if _, err := os.Stat(proc.sessionDir); !os.IsNotExist(err) {
 				t.Errorf("session directory left behind: %v", err)
 			}
 		})
@@ -157,7 +157,7 @@ func TestProcessLeavesThePIDOfAReapedChildAlone(t *testing.T) {
 		t.Error("looked for descendants of a reaped child")
 		return nil
 	}
-	_ = proc.Stdin().Close()
+	_ = proc.stdin.Close()
 	if err := proc.Wait(); err != nil {
 		t.Fatalf("wait: %v", err)
 	}
@@ -191,7 +191,7 @@ func TestProcessCloseReleasesAReadOfAHeldStdout(t *testing.T) {
 	proc, child := startWithDescendant(t, context.Background(), "FAKEPI_SPAWN_DETACH_STDOUT_PIDFILE")
 	read := make(chan error, 1)
 	go func() {
-		_, err := proc.Stdout().Read(make([]byte, 1))
+		_, err := proc.stdout.Read(make([]byte, 1))
 		read <- err
 	}()
 	if err := proc.Close(); err != nil {

@@ -99,11 +99,6 @@ func newProcess(executable, workspace, tools string) (*piProcess, error) {
 	}, nil
 }
 
-// SessionDir returns the private session directory for this worker.
-func (p *piProcess) SessionDir() string {
-	return p.sessionDir
-}
-
 // Running reports whether the child has started and has not been reaped.
 func (p *piProcess) Running() bool {
 	p.mu.Lock()
@@ -234,16 +229,6 @@ func (p *piProcess) watch(ctx context.Context) {
 		}
 		close(p.waitCh)
 	}()
-}
-
-// Stdin returns the child stdin writer.
-func (p *piProcess) Stdin() io.WriteCloser {
-	return p.stdin
-}
-
-// Stdout returns the child stdout reader.
-func (p *piProcess) Stdout() io.ReadCloser {
-	return p.stdout
 }
 
 // Wait blocks until the child has been reaped. It returns at once for a process

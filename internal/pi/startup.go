@@ -18,22 +18,14 @@ type session struct {
 	stopHeartbeat func()
 }
 
-// close ends the process and the client. It leaves the heartbeat running.
-func (s *session) close() {
-	closeProcessThenClient(s.proc, s.client)
-}
-
-// closeProcessThenClient ends a started process and its client, in that order.
-// Closing the client first closes the child's stdout pipe. A root that then
+// close ends the process and then the client. It leaves the heartbeat running.
+//
+// Closing the client first would close the child's stdout pipe. A root that then
 // writes, dies of the broken pipe and is reaped before piProcess.Close looks at
 // it leaves its descendants running.
-func closeProcessThenClient(proc *piProcess, client *rpcClient) {
-	if proc != nil {
-		_ = proc.Close()
-	}
-	if client != nil {
-		_ = client.Close()
-	}
+func (s *session) close() {
+	_ = s.proc.Close()
+	_ = s.client.Close()
 }
 
 // startFailure is one startup attempt that did not reach the first prompt.
@@ -78,7 +70,7 @@ func (w *defaultWorker) startOnce(ctx context.Context, req WorkerRequest, model 
 			req.OnProcessStart(req.WorkerID, pid)
 		}
 	}
-	started.client = newRPCClient(proc.Stdin(), proc.Stdout(), rep.events(), debug)
+	started.client = newRPCClient(proc.stdin, proc.stdout, rep.events(), debug)
 	rep.sessionFile, failure = handshake(ctx, started.client, model, &rep.thinking)
 	if failure != nil {
 		started.stopHeartbeat()

@@ -373,7 +373,7 @@ func TestClientStartupFailureIsReadinessError(t *testing.T) {
 			proc := startScriptedPi(t, &script.Script{Triggers: map[string][]script.Step{
 				"get_available_models": {{Exit: true}},
 			}})
-			return newRPCClient(proc.Stdin(), proc.Stdout(), nil, nil)
+			return newRPCClient(proc.stdin, proc.stdout, nil, nil)
 		},
 		"write fails": func(*testing.T) *rpcClient {
 			return newRPCClient(closedPipeWriter{}, io.NopCloser(strings.NewReader("")), nil, nil)

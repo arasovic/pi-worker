@@ -3,10 +3,8 @@ package pi
 import (
 	"cmp"
 	"context"
-	"io"
 	"slices"
 	"strings"
-	"time"
 )
 
 // CatalogRequest describes one catalog query, with the workspace of the
@@ -22,17 +20,12 @@ type ModelCatalog interface {
 }
 
 // catalog asks a read-only pi process for its model catalog.
-type catalog struct {
-	executable string
-	// Tests replace stdout and closeGrace.
-	stdout     func(*piProcess) io.ReadCloser
-	closeGrace time.Duration
-}
+type catalog struct{ executable string }
 
 // NewCatalog returns a ModelCatalog that launches the given host pi
 // executable.
 func NewCatalog(executable string) ModelCatalog {
-	return &catalog{executable: executable, stdout: (*piProcess).Stdout}
+	return &catalog{executable: executable}
 }
 
 // List returns the catalog sorted by provider then id. It issues that one
@@ -42,21 +35,19 @@ func (c *catalog) List(ctx context.Context, req CatalogRequest) ([]ModelProjecti
 	if err != nil {
 		return nil, err
 	}
-	proc.closeGrace = c.closeGrace
-	var client *rpcClient
-	defer func() { closeProcessThenClient(proc, client) }()
-
 	// The kill callback can close the stream before the client sees that ctx
 	// ended, so an ended ctx wins over any other error.
 	if err := proc.Start(ctx); err != nil {
+		_ = proc.Close()
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		return nil, &ReadinessError{Message: "unable to start Pi; verify executable availability"}
 	}
 	// A catalog query has no worker id, so it is labelled as worker 1.
-	client = newRPCClient(proc.Stdin(), c.stdout(proc), nil, req.Debug.Worker(1))
-	models, err := client.GetAvailableModels(ctx)
+	query := &session{proc: proc, client: newRPCClient(proc.stdin, proc.stdout, nil, req.Debug.Worker(1))}
+	defer query.close()
+	models, err := query.client.GetAvailableModels(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}

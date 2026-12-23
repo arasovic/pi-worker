@@ -81,9 +81,6 @@ func newRPCClient(stdin io.Writer, stdout io.ReadCloser, handler eventHandler, d
 
 // Close stops the frame pump and closes the reader, so that the pump can exit.
 func (c *rpcClient) Close() error {
-	if c == nil {
-		return nil
-	}
 	c.closeOnce.Do(func() {
 		close(c.stop)
 		c.closeErr = c.reader.Close()

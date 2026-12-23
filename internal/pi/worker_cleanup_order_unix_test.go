@@ -42,22 +42,16 @@ func (w *gatedStdout) Close() error {
 	return nil
 }
 
-// gateRootAfter makes fakepi start one descendant, answer requestType, wait for
-// the gate and write again. A write to a closed stdout kills it, which leaves
-// the descendant behind.
-func gateRootAfter(t *testing.T, requestType string, answer script.Step) (pidFile, gate string) {
-	t.Helper()
+// The fake root starts one descendant, answers the prompt, waits for the gate and
+// writes again. A write to a closed stdout would kill it and leave the
+// descendant behind.
+func TestSessionCloseEndsTheProcessBeforeTheClient(t *testing.T) {
 	dir := t.TempDir()
-	pidFile, gate = filepath.Join(dir, "descendant.pid"), filepath.Join(dir, "gate")
+	pidFile, gate := filepath.Join(dir, "descendant.pid"), filepath.Join(dir, "gate")
 	setupFakePiEnv(t, &script.Script{Triggers: map[string][]script.Step{
-		requestType: {answer, {WaitFile: gate}, {Raw: "ready"}},
+		requestPrompt: {reply(""), {WaitFile: gate}, {Raw: "ready"}},
 	}})
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", pidFile)
-	return pidFile, gate
-}
-
-func TestSessionCloseEndsTheProcessBeforeTheClient(t *testing.T) {
-	pidFile, gate := gateRootAfter(t, requestPrompt, reply(""))
 	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
@@ -70,8 +64,8 @@ func TestSessionCloseEndsTheProcessBeforeTheClient(t *testing.T) {
 	root := proc.Pid()
 	descendant := readPIDFile(t, pidFile)
 	killLeftover(t, descendant)
-	client := newRPCClient(proc.Stdin(), &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}, nil, nil)
-	if err := newFrameWriter(proc.Stdin()).WriteFrame(request{Type: requestPrompt, Message: "go"}); err != nil {
+	client := newRPCClient(proc.stdin, &gatedStdout{ReadCloser: proc.stdout, proc: proc, gate: gate}, nil, nil)
+	if err := newFrameWriter(proc.stdin).WriteFrame(request{Type: requestPrompt, Message: "go"}); err != nil {
 		t.Fatalf("write prompt: %v", err)
 	}
 
@@ -82,24 +76,5 @@ func TestSessionCloseEndsTheProcessBeforeTheClient(t *testing.T) {
 		t.Errorf("root wait = %v, want killed by Close", err)
 	}
 	waitProcessGone(t, root)
-	waitProcessGone(t, descendant)
-}
-
-func TestCatalogListEndsTheProcessBeforeTheClient(t *testing.T) {
-	pidFile, gate := gateRootAfter(t, "get_available_models", reply(`{"models":[{"provider":"acme","id":"a"}]}`))
-	subject := &catalog{
-		executable: fakePiBin,
-		closeGrace: 250 * time.Millisecond,
-		stdout: func(proc *piProcess) io.ReadCloser {
-			return &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
-		},
-	}
-
-	models, err := subject.List(context.Background(), CatalogRequest{Workspace: t.TempDir()})
-	if err != nil || len(models) != 1 {
-		t.Fatalf("List = %v, %v, want one model", models, err)
-	}
-	descendant := readPIDFile(t, pidFile)
-	killLeftover(t, descendant)
 	waitProcessGone(t, descendant)
 }

@@ -53,7 +53,7 @@ func TestProcessLaunch(t *testing.T) {
 			dir, name := tt.keeps, "pi-worker-20261001T101500Z-4242-worker-1"
 			if dir == "" {
 				// A temporary directory is unique, and so is the name taken from it.
-				dir = proc.SessionDir()
+				dir = proc.sessionDir
 				suffix, ok := strings.CutPrefix(filepath.Base(dir), "pi-worker-v0-")
 				if !ok || suffix == "" {
 					t.Fatalf("session directory = %q, want pi-worker-v0-<unique>", dir)
@@ -143,14 +143,14 @@ func TestProcessCloseIsIdempotent(t *testing.T) {
 	if err := proc.Close(); err != nil {
 		t.Fatalf("first close: %v", err)
 	}
-	if err := os.Mkdir(proc.SessionDir(), 0o700); err != nil {
+	if err := os.Mkdir(proc.sessionDir, 0o700); err != nil {
 		t.Fatalf("recreate session directory: %v", err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(proc.SessionDir()) })
+	t.Cleanup(func() { _ = os.RemoveAll(proc.sessionDir) })
 	if err := proc.Close(); err != nil {
 		t.Fatalf("second close: %v", err)
 	}
-	if _, err := os.Stat(proc.SessionDir()); err != nil {
+	if _, err := os.Stat(proc.sessionDir); err != nil {
 		t.Errorf("second close removed the directory again: %v", err)
 	}
 }
@@ -221,13 +221,13 @@ func TestProcessStdoutStaysReadableAfterTheReap(t *testing.T) {
 	proc := startScriptedPi(t, &script.Script{Triggers: map[string][]script.Step{
 		"prompt": {reply(""), {Exit: true}},
 	}})
-	if err := newFrameWriter(proc.Stdin()).WriteFrame(request{Type: requestPrompt, Message: "hello"}); err != nil {
+	if err := newFrameWriter(proc.stdin).WriteFrame(request{Type: requestPrompt, Message: "hello"}); err != nil {
 		t.Fatalf("write prompt: %v", err)
 	}
 	if err := proc.Wait(); err != nil {
 		t.Fatalf("Wait = %v, want a clean exit", err)
 	}
-	in := newFrameReader(proc.Stdout(), maxFrameBytes)
+	in := newFrameReader(proc.stdout, maxFrameBytes)
 	frame, err := in.ReadFrame()
 	if err != nil || !bytes.Contains(frame, []byte(`"command":"prompt"`)) {
 		t.Fatalf("frame = %s, %v, want the prompt response", frame, err)
