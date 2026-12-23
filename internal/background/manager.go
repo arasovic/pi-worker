@@ -35,12 +35,6 @@ var waitPollInterval = 50 * time.Millisecond
 // replace it to control the liveness check.
 var ownerAlive = runlog.OwnerAlive
 
-// errSupervisorRejected is the reason of a start the supervisor answered
-// with a rejection. The handoff already joined the bounded rejection reason
-// into the error it returned, so this sentinel only classifies the outcome
-// for errors.Is; it never replaces that reason.
-var errSupervisorRejected = errors.New("start: supervisor did not accept the run")
-
 // Manager starts background runs, reports what one run's latest durable
 // Snapshot says, and waits for a run to become terminal. It is the whole
 // starter-side surface: it owns where a run's state lives — the snapshot

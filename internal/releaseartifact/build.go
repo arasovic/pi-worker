@@ -39,8 +39,6 @@ type Options struct {
 	OutputDir string
 }
 
-type commandRunner func(ctx context.Context, cmd *exec.Cmd) error
-
 var runCommand = func(ctx context.Context, cmd *exec.Cmd) error {
 	output, err := cmd.CombinedOutput()
 	if err != nil {

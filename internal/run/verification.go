@@ -249,9 +249,3 @@ func formatVerifyExcerpt(head, tail []byte, total int64) string {
 		fmt.Sprintf("\n[... %d bytes elided ...]\n", total-int64(len(tail))+int64(tailStart)-int64(headEnd)) +
 		string(tail[tailStart:])
 }
-
-func verifyExcerpt(output string) string {
-	head := []byte(output[:verifyHeadBytes+1])
-	tail := []byte(output[len(output)-verifyTailBytes:])
-	return formatVerifyExcerpt(head, tail, int64(len(output)))
-}

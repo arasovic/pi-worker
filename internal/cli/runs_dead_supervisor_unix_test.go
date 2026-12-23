@@ -77,7 +77,7 @@ func killSupervisorOnceRunning(t *testing.T, manager *background.Manager, runID 
 	// answers the liveness check, so reap it while waiting for the death
 	// to become visible.
 	pollDeadline := time.Now().Add(10 * time.Second)
-	for runlog.ProcessAlive(snap.Supervisor.PID, snap.Supervisor.CreateTime) {
+	for processAlive(snap.Supervisor.PID, snap.Supervisor.CreateTime) {
 		var ws syscall.WaitStatus
 		_, _ = syscall.Wait4(snap.Supervisor.PID, &ws, syscall.WNOHANG, nil)
 		if time.Now().After(pollDeadline) {
@@ -221,7 +221,7 @@ func TestRunDirectoryOwnerLockEndToEnd(t *testing.T) {
 
 	worker := snap.Workers[0].Process
 	deadline = time.Now().Add(10 * time.Second)
-	for runlog.ProcessAlive(worker.PID, worker.CreateTime) {
+	for processAlive(worker.PID, worker.CreateTime) {
 		if time.Now().After(deadline) {
 			t.Fatalf("worker process %d still alive after its supervisor was killed", worker.PID)
 		}

@@ -147,13 +147,10 @@ func (m *Manager) startWithExecutable(ctx context.Context, executable string, op
 	if result.accepted {
 		return StartedRun{RunID: req.runID, Snapshot: result.snapshot}, nil
 	}
-	if err != nil {
-		// The handoff reported its own failure with no acceptance: its
-		// snapshot and tickets are already rolled back, so only the worktree
-		// is left to give back, and its failure joins the cause.
-		return StartedRun{}, joinStartErrors(err, giveBackWorktree())
-	}
-	return StartedRun{}, joinStartErrors(errSupervisorRejected, giveBackWorktree())
+	// A handoff without acceptance always returns an error. Its snapshot and
+	// tickets are already rolled back, so only the worktree is left to give
+	// back, and that failure joins the cause.
+	return StartedRun{}, joinStartErrors(err, giveBackWorktree())
 }
 
 // ReapSupervisor collects the exit status of a supervisor this process

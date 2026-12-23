@@ -279,7 +279,7 @@ func TestVerifyExcerptKeepsUTF8CharactersWhole(t *testing.T) {
 	if len(output) <= verifyHeadBytes+verifyTailBytes {
 		t.Fatalf("test output is not longer than the excerpt budget: %d bytes", len(output))
 	}
-	excerpt := verifyExcerpt(output)
+	excerpt := formatVerifyExcerpt([]byte(output[:verifyHeadBytes+1]), []byte(output[len(output)-verifyTailBytes:]), int64(len(output)))
 	if !utf8.ValidString(excerpt) {
 		t.Fatalf("excerpt is not valid UTF-8: %q", excerpt)
 	}

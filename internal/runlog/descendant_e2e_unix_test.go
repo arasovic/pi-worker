@@ -49,9 +49,14 @@ func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	startedAt := time.Now()
+	runDir := filepath.Join(dir, RunID(startedAt))
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatalf("mkdir run dir: %v", err)
+	}
+	recorder, err := startIn(runDir, startedAt, "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Now(), 1, cmd.Process.Pid)
 
@@ -66,13 +71,7 @@ func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
-		entries, _ := os.ReadDir(dir)
-		var content []byte
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".jsonl") {
-				content, _ = os.ReadFile(filepath.Join(dir, entry.Name()))
-			}
-		}
+		content, _ := os.ReadFile(filepath.Join(runDir, RecordFileName))
 		if bytes.Contains(content, []byte(`"event":"descendant"`)) {
 			found = true
 			break

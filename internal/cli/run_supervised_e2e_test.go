@@ -15,7 +15,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/contracts"
-	"github.com/arasovic/pi-worker/internal/runlog"
+	"github.com/shirou/gopsutil/v4/process"
 )
 
 // inFlightRun is one `run` command driven from a goroutine, so a test can act
@@ -80,11 +80,29 @@ func readPIDFile(t *testing.T, path string) int {
 	}
 }
 
+// processAlive reports whether the process pid still runs and, when createTime
+// is not zero, is still the one created then. A failed lookup counts as alive.
+func processAlive(pid int, createTime int64) bool {
+	alive, err := process.PidExists(int32(pid))
+	if err != nil || !alive {
+		return err != nil
+	}
+	if createTime == 0 {
+		return true
+	}
+	p, err := process.NewProcess(int32(pid))
+	if err != nil {
+		return true
+	}
+	seen, err := p.CreateTime()
+	return err != nil || seen == createTime
+}
+
 // waitForProcessGone fails the test unless pid is gone within limit.
 func waitForProcessGone(t *testing.T, what string, pid int, limit time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(limit)
-	for runlog.ProcessAlive(pid, 0) {
+	for processAlive(pid, 0) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s %d still alive after %v", what, pid, limit)
 		}

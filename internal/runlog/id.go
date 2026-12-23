@@ -51,7 +51,7 @@ func ParseRunID(runID string) (time.Time, error) {
 
 // ValidateRunID validates that runID matches the identity contract: it must
 // parse structurally (see ParseRunID) and its embedded timestamp must equal
-// startedAt truncated to whole seconds in UTC — the same check StartWithID
+// startedAt truncated to whole seconds in UTC — the same check StartAt
 // performs before writing the record.
 func ValidateRunID(runID string, startedAt time.Time) error {
 	parsed, err := ParseRunID(runID)

@@ -97,8 +97,8 @@ func TestStartLineCarriesCreateTime(t *testing.T) {
 	withPidCreateTime(t, func(pid int) (int64, error) { return wantCreateTime, nil })
 
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
-		t.Fatalf("Start: %v", err)
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
+		t.Fatalf("StartAt: %v", err)
 	}
 	lines := recordLines(t, readRecord(t, dir))
 	start := decodeLine(t, lines[0])
@@ -120,9 +120,9 @@ func TestStartLineOmitsCreateTimeOnLookupError(t *testing.T) {
 	withPidCreateTime(t, func(pid int) (int64, error) { return 0, errors.New("no process table entry") })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	defer recorder.file.Close()
 

@@ -35,7 +35,6 @@ type Result struct {
 type FailureKind string
 
 const (
-	FailureReadiness    FailureKind = "readiness"
 	FailureInternal     FailureKind = "internal"
 	FailureTimeout      FailureKind = "timeout"
 	FailureCancellation FailureKind = "cancellation"

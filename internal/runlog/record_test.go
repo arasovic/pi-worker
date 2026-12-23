@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,6 +36,12 @@ func readRecord(t *testing.T, dir string) []byte {
 	return content
 }
 
+// startIn starts the record of a run that began at startedAt, with dir as its
+// run directory.
+func startIn(dir string, startedAt time.Time, workspace string, tasks []run.Task) (*Recorder, error) {
+	return StartAt(dir, RunID(startedAt), startedAt, workspace, tasks)
+}
+
 // recordLines splits record bytes into lines, requiring the trailing
 // newline every line must carry.
 func recordLines(t *testing.T, content []byte) []string {
@@ -56,7 +63,7 @@ func decodeLine(t *testing.T, line string) map[string]any {
 }
 
 // TestStartDoesNotCreateRecordFileBeforeCreateTimeLookup pins the
-// ordering inside Start that narrows the empty-file window: the
+// ordering inside StartAt that narrows the empty-file window: the
 // record file must not exist while the creation-time lookup runs.
 // The window between "the file exists" and "the start line is in
 // it" is nothing but the single write that follows the open — a
@@ -67,7 +74,7 @@ func decodeLine(t *testing.T, line string) map[string]any {
 func TestStartDoesNotCreateRecordFileBeforeCreateTimeLookup(t *testing.T) {
 	dir := t.TempDir()
 	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
-	recordPath := filepath.Join(dir, RunID(startedAt)+".jsonl")
+	recordPath := filepath.Join(dir, RecordFileName)
 	var sawFileDuringLookup bool
 	oldPidCreateTime := pidCreateTime
 	pidCreateTime = func(pid int) (int64, error) {
@@ -82,9 +89,9 @@ func TestStartDoesNotCreateRecordFileBeforeCreateTimeLookup(t *testing.T) {
 	}
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
-	recorder, err := Start(dir, startedAt, "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, startedAt, "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	defer recorder.file.Close()
 	if sawFileDuringLookup {
@@ -95,19 +102,19 @@ func TestStartDoesNotCreateRecordFileBeforeCreateTimeLookup(t *testing.T) {
 	recordLines(t, readRecord(t, dir))
 }
 
-// TestStartWritesOneLine asserts Start writes exactly one line, parsing
+// TestStartWritesOneLine asserts StartAt writes exactly one line, parsing
 // as JSON carrying the workspace, model, thinking level and prompt the
 // test passed in. The recorder is deliberately never finished: the
 // one-line state is the state of a run still in flight.
 func TestStartWritesOneLine(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/tmp/workspace", []run.Task{{
+	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/tmp/workspace", []run.Task{{
 		Prompt:        "build the thing",
 		Model:         "acme/m-1",
 		ThinkingLevel: pi.ThinkingMedium,
 	}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	defer recorder.file.Close()
 
@@ -149,8 +156,8 @@ func TestStartWritesOneLine(t *testing.T) {
 // a later reader learns the run was interrupted.
 func TestUnfinishedRecordHasOneLine(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
-		t.Fatalf("Start: %v", err)
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
+		t.Fatalf("StartAt: %v", err)
 	}
 	if lines := recordLines(t, readRecord(t, dir)); len(lines) != 1 {
 		t.Fatalf("record lines = %d, want 1", len(lines))
@@ -162,9 +169,9 @@ func TestUnfinishedRecordHasOneLine(t *testing.T) {
 // and the result the test passed in, with no error field.
 func TestFinishAppendsSecondLine(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	result := run.Result{SchemaVersion: 1, Status: "completed", Outcome: "completed"}
 	if err := recorder.Finish(time.Date(2026, 8, 30, 4, 15, 31, 0, time.UTC), &result, nil); err != nil {
@@ -196,9 +203,9 @@ func TestFinishAppendsSecondLine(t *testing.T) {
 // result, and no result field.
 func TestFinishCarriesRunError(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	if err := recorder.Finish(time.Now(), nil, errors.New("worker exploded")); err != nil {
 		t.Fatalf("Finish: %v", err)
@@ -228,12 +235,12 @@ func TestRecordNeverCarriesMaterialContent(t *testing.T) {
 		t.Fatalf("canary length = %d, want 20", len(canary))
 	}
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{
 		Prompt: "p",
 		Model:  "acme/m-1",
 		Data:   []run.DataFile{{Path: "x.md", Content: []byte(canary)}},
 	}}); err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	content := readRecord(t, dir)
 	if bytes.Contains(content, []byte(canary)) {
@@ -258,8 +265,8 @@ func TestPromptOverCapIsTruncated(t *testing.T) {
 		t.Fatalf("prompt length = %d, want 5000", len(prompt))
 	}
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: prompt, Model: "acme/m-1"}}); err != nil {
-		t.Fatalf("Start: %v", err)
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: prompt, Model: "acme/m-1"}}); err != nil {
+		t.Fatalf("StartAt: %v", err)
 	}
 	lines := recordLines(t, readRecord(t, dir))
 	tasks := decodeLine(t, lines[0])["tasks"].([]any)
@@ -284,9 +291,9 @@ func TestPromptOverCapIsTruncated(t *testing.T) {
 // passed in, with the start and finish lines unchanged around it.
 func TestWorkerProcessAppendsThirdLine(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC), 2, 4832)
 	result := run.Result{SchemaVersion: 1, Status: "completed", Outcome: "completed"}
@@ -331,9 +338,9 @@ func TestWorkerProcessAppendsThirdLine(t *testing.T) {
 // the creation time is passed in and written verbatim.
 func TestDescendantAppendsLine(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC), 2, 4832)
 	recorder.Descendant(time.Date(2026, 8, 30, 4, 15, 36, 0, time.UTC), 2, 4321, 1700000000123)
@@ -387,8 +394,8 @@ func TestStartLineOmitsNonZeroCreateTimeOnLookupError(t *testing.T) {
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
-		t.Fatalf("Start: %v", err)
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
+		t.Fatalf("StartAt: %v", err)
 	}
 	lines := recordLines(t, readRecord(t, dir))
 	if bytes.Contains([]byte(lines[0]), []byte("createTime")) {
@@ -411,9 +418,9 @@ func TestWorkerLineOmitsNonZeroCreateTimeOnLookupError(t *testing.T) {
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC), 2, 4832)
 
@@ -440,9 +447,9 @@ func TestWorkerLineCarriesCreateTime(t *testing.T) {
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC), 2, 4832)
 
@@ -472,9 +479,9 @@ func TestWorkerLineOmitsCreateTimeOnLookupError(t *testing.T) {
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC), 2, 4832)
 	result := run.Result{SchemaVersion: 1, Status: "completed", Outcome: "completed"}
@@ -518,9 +525,9 @@ func TestWorkerLineSchemaVersionIsOne(t *testing.T) {
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Now(), 1, 4832)
 
@@ -556,9 +563,9 @@ func TestDescendantNilRecorderIsNoOp(t *testing.T) {
 // detected race and interleaved writes would corrupt lines.
 func TestConcurrentWorkerProcessLinesRemainOneJSONObjectEach(t *testing.T) {
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	at := time.Date(2026, 8, 30, 4, 15, 35, 0, time.UTC)
 	const calls = 50
@@ -610,12 +617,12 @@ func TestConcurrentWorkerProcessLinesRemainOneJSONObjectEach(t *testing.T) {
 // reading len(Paths) > 0 records writesDeclared false and fails here.
 func TestDeclaredEmptyWritesStayDistinctFromNoDeclaration(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Start(dir, time.Now(), "/workspace", []run.Task{{
+	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{
 		Prompt: "p",
 		Model:  "acme/m-1",
 		Writes: run.WriteDeclaration{Declared: true},
 	}}); err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	lines := recordLines(t, readRecord(t, dir))
 	tasks := decodeLine(t, lines[0])["tasks"].([]any)
@@ -687,47 +694,11 @@ func TestValidateRunID(t *testing.T) {
 	}
 }
 
-// TestStartAndStartWithIDProduceIdenticalRecordBytes asserts that
-// Start (which generates a run ID) and StartWithID (which receives
-// one) produce equivalent records when given the same ID and a
-// deterministic pidCreateTime seam.
-func TestStartAndStartWithIDProduceIdenticalRecordBytes(t *testing.T) {
-	oldPidCreateTime := pidCreateTime
-	pidCreateTime = func(pid int) (int64, error) { return 1724998530123, nil }
-	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
-
-	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
-	tasks := []run.Task{{Prompt: "p", Model: "acme/m-1"}}
-
-	dir1 := t.TempDir()
-	r1, err := Start(dir1, startedAt, "/ws", tasks)
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer r1.file.Close()
-
-	dir2 := t.TempDir()
-	r2, err := StartWithID(dir2, RunID(startedAt), startedAt, "/ws", tasks)
-	if err != nil {
-		t.Fatalf("StartWithID: %v", err)
-	}
-	defer r2.file.Close()
-
-	if r1.runID != r2.runID {
-		t.Fatalf("runIDs differ: %q vs %q", r1.runID, r2.runID)
-	}
-	b1 := readRecord(t, dir1)
-	b2 := readRecord(t, dir2)
-	if !bytes.Equal(b1, b2) {
-		t.Fatalf("record bytes differ:\nstart:       %s\nstartWithID: %s", b1, b2)
-	}
-}
-
-// TestStartWithIDUsesPreallocatedIDEverywhere asserts a preallocated
+// TestStartAtUsesPreallocatedIDEverywhere asserts a preallocated
 // run ID with a PID suffix different from os.Getpid() is used in the
 // filename, start line, worker line, and finish line; the start line
 // PID and createTime lookup use os.Getpid(), not the PID suffix.
-func TestStartWithIDUsesPreallocatedIDEverywhere(t *testing.T) {
+func TestStartAtUsesPreallocatedIDEverywhere(t *testing.T) {
 	oldPidCreateTime := pidCreateTime
 	var sawCreateTimePID int
 	pidCreateTime = func(pid int) (int64, error) {
@@ -743,15 +714,15 @@ func TestStartWithIDUsesPreallocatedIDEverywhere(t *testing.T) {
 	preallocatedID := startedAt.UTC().Format("20060102T150405Z") + "-" + strconv.Itoa(otherPID)
 
 	dir := t.TempDir()
-	recorder, err := StartWithID(dir, preallocatedID, startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := StartAt(dir, preallocatedID, startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("StartWithID: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 
 	// Filename uses the preallocated ID.
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 || entries[0].Name() != preallocatedID+".jsonl" {
-		t.Fatalf("filename = %v, want %s.jsonl", entries, preallocatedID)
+	if err != nil || len(entries) != 1 || entries[0].Name() != RecordFileName {
+		t.Fatalf("filename = %v, want %s", entries, RecordFileName)
 	}
 
 	// Worker and finish lines use the preallocated ID.
@@ -780,39 +751,53 @@ func TestStartWithIDUsesPreallocatedIDEverywhere(t *testing.T) {
 	}
 }
 
-// TestStartWithIDRejectsInvalidIDBeforeDirCreation asserts a
-// representative invalid run ID is rejected before the record
-// directory is created.
-func TestStartWithIDRejectsInvalidIDBeforeDirCreation(t *testing.T) {
+// TestStartAtRejectsInvalidIDBeforeWriting asserts a representative
+// invalid run ID is rejected before anything is written.
+func TestStartAtRejectsInvalidIDBeforeWriting(t *testing.T) {
 	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
-	dir := filepath.Join(t.TempDir(), "sub", "runs")
+	dir := t.TempDir()
 	for _, id := range []string{"", "bad-id", "20260830T041530Z-0", "20260830T041530Z-0123"} {
-		if _, err := StartWithID(dir, id, startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
-			t.Fatalf("StartWithID(%q) succeeded, want error", id)
+		if _, err := StartAt(dir, id, startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
+			t.Fatalf("StartAt(%q) succeeded, want error", id)
 		}
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("record directory exists after invalid ID: %v", err)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("entries after invalid ID = %v, %v, want none", entries, err)
 	}
 }
 
-// TestStartWithIDRejectsExistingFile asserts StartWithID rejects an
+// TestStartAtRefusesAMissingRunDirectory asserts StartAt never creates
+// the run directory, which belongs to the run's owner.
+func TestStartAtRefusesAMissingRunDirectory(t *testing.T) {
+	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
+	runDir := filepath.Join(t.TempDir(), RunID(startedAt))
+	_, err := StartAt(runDir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("StartAt = %v, want fs.ErrNotExist", err)
+	}
+	if _, err := os.Stat(runDir); !os.IsNotExist(err) {
+		t.Fatalf("run directory exists after a refused start: %v", err)
+	}
+}
+
+// TestStartAtRejectsExistingFile asserts StartAt rejects an
 // existing regular record file without changing its bytes or mode.
-func TestStartWithIDRejectsExistingFile(t *testing.T) {
+func TestStartAtRejectsExistingFile(t *testing.T) {
 	oldPidCreateTime := pidCreateTime
 	pidCreateTime = func(pid int) (int64, error) { return 0, errors.New("skip") }
 	t.Cleanup(func() { pidCreateTime = oldPidCreateTime })
 
 	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
 	dir := t.TempDir()
-	path := filepath.Join(dir, RunID(startedAt)+".jsonl")
+	path := filepath.Join(dir, RecordFileName)
 	const content = "existing content"
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := StartWithID(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
-		t.Fatal("StartWithID succeeded over existing file, want error")
+	if _, err := StartAt(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
+		t.Fatal("StartAt succeeded over existing file, want error")
 	}
 
 	got, err := os.ReadFile(path)
@@ -825,13 +810,13 @@ func TestStartWithIDRejectsExistingFile(t *testing.T) {
 	}
 }
 
-// TestStartWithIDRejectsExistingDirectorySymlinkPipe asserts
-// StartWithID rejects a directory, symlink, or named pipe at the
+// TestStartAtRejectsExistingDirectorySymlinkPipe asserts
+// StartAt rejects a directory, symlink, or named pipe at the
 // record path without blocking or replacing the target. The named-
 // pipe case skips on platforms that lack the primitive.
-func TestStartWithIDRejectsExistingDirectorySymlinkPipe(t *testing.T) {
+func TestStartAtRejectsExistingDirectorySymlinkPipe(t *testing.T) {
 	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
-	recordPath := RunID(startedAt) + ".jsonl"
+	recordPath := RecordFileName
 
 	// Directory.
 	t.Run("directory", func(t *testing.T) {
@@ -839,8 +824,8 @@ func TestStartWithIDRejectsExistingDirectorySymlinkPipe(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(dir, recordPath), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := StartWithID(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
-			t.Fatal("StartWithID succeeded over directory, want error")
+		if _, err := StartAt(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
+			t.Fatal("StartAt succeeded over directory, want error")
 		}
 		info, err := os.Stat(filepath.Join(dir, recordPath))
 		if err != nil || !info.IsDir() {
@@ -854,8 +839,8 @@ func TestStartWithIDRejectsExistingDirectorySymlinkPipe(t *testing.T) {
 		if err := os.Symlink("/nonexistent", filepath.Join(dir, recordPath)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := StartWithID(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
-			t.Fatal("StartWithID succeeded over symlink, want error")
+		if _, err := StartAt(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err == nil {
+			t.Fatal("StartAt succeeded over symlink, want error")
 		}
 		link, err := os.Readlink(filepath.Join(dir, recordPath))
 		if err != nil || link != "/nonexistent" {
@@ -876,16 +861,16 @@ func TestStartWithIDRejectsExistingDirectorySymlinkPipe(t *testing.T) {
 		}
 		ch := make(chan result, 1)
 		go func() {
-			rec, err := StartWithID(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+			rec, err := StartAt(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 			ch <- result{rec, err}
 		}()
 		select {
 		case r := <-ch:
 			if r.err == nil {
-				t.Fatal("StartWithID succeeded over named pipe, want error")
+				t.Fatal("StartAt succeeded over named pipe, want error")
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatal("StartWithID blocked: did not return within 2s on named pipe")
+			t.Fatal("StartAt blocked: did not return within 2s on named pipe")
 		}
 		info, err := os.Stat(pipe)
 		if err != nil {
@@ -897,14 +882,14 @@ func TestStartWithIDRejectsExistingDirectorySymlinkPipe(t *testing.T) {
 	})
 }
 
-// TestStartWithIDRecordIsOwnerOnly asserts the created record file
+// TestStartAtRecordIsOwnerOnly asserts the created record file
 // has mode 0600 (owner read-write only).
-func TestStartWithIDRecordIsOwnerOnly(t *testing.T) {
+func TestStartAtRecordIsOwnerOnly(t *testing.T) {
 	dir := t.TempDir()
 	startedAt := time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC)
-	recorder, err := StartWithID(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := StartAt(dir, RunID(startedAt), startedAt, "/ws", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("StartWithID: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	defer recorder.file.Close()
 
@@ -962,9 +947,9 @@ func TestRecorderRecordsEachDescendantOnce(t *testing.T) {
 	t.Cleanup(func() { liveDescendants = oldLive })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Now(), 1, worker.PID)
 
@@ -1065,9 +1050,9 @@ func TestRecorderWithoutWorkerCreateTimeStartsNoSweeper(t *testing.T) {
 	t.Cleanup(func() { liveDescendants = oldLive })
 
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("Start: %v", err)
+		t.Fatalf("StartAt: %v", err)
 	}
 	recorder.WorkerProcess(time.Now(), 1, 100)
 	time.Sleep(50 * time.Millisecond)

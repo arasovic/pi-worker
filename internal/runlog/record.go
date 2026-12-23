@@ -93,10 +93,10 @@ func Dir() (string, error) {
 }
 
 // Recorder writes the four kinds of lines of one run's record: the
-// start line at Start, one worker line per started worker while the run
+// start line at StartAt, one worker line per started worker while the run
 // is in flight, one descendant line per recorded descendant process,
 // and the finish line at Finish. A Recorder is shared
-// between the goroutine that called Start and will call Finish and up
+// between the goroutine that called StartAt and will call Finish and up
 // to three worker goroutines calling WorkerProcess concurrently. The
 // mutex guards the shared write-error slot and the ordering between a
 // worker line and the final write-and-close, exactly as the field
@@ -153,8 +153,8 @@ type sweepRoot struct {
 
 // RunID returns the shared identity of a run record before the record
 // exists: startedAt in UTC as 20060102T150405Z, a hyphen, and the
-// writer's process id. Start uses it for the record file's name and
-// every line's runId.
+// writer's process id. The id names the run's directory and is every
+// record line's runId.
 func RunID(startedAt time.Time) string {
 	// The id embeds the process id so two runs starting in the same
 	// second cannot collide: the timestamp's finest unit is the second,
@@ -162,44 +162,17 @@ func RunID(startedAt time.Time) string {
 	return startedAt.UTC().Format("20060102T150405Z") + "-" + strconv.Itoa(os.Getpid())
 }
 
-// StartWithID writes the start line of one run's record before the
-// run begins, using the caller-supplied runID as the record filename
-// and every line's runId. It validates runID against startedAt before
-// any filesystem mutation: the check rejects malformed or inconsistent
-// ids without creating a directory or touching the filesystem. The
-// record directory is then created if missing, the record file is
-// opened exclusively (O_EXCL) — rejecting any existing entry at that
-// path, including a regular file, directory, symlink, or named pipe —
-// and the complete start line reaches the file in one Write call
-// before StartWithID returns.
-//
-// The start line's pid and createTime describe the current writer
-// process (os.Getpid()), not any PID embedded in the supplied runID.
-func StartWithID(dir, runID string, startedAt time.Time, workspace string, tasks []run.Task) (*Recorder, error) {
-	if err := ValidateRunID(runID, startedAt); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	return startRecord(filepath.Join(dir, runID+".jsonl"), runID, startedAt, workspace, tasks)
-}
-
-// StartAt writes the start line of one run's record into runDir, the
-// run's own directory, as record.jsonl. It validates runID exactly as
-// StartWithID does, but never creates a directory: runDir belongs to the
-// run's owner, which created it, and a record without it is refused. The
-// record file is opened exclusively (O_EXCL), like StartWithID's.
+// StartAt writes the start line of one run's record into runDir, the run's own
+// directory, as record.jsonl. runID must fit startedAt (ValidateRunID). The
+// directory is never created: it belongs to the run's owner. The file is opened
+// exclusively, so any existing entry at that path is refused, and the whole
+// start line reaches it in one Write before StartAt returns. The line's pid and
+// createTime describe this process, whatever pid runID carries.
 func StartAt(runDir, runID string, startedAt time.Time, workspace string, tasks []run.Task) (*Recorder, error) {
 	if err := ValidateRunID(runID, startedAt); err != nil {
 		return nil, err
 	}
-	return startRecord(filepath.Join(runDir, RecordFileName), runID, startedAt, workspace, tasks)
-}
-
-// startRecord opens the record at path exclusively and writes its start
-// line in one Write call.
-func startRecord(path, runID string, startedAt time.Time, workspace string, tasks []run.Task) (*Recorder, error) {
+	path := filepath.Join(runDir, RecordFileName)
 	// The creation-time lookup and the marshalling of the start line
 	// happen before the record file exists: everything that can fail
 	// or block — the process-table read, the JSON encoding — completes
@@ -234,13 +207,6 @@ func startRecord(path, runID string, startedAt time.Time, workspace string, task
 		return nil, err
 	}
 	return &Recorder{file: file, runID: runID, recorded: make(map[pi.ProcessIdentity]bool)}, nil
-}
-
-// Start writes the start line of one run's record using the run ID
-// that RunID derives from startedAt. It is a compatibility wrapper
-// around StartWithID.
-func Start(dir string, startedAt time.Time, workspace string, tasks []run.Task) (*Recorder, error) {
-	return StartWithID(dir, RunID(startedAt), startedAt, workspace, tasks)
 }
 
 // WorkerProcess appends the worker line of the run's record: the
