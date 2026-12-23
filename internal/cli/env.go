@@ -28,8 +28,8 @@ const versionProbeTimeout = 5 * time.Second
 // environment is what commands take from the machine. Only tests change a
 // field after systemEnvironment.
 type environment struct {
-	// interrupt returns the context of a command's work and its release.
-	interrupt func() (context.Context, context.CancelFunc)
+	// signalContext returns the context of a command's work and its release.
+	signalContext func() (context.Context, context.CancelFunc)
 	// isTerminal reports whether this process's stdin can answer a question.
 	isTerminal func() bool
 
@@ -60,7 +60,7 @@ type environment struct {
 
 func systemEnvironment() environment {
 	return environment{
-		interrupt: interruptContext,
+		signalContext: interruptContext,
 		// Only the terminal ioctl tells: /dev/null is a character device
 		// too and can never answer.
 		isTerminal:         func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },

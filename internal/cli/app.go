@@ -93,7 +93,7 @@ func (a *app) run(args []string) int {
 	ctx := context.Background()
 	if !cmd.instant {
 		var stop context.CancelFunc
-		ctx, stop = a.env.interrupt()
+		ctx, stop = a.env.signalContext()
 		defer stop()
 	}
 	return act(ctx)

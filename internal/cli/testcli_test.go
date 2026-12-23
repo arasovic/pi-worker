@@ -35,7 +35,7 @@ func (cli *testCLI) main(args []string, stdin io.Reader, stdout, stderr io.Write
 // never sends a signal to its own process.
 func (cli *testCLI) execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a := cli.app(stdin, stdout, stderr)
-	a.env.interrupt = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
+	a.env.signalContext = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
 	return a.run(args)
 }
 
