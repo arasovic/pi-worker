@@ -66,7 +66,6 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 	}
 	_, err := Open(root, 1)
 	refused("admission open: load admission state ", err)
-	refused("admission reconcile: load: ", g.Reconcile())
 	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
 	refused("admission prepare: load: ", err)
 	refused("admission release: load: ", lease.Release())
@@ -99,7 +98,7 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 	retry("after success")
 }
 
-func TestReconcileRemovesOnlyTicketsOfGoneOwners(t *testing.T) {
+func TestUpdateRemovesOnlyTicketsOfGoneOwners(t *testing.T) {
 	root := t.TempDir()
 	live := queuedTicket("live", 1, testOwner)
 	live.State = ticketLeased
@@ -111,8 +110,9 @@ func TestReconcileRemovesOnlyTicketsOfGoneOwners(t *testing.T) {
 		queuedTicket("waiting", 5, testOwner))
 	g := openTestGate(t, root, 1)
 	g.procs = fakeProcesses(map[int]int64{7000: 0, 8000: 2})
+	noChange := func(*state) (bool, error) { return false, nil }
 
-	if err := g.Reconcile(); err != nil {
+	if err := g.updateState(noChange); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := queue(t, root), "live:leased unreadable:queued waiting:queued"; got != want {
@@ -128,7 +128,7 @@ func TestReconcileRemovesOnlyTicketsOfGoneOwners(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Reconcile(); err != nil {
+	if err := g.updateState(noChange); err != nil {
 		t.Fatal(err)
 	}
 	if after, err := os.Stat(path); err != nil || !os.SameFile(before, after) {

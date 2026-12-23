@@ -85,15 +85,6 @@ func (g *Gate) OwnerIdentity() OwnerIdentity {
 	return g.owner
 }
 
-// Reconcile removes the tickets of owners that are gone.
-func (g *Gate) Reconcile() error {
-	err := g.updateState(func(*state) (bool, error) { return false, nil })
-	if err != nil {
-		return fmt.Errorf("admission reconcile: %w", err)
-	}
-	return nil
-}
-
 // updateState runs one transition under the lock. It loads the state, removes
 // the tickets of owners that are gone, applies update, and saves if either step
 // changed the state. The removal is saved even when update fails, and a failed
