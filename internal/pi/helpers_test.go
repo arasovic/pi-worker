@@ -161,8 +161,6 @@ func answerScript(text string) *script.Script {
 	return scripted
 }
 
-func happyPathScript(text string) *script.Script { return answerScript(text) }
-
 // The request types pi receives, joined by spaces.
 const (
 	handshakeRequests = "get_available_models set_model get_state"
@@ -199,6 +197,17 @@ func (w cancelOnLine) Write(line []byte) (int, error) {
 		w.cancel()
 	}
 	return len(line), nil
+}
+
+// feed gives h every event. An event handler returns an error only for a
+// protocol violation, which none of these events is.
+func feed(t *testing.T, h eventHandler, stream ...rpcEvent) {
+	t.Helper()
+	for i, ev := range stream {
+		if err := h.OnEvent(ev); err != nil {
+			t.Errorf("OnEvent(frame %d, %s) = %v, want nil", i, ev.Type, err)
+		}
+	}
 }
 
 // startScriptedPi launches fakepi with the given script over a real piProcess.
