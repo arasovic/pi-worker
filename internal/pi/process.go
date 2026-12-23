@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -38,7 +39,7 @@ type piProcess struct {
 	keepSessionDir bool
 	name           string
 	tools          string
-	closeGrace     time.Duration
+	closeGrace     time.Duration // zero means defaultCloseGrace
 
 	// startedChild is set once, by a successful Start.
 	startedChild
@@ -95,7 +96,6 @@ func newProcess(executable, workspace, tools string) (*piProcess, error) {
 		sessionDir: sessionDir,
 		name:       processName(sessionDir),
 		tools:      tools,
-		closeGrace: defaultCloseGrace,
 	}, nil
 }
 
@@ -306,7 +306,7 @@ func (p *piProcess) reap(descendants []ProcessIdentity) {
 	_ = p.stdin.Close()
 	select {
 	case <-p.waitCh:
-	case <-time.After(p.closeGrace):
+	case <-time.After(cmp.Or(p.closeGrace, defaultCloseGrace)):
 		p.killTree()
 		<-p.waitCh
 	}

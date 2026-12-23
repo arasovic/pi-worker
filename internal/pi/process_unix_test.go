@@ -122,6 +122,33 @@ func TestProcessTeardownKillsDescendants(t *testing.T) {
 	}
 }
 
+// Pi saves its session after stdin ends, so a process that takes a moment to
+// exit must not be killed.
+func TestProcessCloseLetsPiExitByItself(t *testing.T) {
+	slowExit := filepath.Join(t.TempDir(), "slow-exit")
+	if err := os.WriteFile(slowExit, []byte("#!/bin/sh\ncat >/dev/null\nsleep 0.5\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	temporary, err := newWorkerProcess(slowExit, t.TempDir())
+	if err != nil {
+		t.Fatalf("new process: %v", err)
+	}
+	for name, proc := range map[string]*piProcess{
+		"temporary session": temporary,
+		"kept transcript":   newTranscriptProcess(slowExit, t.TempDir(), newTranscriptDir(t)),
+	} {
+		if err := proc.Start(context.Background()); err != nil {
+			t.Fatalf("%s: start: %v", name, err)
+		}
+		if err := proc.Close(); err != nil {
+			t.Fatalf("%s: close: %v", name, err)
+		}
+		if err := proc.Wait(); err != nil {
+			t.Errorf("%s: Close killed the child: %v", name, err)
+		}
+	}
+}
+
 // After the reap the child's pid may name another process, whose descendants
 // must not be listed or killed.
 func TestProcessLeavesThePIDOfAReapedChildAlone(t *testing.T) {

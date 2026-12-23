@@ -32,7 +32,7 @@ type catalog struct {
 // NewCatalog returns a ModelCatalog that launches the given host pi
 // executable.
 func NewCatalog(executable string) ModelCatalog {
-	return &catalog{executable: executable, stdout: (*piProcess).Stdout, closeGrace: defaultCloseGrace}
+	return &catalog{executable: executable, stdout: (*piProcess).Stdout}
 }
 
 // List returns the catalog sorted by provider then id. It issues that one
