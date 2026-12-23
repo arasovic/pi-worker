@@ -17,10 +17,9 @@ import (
 
 const testCommit = "0123456789abcdef0123456789abcdef01234567"
 
-func installGitResponses(t *testing.T, status, head string) {
+func gitResponses(t *testing.T, status, head string) func(*exec.Cmd) ([]byte, error) {
 	t.Helper()
-	oldRunGitCommand := runGitCommand
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	return func(cmd *exec.Cmd) ([]byte, error) {
 		if len(cmd.Args) < 4 || cmd.Args[0] != "git" || cmd.Args[1] != "-C" {
 			t.Fatalf("unexpected git command: %q", cmd.Args)
 		}
@@ -37,20 +36,18 @@ func installGitResponses(t *testing.T, status, head string) {
 			return nil, nil
 		}
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 }
 
 func TestRunGitUsesExactRootScopedStatusArguments(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "repo")
-	oldRunGitCommand := runGitCommand
 	var got []string
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		got = append([]string(nil), cmd.Args...)
 		return nil, nil
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 
-	if _, err := runGit(context.Background(), root, "status", "--short", "--untracked-files=all"); err != nil {
+	if _, err := r.runGit(context.Background(), root, "status", "--short", "--untracked-files=all"); err != nil {
 		t.Fatalf("runGit() unexpected error: %v", err)
 	}
 	want := []string{"git", "-C", root, "status", "--short", "--untracked-files=all"}
@@ -98,9 +95,9 @@ func TestEnsureCleanWorktreeRejectsMismatchedGitTopLevel(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	oldRunGitCommand := runGitCommand
 	calls := 0
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		calls++
 		if reflect.DeepEqual(cmd.Args, []string{"git", "-C", root, "rev-parse", "--show-toplevel"}) {
 			return []byte(elsewhere + "\n"), nil
@@ -108,9 +105,8 @@ func TestEnsureCleanWorktreeRejectsMismatchedGitTopLevel(t *testing.T) {
 		t.Fatalf("unexpected git command after top-level mismatch: %q", cmd.Args)
 		return nil, nil
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 
-	err := ensureCleanWorktree(context.Background(), root)
+	err := r.ensureCleanWorktree(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "repository root") {
 		t.Fatalf("ensureCleanWorktree() error = %v, want repository-root mismatch", err)
 	}
@@ -124,8 +120,8 @@ func TestEnsureCleanWorktreeRejectsUntrackedFileStatus(t *testing.T) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	oldRunGitCommand := runGitCommand
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		switch {
 		case reflect.DeepEqual(cmd.Args, []string{"git", "-C", root, "rev-parse", "--show-toplevel"}):
 			return []byte(root + "\n"), nil
@@ -136,9 +132,8 @@ func TestEnsureCleanWorktreeRejectsUntrackedFileStatus(t *testing.T) {
 			return nil, nil
 		}
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 
-	err := ensureCleanWorktree(context.Background(), root)
+	err := r.ensureCleanWorktree(context.Background(), root)
 	if err == nil || !strings.Contains(err.Error(), "working tree has uncommitted changes") {
 		t.Fatalf("ensureCleanWorktree() error = %v, want dirty-worktree error", err)
 	}
@@ -146,30 +141,19 @@ func TestEnsureCleanWorktreeRejectsUntrackedFileStatus(t *testing.T) {
 
 func TestRunRejectsDirtyWorktree(t *testing.T) {
 	temp := t.TempDir()
-	installGitResponses(t, "M file", testCommit)
-	oldRunCommand := runCommand
-	oldVerify := verifyNotices
-	oldBuild := runReleaseBuild
-	runCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name == "go" && len(args) > 0 && args[0] == "env" {
-			return []byte(filepath.Join(temp, "modcache")), nil
-		}
-		return nil, nil
-	}
-	verifyNotices = func(_ []byte, _ string) error {
+	r := newReleaser()
+	r.gitOutput = gitResponses(t, "M file", testCommit)
+	r.moduleCache = func(context.Context) (string, error) { return filepath.Join(temp, "modcache"), nil }
+	r.runGo = func(context.Context, ...string) error { return nil }
+	r.verifyNotices = func(_ []byte, _ string) error {
 		return nil
 	}
-	runReleaseBuild = func(_ context.Context, _ releaseartifact.Options) error {
+	r.build = func(_ context.Context, _ releaseartifact.Options) error {
 		t.Fatal("runReleaseBuild should not be called when worktree is dirty")
 		return nil
 	}
-	t.Cleanup(func() {
-		runCommand = oldRunCommand
-		verifyNotices = oldVerify
-		runReleaseBuild = oldBuild
-	})
 
-	if err := run([]string{
+	if err := r.release(context.Background(), []string{
 		"--version", "v0.1.0",
 		"--commit", testCommit,
 		"--build-date", "2026-08-11T00:00:00Z",
@@ -181,41 +165,32 @@ func TestRunRejectsDirtyWorktree(t *testing.T) {
 
 func TestRunBuildsWithVerifiedOptions(t *testing.T) {
 	temp := t.TempDir()
-	installGitResponses(t, "", testCommit)
+	r := newReleaser()
+	r.gitOutput = gitResponses(t, "", testCommit)
 
-	oldRunCommand := runCommand
-	oldVerify := verifyNotices
-	oldBuild := runReleaseBuild
 	var got releaseartifact.Options
 	var events []string
 
-	runCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name == "go" && len(args) == 4 && args[0] == "-C" && args[2] == "mod" && args[3] == "verify" {
+	r.runGo = func(_ context.Context, args ...string) error {
+		if len(args) == 4 && args[0] == "-C" && args[2] == "mod" && args[3] == "verify" {
 			events = append(events, "modules")
-			return []byte("all modules verified\n"), nil
+			return nil
 		}
-		if name == "go" && len(args) > 0 && args[0] == "env" {
-			return []byte(filepath.Join(temp, "modcache")), nil
-		}
-		t.Fatalf("unexpected command: %s %v", name, args)
-		return nil, nil
+		t.Fatalf("unexpected go command: %v", args)
+		return nil
 	}
-	verifyNotices = func(_ []byte, _ string) error {
+	r.moduleCache = func(context.Context) (string, error) { return filepath.Join(temp, "modcache"), nil }
+	r.verifyNotices = func(_ []byte, _ string) error {
 		events = append(events, "notices")
 		return nil
 	}
-	runReleaseBuild = func(_ context.Context, options releaseartifact.Options) error {
+	r.build = func(_ context.Context, options releaseartifact.Options) error {
 		events = append(events, "build")
 		got = options
 		return nil
 	}
-	t.Cleanup(func() {
-		runCommand = oldRunCommand
-		verifyNotices = oldVerify
-		runReleaseBuild = oldBuild
-	})
 
-	if err := run([]string{
+	if err := r.release(context.Background(), []string{
 		"--version", "v0.1.0",
 		"--commit", testCommit,
 		"--build-date", "2026-08-11T00:00:00Z",
@@ -236,16 +211,15 @@ func TestRunBuildsWithVerifiedOptions(t *testing.T) {
 func TestVerifyModulesUsesRepositoryRootAndPropagatesFailure(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "repo")
 	wantErr := errors.New("verification failed")
-	oldRunCommand := runCommand
-	runCommand = func(_ context.Context, name string, args ...string) ([]byte, error) {
-		if name != "go" || !reflect.DeepEqual(args, []string{"-C", root, "mod", "verify"}) {
-			t.Fatalf("command = %s %v", name, args)
+	r := newReleaser()
+	r.runGo = func(_ context.Context, args ...string) error {
+		if !reflect.DeepEqual(args, []string{"-C", root, "mod", "verify"}) {
+			t.Fatalf("go command = %v", args)
 		}
-		return nil, wantErr
+		return wantErr
 	}
-	t.Cleanup(func() { runCommand = oldRunCommand })
 
-	err := verifyModules(context.Background(), root)
+	err := r.verifyModules(context.Background(), root)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("verifyModules() error = %v, want wrapped failure", err)
 	}
@@ -271,12 +245,9 @@ func TestRunUsesRepositoryRootFromNestedWorkingDirectory(t *testing.T) {
 		t.Fatalf("read repository notice fixture: %v", err)
 	}
 
-	oldRunCommand := runCommand
-	oldRunGitCommand := runGitCommand
-	oldVerify := verifyNotices
-	oldBuild := runReleaseBuild
 	var got releaseartifact.Options
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		if len(cmd.Args) < 4 || cmd.Args[0] != "git" || cmd.Args[1] != "-C" {
 			t.Fatalf("git command = %q", cmd.Args)
 		}
@@ -296,38 +267,30 @@ func TestRunUsesRepositoryRootFromNestedWorkingDirectory(t *testing.T) {
 			return nil, nil
 		}
 	}
-	runCommand = func(_ context.Context, name string, args ...string) ([]byte, error) {
-		if name == "go" && len(args) == 4 && args[0] == "-C" && args[2] == "mod" && args[3] == "verify" {
+	r.runGo = func(_ context.Context, args ...string) error {
+		if len(args) == 4 && args[0] == "-C" && args[2] == "mod" && args[3] == "verify" {
 			rootMatch, rootErr := sameDirectory(args[1], repoRoot)
 			if rootErr != nil || !rootMatch {
-				t.Fatalf("command = %s %v, want repository root %q", name, args, repoRoot)
+				t.Fatalf("go command = %v, want repository root %q", args, repoRoot)
 			}
-			return []byte("all modules verified\n"), nil
+			return nil
 		}
-		if name == "go" && len(args) == 2 && args[0] == "env" && args[1] == "GOMODCACHE" {
-			return []byte(filepath.Join(t.TempDir(), "modcache")), nil
-		}
-		t.Fatalf("unexpected command: %s %v", name, args)
-		return nil, nil
+		t.Fatalf("unexpected go command: %v", args)
+		return nil
 	}
-	verifyNotices = func(got []byte, _ string) error {
+	r.moduleCache = func(context.Context) (string, error) { return filepath.Join(t.TempDir(), "modcache"), nil }
+	r.verifyNotices = func(got []byte, _ string) error {
 		if !bytes.Equal(got, noticeData) {
 			t.Fatalf("notice was read from the wrong root")
 		}
 		return nil
 	}
-	runReleaseBuild = func(_ context.Context, options releaseartifact.Options) error {
+	r.build = func(_ context.Context, options releaseartifact.Options) error {
 		got = options
 		return nil
 	}
-	t.Cleanup(func() {
-		runCommand = oldRunCommand
-		runGitCommand = oldRunGitCommand
-		verifyNotices = oldVerify
-		runReleaseBuild = oldBuild
-	})
 
-	if err := run([]string{
+	if err := r.release(context.Background(), []string{
 		"--version", "v0.1.0",
 		"--commit", testCommit,
 		"--build-date", "2026-08-11T00:00:00Z",
@@ -350,8 +313,8 @@ func TestEnsureCleanWorktreeAcceptsAlternativeSpellingOfSameRoot(t *testing.T) {
 	if err := os.Symlink(realDir, linkDir); err != nil {
 		t.Fatal(err)
 	}
-	oldRunGitCommand := runGitCommand
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		switch {
 		case reflect.DeepEqual(cmd.Args, []string{"git", "-C", realDir, "rev-parse", "--show-toplevel"}):
 			return []byte(linkDir + "\n"), nil
@@ -362,9 +325,8 @@ func TestEnsureCleanWorktreeAcceptsAlternativeSpellingOfSameRoot(t *testing.T) {
 			return nil, nil
 		}
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 
-	if err := ensureCleanWorktree(context.Background(), realDir); err != nil {
+	if err := r.ensureCleanWorktree(context.Background(), realDir); err != nil {
 		t.Fatalf("ensureCleanWorktree() error = %v, want symlinked top-level accepted", err)
 	}
 }
@@ -382,8 +344,8 @@ func TestEnsureCleanWorktreeRejectsUnstatableRepositoryRoot(t *testing.T) {
 	// can name a worktree directory that no longer exists (the repository or
 	// a linked worktree was moved or deleted), so an un-stat-able reported
 	// root must fail closed rather than count as a match.
-	oldRunGitCommand := runGitCommand
-	runGitCommand = func(_ context.Context, cmd *exec.Cmd) ([]byte, error) {
+	r := newReleaser()
+	r.gitOutput = func(cmd *exec.Cmd) ([]byte, error) {
 		switch {
 		case reflect.DeepEqual(cmd.Args, []string{"git", "-C", root, "rev-parse", "--show-toplevel"}):
 			return []byte(reportedRoot + "\n"), nil
@@ -394,23 +356,21 @@ func TestEnsureCleanWorktreeRejectsUnstatableRepositoryRoot(t *testing.T) {
 			return nil, nil
 		}
 	}
-	t.Cleanup(func() { runGitCommand = oldRunGitCommand })
 
-	if err := ensureCleanWorktree(context.Background(), root); err == nil {
+	if err := r.ensureCleanWorktree(context.Background(), root); err == nil {
 		t.Fatal("ensureCleanWorktree() = nil, want an error for an un-stat-able reported repository root")
 	}
 }
 
 func TestRunRejectsCommitThatDoesNotMatchHead(t *testing.T) {
-	installGitResponses(t, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-	oldBuild := runReleaseBuild
-	runReleaseBuild = func(_ context.Context, _ releaseartifact.Options) error {
+	r := newReleaser()
+	r.gitOutput = gitResponses(t, "", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+	r.build = func(_ context.Context, _ releaseartifact.Options) error {
 		t.Fatal("release build must not run for a mismatched commit")
 		return nil
 	}
-	t.Cleanup(func() { runReleaseBuild = oldBuild })
 
-	err := run([]string{
+	err := r.release(context.Background(), []string{
 		"--version", "v0.1.0",
 		"--commit", testCommit,
 		"--build-date", "2026-08-11T00:00:00Z",
@@ -422,7 +382,7 @@ func TestRunRejectsCommitThatDoesNotMatchHead(t *testing.T) {
 }
 
 func TestRunRequiresUTCBuildDate(t *testing.T) {
-	if err := run([]string{
+	if err := newReleaser().release(context.Background(), []string{
 		"--version", "v0.1.0",
 		"--commit", testCommit,
 		"--build-date", "2026-08-11T00:00:00-07:00",
