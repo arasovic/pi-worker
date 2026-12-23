@@ -647,7 +647,7 @@ func NewSnapshot(
 	}
 
 	// Normalize acceptedAt to UTC, truncated to whole seconds (matches
-	// ValidateRunID / StartAt precision).
+	// ValidateRunID precision).
 	acceptedAt = acceptedAt.UTC().Truncate(time.Second)
 
 	// Copy prepared so later caller mutation cannot alter the snapshot.
