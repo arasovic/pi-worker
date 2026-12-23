@@ -165,13 +165,13 @@ func TestWorkerThatCannotStartPiIsUnavailable(t *testing.T) {
 	t.Run("missing temporary directory", func(t *testing.T) {
 		workspace := t.TempDir()
 		t.Setenv("TMPDIR", filepath.Join(workspace, "missing"))
-		_, want := newWorkerProcess(fakePiBin, workspace)
-		if want == nil {
+		if dir, err := os.MkdirTemp("", "probe-*"); err == nil {
+			_ = os.Remove(dir)
 			t.Skip("the temporary directory does not come from TMPDIR here")
 		}
 		result := New(fakePiBin).Run(context.Background(), WorkerRequest{Model: "acme/m-1", Prompt: "go", Workspace: workspace})
-		if result.Status != StatusUnavailable || result.Error != want.Error() {
-			t.Errorf("result = (%q, %q), want unavailable %q", result.Status, result.Error, want)
+		if result.Status != StatusUnavailable || !strings.HasPrefix(result.Error, "create session directory: ") {
+			t.Errorf("result = (%q, %q), want unavailable for the session directory", result.Status, result.Error)
 		}
 	})
 }

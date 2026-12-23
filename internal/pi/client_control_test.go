@@ -192,7 +192,7 @@ func TestControlledWaitRefusesControlsWithoutWriting(t *testing.T) {
 		want    string
 	}{
 		{"empty steer", WorkerControl{Kind: WorkerControlSteer}, make(chan error, 1), "task failed: steer message must be non-empty"},
-		{"unknown kind", WorkerControl{Kind: "interrupt"}, make(chan error, 1), `task failed: unknown worker control kind "interrupt"`},
+		{"no kind", WorkerControl{}, make(chan error, 1), `task failed: unknown worker control kind ""`},
 		{"no result channel", WorkerControl{Kind: WorkerControlAbort}, nil, "task failed: WorkerControl.Result channel is nil"},
 		{"unbuffered result", WorkerControl{Kind: WorkerControlAbort, Result: make(chan error)}, nil, "task failed: WorkerControl.Result channel is not buffered"},
 		{"full result", WorkerControl{Kind: WorkerControlAbort, Result: full}, nil, "task failed: WorkerControl.Result channel is not empty"},

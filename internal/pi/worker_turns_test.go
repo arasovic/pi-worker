@@ -105,6 +105,7 @@ func TestWorkerStopsWhenContinuingCannotHelp(t *testing.T) {
 		retries int
 	}{
 		{"empty turn repeats", [][]script.Step{empty, silent}, "", "agent settled without producing final text", "", 1},
+		{"no message and no text", [][]script.Step{silent, silent}, "", "agent settled without producing final text", "", 1},
 		{"error stop without a newer message", [][]script.Step{errored, silent}, "older text", failed, "partial evidence", 1},
 		{
 			"error stop without an error message",
