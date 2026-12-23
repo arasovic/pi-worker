@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -105,24 +104,8 @@ func skillStatusCommand(parent context.Context, opts skillOptions, stdout, stder
 		return code
 	}
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			inspection = skillinstall.Inspection{
-				SchemaVersion:   skillinstall.SchemaVersion,
-				ReceiptPath:     path,
-				Status:          skillinstall.StatusMissing,
-				VerifiedTargets: []string{},
-				TrackedTargets:  []string{},
-				AffectedTargets: []skillinstall.AffectedTarget{},
-				Recovery:        []string{skillinstall.SafeRecoveryCommand},
-				ExternalInspection: skillinstall.ExternalInspection{
-					State:   skillinstall.ExternalInspectionUnavailable,
-					Targets: []skillinstall.ExternalTarget{},
-				},
-			}
-		} else {
-			fmt.Fprintf(stderr, "pi-worker: inspect skill status: %v\n", err)
-			return 9
-		}
+		fmt.Fprintf(stderr, "pi-worker: inspect skill status: %v\n", err)
+		return 9
 	}
 	if inspection.VerifiedTargets == nil {
 		inspection.VerifiedTargets = []string{}

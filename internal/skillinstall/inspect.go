@@ -1,15 +1,21 @@
 package skillinstall
 
 import (
+	"errors"
+	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/arasovic/pi-worker/internal/buildinfo"
 )
 
+// InspectionStatus is the verdict of Inspect.
 type InspectionStatus string
 
+// The verdicts. A missing file wins over a changed one, and both win over the
+// recorded outcome.
 const (
 	StatusVerified InspectionStatus = "verified"
 	StatusMissing  InspectionStatus = "missing"
@@ -17,18 +23,24 @@ const (
 	StatusDrifted  InspectionStatus = "drifted"
 	StatusSkipped  InspectionStatus = "skipped"
 	StatusFailed   InspectionStatus = "failed"
-	StatusStale    InspectionStatus = "stale"
+	// StatusStale is an intact install that another program version made.
+	StatusStale InspectionStatus = "stale"
 )
 
+// ExternalInspectionState says whether installs that the receipt does not name
+// were looked for.
 type ExternalInspectionState string
 
+// The external inspection states.
 const (
 	ExternalInspectionPerformed   ExternalInspectionState = "performed"
 	ExternalInspectionUnavailable ExternalInspectionState = "unavailable"
 )
 
+// ExternalIdentity says whose skill an external target holds.
 type ExternalIdentity string
 
+// The external identities.
 const (
 	ExternalIdentityCurrent ExternalIdentity = "current"
 	ExternalIdentityLegacy  ExternalIdentity = "legacy"
@@ -36,16 +48,20 @@ const (
 	ExternalIdentityNone    ExternalIdentity = "none"
 )
 
+// ExternalTarget is one install that the receipt does not name.
 type ExternalTarget struct {
 	Path     string           `json:"path"`
 	Identity ExternalIdentity `json:"identity"`
 }
 
+// ExternalInspection is the result of looking for external targets. Inspect does
+// not look, so it reports unavailable.
 type ExternalInspection struct {
 	State   ExternalInspectionState `json:"state"`
 	Targets []ExternalTarget        `json:"targets"`
 }
 
+// Inspection is the status document of an install.
 type Inspection struct {
 	SchemaVersion      int                `json:"schemaVersion"`
 	ReceiptPath        string             `json:"receiptPath"`
@@ -59,185 +75,146 @@ type Inspection struct {
 	ExternalInspection ExternalInspection `json:"externalInspection"`
 }
 
+// Inspect compares the receipt at path with the files it names. A missing
+// receipt is a status and not an error.
 func Inspect(path string) (Inspection, error) {
 	receipt, err := Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		insp := newInspection(path, StatusMissing)
+		insp.Recovery = []string{SafeRecoveryCommand}
+		return insp, nil
+	}
 	if err != nil {
 		return Inspection{}, err
 	}
 
-	verifiedTargets, missingTargets, driftedTargets, err := inspectTargets(receipt.Targets)
-	if err != nil {
-		return Inspection{}, err
-	}
-
-	status := statusFromReceiptOutcomeAndTargets(receipt.Outcome, missingTargets, driftedTargets)
+	found := inspectTargets(receipt.Targets)
+	status := found.status(receipt.Outcome)
 	if receipt.Outcome == OutcomeInstalled && !hasVerifiedReceiptEvidence(receipt) {
-		verifiedTargets = []string{}
+		found.verified = nil
 		if status == StatusVerified {
 			status = StatusFailed
 		}
 	}
-	current := buildinfo.Current()
-	installerVersion := versionWithoutReleasePrefix(receipt.InstallerVersion)
-	programVersion := versionWithoutReleasePrefix(current.Version)
-	// An intact tree is stale when the receipt names an installer version
-	// different from the running program's: the files match the older
-	// receipt, not necessarily the skill this program ships. A released
-	// binary carries its version as a tag with a leading "v", while the
-	// receipt records the bare version, so the comparison drops one leading
-	// "v" from either side and the document reports both fields in that same
-	// form. A source build names itself "dev", which is not a release
-	// identity, so it cannot claim the skill is older than the program and
-	// the check does not run.
-	if status == StatusVerified && current.Version != "dev" && installerVersion != programVersion {
+	// A release binary names itself "v1.2.3" and the receipt records "1.2.3".
+	// A source build is "dev", which cannot tell that an install is older.
+	current := buildinfo.Current().Version
+	installer := versionWithoutReleasePrefix(receipt.InstallerVersion)
+	program := versionWithoutReleasePrefix(current)
+	if status == StatusVerified && current != "dev" && installer != program {
 		status = StatusStale
 	}
 
-	insp := Inspection{
-		SchemaVersion:    SchemaVersion,
-		ReceiptPath:      path,
-		Status:           status,
-		InstallerVersion: installerVersion,
-		ProgramVersion:   programVersion,
-		VerifiedTargets:  append([]string{}, verifiedTargets...),
-		TrackedTargets:   trackedTargetPaths(receipt.Targets),
-		AffectedTargets:  cloneAffectedTargets(receipt.AffectedTargets),
-		Recovery:         []string{},
+	insp := newInspection(path, status)
+	insp.InstallerVersion = installer
+	insp.ProgramVersion = program
+	insp.VerifiedTargets = append(insp.VerifiedTargets, found.verified...)
+	insp.TrackedTargets = trackedTargetPaths(receipt.Targets)
+	insp.AffectedTargets = sortedByPath(receipt.AffectedTargets)
+	insp.Recovery = recoveryFor(receipt, status, found)
+	return insp, nil
+}
+
+// newInspection returns a document with no targets. Its lists are empty and not
+// nil, so they print as [].
+func newInspection(path string, status InspectionStatus) Inspection {
+	return Inspection{
+		SchemaVersion:   SchemaVersion,
+		ReceiptPath:     path,
+		Status:          status,
+		VerifiedTargets: []string{},
+		TrackedTargets:  []string{},
+		AffectedTargets: []AffectedTarget{},
+		Recovery:        []string{},
 		ExternalInspection: ExternalInspection{
 			State:   ExternalInspectionUnavailable,
 			Targets: []ExternalTarget{},
 		},
 	}
-	sort.Strings(insp.VerifiedTargets)
-
-	switch {
-	case status == StatusStale:
-		insp.Recovery = []string{SafeRecoveryCommand}
-	case (receipt.Outcome == OutcomeFailed || receipt.Outcome == OutcomeSkipped) && isExactSafeRecovery(receipt.Recovery):
-		insp.Recovery = []string{SafeRecoveryCommand}
-	case receipt.Outcome != OutcomeFailed && receipt.Outcome != OutcomeSkipped && len(missingTargets) > 0:
-		insp.Recovery = []string{SafeRecoveryCommand}
-	case shouldExposeGlobalRemove(receipt, missingTargets, driftedTargets):
-		insp.Recovery = append([]string{}, receipt.Recovery...)
-	}
-	return insp, nil
 }
 
-// versionWithoutReleasePrefix drops a single leading "v" so a release tag
-// ("v0.7.0") and the bare version a receipt records ("0.7.0") are the same
-// string.
 func versionWithoutReleasePrefix(version string) string {
-	if strings.HasPrefix(version, "v") && len(version) > 1 {
-		return version[1:]
+	if len(version) > 1 {
+		return strings.TrimPrefix(version, "v")
 	}
 	return version
 }
 
+// trackedTargetPaths lists what the receipt tracks: each directory, and for a
+// directory of links each link.
 func trackedTargetPaths(targets []Target) []string {
-	seen := map[string]struct{}{}
 	paths := []string{}
 	for _, target := range targets {
-		if target.Kind == targetKindSymlink {
-			for _, file := range target.Files {
-				candidate := filepath.Clean(filepath.Join(target.Path, filepath.FromSlash(file.Path)))
-				if _, ok := seen[candidate]; !ok {
-					seen[candidate] = struct{}{}
-					paths = append(paths, candidate)
-				}
-			}
+		if target.Kind != targetKindSymlink {
+			paths = append(paths, filepath.Clean(target.Path))
 			continue
 		}
-		candidate := filepath.Clean(target.Path)
-		if _, ok := seen[candidate]; !ok {
-			seen[candidate] = struct{}{}
-			paths = append(paths, candidate)
+		for _, file := range target.Files {
+			paths = append(paths, joinReceiptPath(target.Path, file.Path))
 		}
 	}
 	sort.Strings(paths)
-	return paths
+	return slices.Compact(paths)
 }
 
-func statusFromReceiptOutcomeAndTargets(outcome Outcome, missingTargets, driftedTargets []string) InspectionStatus {
-	if len(missingTargets) > 0 {
-		return StatusMissing
-	}
-	if len(driftedTargets) > 0 {
-		return StatusDrifted
-	}
-	switch outcome {
-	case OutcomeInstalled:
-		return StatusVerified
-	case OutcomeBlocked:
-		return StatusBlocked
-	case OutcomeSkipped:
-		return StatusSkipped
-	case OutcomeFailed:
-		return StatusFailed
-	default:
-		return StatusFailed
-	}
-}
-
-func cloneAffectedTargets(targets []AffectedTarget) []AffectedTarget {
-	cloned := make([]AffectedTarget, len(targets))
-	copy(cloned, targets)
-	sort.Slice(cloned, func(i, j int) bool {
-		return filepath.Clean(cloned[i].Path) < filepath.Clean(cloned[j].Path)
+func sortedByPath(targets []AffectedTarget) []AffectedTarget {
+	sorted := append([]AffectedTarget{}, targets...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return filepath.Clean(sorted[i].Path) < filepath.Clean(sorted[j].Path)
 	})
-	return cloned
+	return sorted
 }
 
-func shouldExposeGlobalRemove(r Receipt, missingTargets, driftedTargets []string) bool {
-	if r.Outcome != OutcomeBlocked || len(missingTargets) > 0 || !isExactGlobalRecovery(r.Recovery) {
+// recoveryFor returns the commands the document may tell the user to run. A
+// command from the receipt is passed on only when it is one that is known.
+func recoveryFor(r Receipt, status InspectionStatus, found targetReport) []string {
+	failedOrSkipped := r.Outcome == OutcomeFailed || r.Outcome == OutcomeSkipped
+	switch {
+	case status == StatusStale,
+		failedOrSkipped && slices.Equal(r.Recovery, []string{SafeRecoveryCommand}),
+		!failedOrSkipped && len(found.missing) > 0:
+		return []string{SafeRecoveryCommand}
+	case mayRemoveGlobally(r, found):
+		return append([]string{}, r.Recovery...)
+	}
+	return []string{}
+}
+
+// mayRemoveGlobally reports whether the global remove command of a blocked
+// receipt is safe to show: every affected path is one the user was told to back
+// up, and the changed targets are exactly the ones the receipt calls drifted.
+func mayRemoveGlobally(r Receipt, found targetReport) bool {
+	globalRemove := []string{"npx --yes skills@" + PinnedSkillsVersion + " remove pi-worker -g -y", SafeRecoveryCommand}
+	if r.Outcome != OutcomeBlocked || len(found.missing) > 0 || !slices.Equal(r.Recovery, globalRemove) {
 		return false
 	}
-
-	targetPaths := map[string]struct{}{}
+	targets := map[string]bool{}
 	for _, target := range r.Targets {
-		targetPaths[filepath.Clean(target.Path)] = struct{}{}
+		targets[filepath.Clean(target.Path)] = true
 	}
-
-	affectedDrifted := map[string]struct{}{}
+	drifted := map[string]bool{}
 	for _, affected := range r.AffectedTargets {
+		clean := filepath.Clean(affected.Path)
 		switch affected.State {
 		case AffectedUnmanaged:
-			if filepath.Base(filepath.Clean(affected.Path)) != "pi-worker" || !hasValidSkillIdentity(affected.Path) || !hasExactPathRecovery(affected) {
+			if filepath.Base(clean) != "pi-worker" || !hasValidSkillIdentity(affected.Path) || !asksToBackUp(affected) {
 				return false
 			}
 		case AffectedDrifted:
-			cleanPath := filepath.Clean(affected.Path)
-			if _, ok := targetPaths[cleanPath]; !ok {
+			if !targets[clean] || !asksToBackUp(affected) {
 				return false
 			}
-			if !hasExactPathRecovery(affected) {
-				return false
-			}
-			affectedDrifted[cleanPath] = struct{}{}
+			drifted[clean] = true
 		default:
 			return false
 		}
 	}
-	if len(affectedDrifted) != len(driftedTargets) {
+	if len(drifted) != len(found.drifted) {
 		return false
 	}
-	for _, drifted := range driftedTargets {
-		if _, ok := affectedDrifted[filepath.Clean(drifted)]; !ok {
-			return false
-		}
-	}
-	return true
+	return !slices.ContainsFunc(found.drifted, func(path string) bool { return !drifted[path] })
 }
 
-func isExactGlobalRecovery(commands []string) bool {
-	return len(commands) == 2 &&
-		commands[0] == "npx --yes skills@"+PinnedSkillsVersion+" remove pi-worker -g -y" &&
-		commands[1] == SafeRecoveryCommand
-}
-
-func isExactSafeRecovery(commands []string) bool {
-	return len(commands) == 1 && commands[0] == SafeRecoveryCommand
-}
-
-func hasExactPathRecovery(affected AffectedTarget) bool {
+func asksToBackUp(affected AffectedTarget) bool {
 	return len(affected.Recovery) > 0 && affected.Recovery[0] == "Inspect and back up "+affected.Path+" before retrying."
 }

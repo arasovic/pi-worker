@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,183 +17,218 @@ const (
 	maxTreeEntries         = 100000
 )
 
-func inspectTargets(targets []Target) ([]string, []string, []string, error) {
-	verified := make([]string, 0, len(targets))
-	missing := []string{}
-	drifted := []string{}
+// targetState is what the disk says about one target.
+type targetState int
 
+const (
+	targetVerified targetState = iota // as the receipt records it
+	targetMissing                     // a recorded file is gone
+	targetDrifted                     // changed, or cannot be checked
+)
+
+// stateOfError is the state of a target after a failed file operation.
+func stateOfError(err error) targetState {
+	if errors.Is(err, fs.ErrNotExist) {
+		return targetMissing
+	}
+	return targetDrifted
+}
+
+// targetReport sorts the target paths of a receipt by their state.
+type targetReport struct {
+	verified, missing, drifted []string
+}
+
+func inspectTargets(targets []Target) targetReport {
+	var report targetReport
 	for _, target := range targets {
-		cleanTarget := filepath.Clean(target.Path)
-		info, err := os.Lstat(cleanTarget)
-		if err != nil {
-			if os.IsNotExist(err) {
-				missing = append(missing, cleanTarget)
-				continue
-			}
-			drifted = append(drifted, cleanTarget)
-			continue
-		}
-		if !info.IsDir() {
-			drifted = append(drifted, cleanTarget)
-			continue
-		}
-		state := inspectTargetFiles(cleanTarget, target)
-		finalInfo, finalErr := os.Lstat(cleanTarget)
-		if finalErr != nil {
-			if os.IsNotExist(finalErr) {
-				state = "missing"
-			} else {
-				state = "drifted"
-			}
-		} else if !finalInfo.IsDir() || !os.SameFile(info, finalInfo) {
-			state = "drifted"
-		}
-		switch state {
-		case "missing":
-			missing = append(missing, cleanTarget)
-		case "drifted":
-			drifted = append(drifted, cleanTarget)
-		case "verified":
-			verified = append(verified, cleanTarget)
+		path := filepath.Clean(target.Path)
+		switch inspectTarget(path, target) {
+		case targetVerified:
+			report.verified = append(report.verified, path)
+		case targetMissing:
+			report.missing = append(report.missing, path)
+		case targetDrifted:
+			report.drifted = append(report.drifted, path)
 		}
 	}
-
-	sort.Strings(verified)
-	sort.Strings(missing)
-	sort.Strings(drifted)
-	return verified, missing, drifted, nil
+	sort.Strings(report.verified)
+	sort.Strings(report.missing)
+	sort.Strings(report.drifted)
+	return report
 }
 
-func inspectTargetFiles(targetRoot string, target Target) string {
-	switch target.Kind {
-	case targetKindSymlink:
-		// A symlink target records the directory containing the links. Its
-		// receipt intentionally does not describe every entry in that directory.
-		for _, file := range target.Files {
-			filePath := joinReceiptPath(targetRoot, file.Path)
-			got, err := inspectSymlink(filePath)
-			if err != nil {
-				return fileStatusFromFilesystemErr(err)
-			}
-			if !strings.EqualFold(got, file.SHA256) {
-				return "drifted"
-			}
-		}
-		return "verified"
-	case targetKindCanonical, targetKindCopy:
-		return inspectExactTree(targetRoot, target.Files)
-	default:
-		return "drifted"
+// status is the verdict of the targets and the recorded outcome.
+func (r targetReport) status(outcome Outcome) InspectionStatus {
+	switch {
+	case len(r.missing) > 0:
+		return StatusMissing
+	case len(r.drifted) > 0:
+		return StatusDrifted
+	case outcome == OutcomeInstalled:
+		return StatusVerified
+	case outcome == OutcomeBlocked:
+		return StatusBlocked
+	case outcome == OutcomeSkipped:
+		return StatusSkipped
 	}
+	return StatusFailed
 }
 
-func inspectExactTree(targetRoot string, files []FileHash) string {
-	expectedFiles := make(map[string]FileHash, len(files))
-	expectedDirs := map[string]struct{}{"": {}}
+// inspectTarget checks the directory at path, and checks again afterwards that
+// the same directory still has the name.
+func inspectTarget(path string, target Target) targetState {
+	before, err := os.Lstat(path)
+	if err != nil {
+		return stateOfError(err)
+	}
+	if !before.IsDir() {
+		return targetDrifted
+	}
+	var state targetState
+	if target.Kind == targetKindSymlink {
+		state = inspectLinks(path, target.Files)
+	} else {
+		state = inspectExactTree(path, target.Files)
+	}
+	after, err := os.Lstat(path)
+	if err != nil {
+		return stateOfError(err)
+	}
+	if !after.IsDir() || !os.SameFile(before, after) {
+		return targetDrifted
+	}
+	return state
+}
+
+// inspectLinks checks the recorded links. The directory may hold other entries,
+// which the receipt does not describe.
+func inspectLinks(root string, files []FileHash) targetState {
 	for _, file := range files {
-		expectedFiles[file.Path] = file
+		destination, err := os.Readlink(joinReceiptPath(root, file.Path))
+		if err != nil {
+			return stateOfError(err)
+		}
+		sum := sha256.Sum256([]byte(destination))
+		if !strings.EqualFold(hex.EncodeToString(sum[:]), file.SHA256) {
+			return targetDrifted
+		}
+	}
+	return targetVerified
+}
+
+// exactTree walks a directory that must hold the recorded files and nothing
+// else.
+type exactTree struct {
+	files   map[string]string // slash path to SHA-256
+	dirs    map[string]bool
+	seen    map[string]bool
+	entries int
+}
+
+func inspectExactTree(root string, files []FileHash) targetState {
+	tree := exactTree{
+		files: make(map[string]string, len(files)),
+		dirs:  map[string]bool{},
+		seen:  make(map[string]bool, len(files)),
+	}
+	for _, file := range files {
+		tree.files[file.Path] = file.SHA256
 		parts := strings.Split(file.Path, "/")
 		for i := 1; i < len(parts); i++ {
-			expectedDirs[strings.Join(parts[:i], "/")] = struct{}{}
+			tree.dirs[strings.Join(parts[:i], "/")] = true
 		}
 	}
-
-	seenFiles := make(map[string]struct{}, len(files))
-	entryCount := 0
-	status := walkExactDirectory(targetRoot, "", expectedFiles, expectedDirs, seenFiles, &entryCount)
-	if status != "verified" {
-		return status
+	if state := tree.walk(root, ""); state != targetVerified {
+		return state
 	}
-	if len(seenFiles) != len(expectedFiles) {
-		return "missing"
+	if len(tree.seen) != len(tree.files) {
+		return targetMissing
 	}
-	return "verified"
+	return targetVerified
 }
 
-func walkExactDirectory(dirPath, relativeDir string, expectedFiles map[string]FileHash, expectedDirs, seenFiles map[string]struct{}, entryCount *int) string {
-	before, err := os.Lstat(dirPath)
+// walk checks the entries of the directory at path, whose slash path below the
+// root is relative. It follows no link, and the name must hold the same
+// directory before, during and after the read.
+func (t *exactTree) walk(path, relative string) targetState {
+	before, err := os.Lstat(path)
 	if err != nil {
-		return fileStatusFromFilesystemErr(err)
+		return stateOfError(err)
 	}
-	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
-		return "drifted"
+	if !before.IsDir() {
+		return targetDrifted
 	}
-
-	dir, err := openNoFollow(dirPath)
+	dir, err := openNoFollow(path)
 	if err != nil {
-		return "drifted"
+		return targetDrifted
 	}
 	defer dir.Close()
 	opened, err := dir.Stat()
-	if err != nil || !opened.IsDir() || opened.Mode()&os.ModeSymlink != 0 || !os.SameFile(before, opened) {
-		return "drifted"
+	if err != nil || !opened.IsDir() || !os.SameFile(before, opened) {
+		return targetDrifted
 	}
 
 	for {
 		entries, readErr := dir.Readdir(directoryReadBatchSize)
 		for _, entry := range entries {
-			(*entryCount)++
-			if *entryCount > maxTreeEntries {
-				return "drifted"
-			}
-
 			name := entry.Name()
-			relativePath := name
-			if relativeDir != "" {
-				relativePath = relativeDir + "/" + name
+			if relative != "" {
+				name = relative + "/" + name
 			}
-			childPath := filepath.Join(dirPath, name)
-			child, lstatErr := os.Lstat(childPath)
-			if lstatErr != nil {
-				return fileStatusFromFilesystemErr(lstatErr)
+			if state := t.check(filepath.Join(path, entry.Name()), name); state != targetVerified {
+				return state
 			}
-			if child.Mode()&os.ModeSymlink != 0 {
-				return "drifted"
-			}
-			if child.IsDir() {
-				if _, ok := expectedDirs[relativePath]; !ok {
-					return "drifted"
-				}
-				if status := walkExactDirectory(childPath, relativePath, expectedFiles, expectedDirs, seenFiles, entryCount); status != "verified" {
-					return status
-				}
-				continue
-			}
-			if !child.Mode().IsRegular() {
-				return "drifted"
-			}
-			expected, ok := expectedFiles[relativePath]
-			if !ok {
-				return "drifted"
-			}
-			got, hashErr := inspectRegular(childPath)
-			if hashErr != nil {
-				return "drifted"
-			}
-			if !strings.EqualFold(got, expected.SHA256) {
-				return "drifted"
-			}
-			seenFiles[relativePath] = struct{}{}
 		}
 		if readErr == io.EOF {
 			break
 		}
 		if readErr != nil {
-			return "drifted"
+			return targetDrifted
 		}
 	}
 
-	after, err := os.Lstat(dirPath)
+	after, err := os.Lstat(path)
 	if err != nil {
-		return fileStatusFromFilesystemErr(err)
+		return stateOfError(err)
 	}
-	if !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(before, after) {
-		return "drifted"
+	if !after.IsDir() || !os.SameFile(before, after) {
+		return targetDrifted
 	}
-	return "verified"
+	return targetVerified
 }
 
-func inspectRegular(path string) (sum string, err error) {
+// check checks one entry of the tree.
+func (t *exactTree) check(path, relative string) targetState {
+	t.entries++
+	if t.entries > maxTreeEntries {
+		return targetDrifted
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return stateOfError(err)
+	}
+	if info.IsDir() {
+		if !t.dirs[relative] {
+			return targetDrifted
+		}
+		return t.walk(path, relative)
+	}
+	want, recorded := t.files[relative]
+	if !info.Mode().IsRegular() || !recorded {
+		return targetDrifted
+	}
+	got, err := hashRegularFile(path)
+	if err != nil || !strings.EqualFold(got, want) {
+		return targetDrifted
+	}
+	t.seen[relative] = true
+	return targetVerified
+}
+
+// hashRegularFile returns the SHA-256 of the file at path. It fails when the
+// name changes hands while the file is read.
+func hashRegularFile(path string) (sum string, err error) {
 	before, err := os.Lstat(path)
 	if err != nil {
 		return "", err
@@ -200,18 +236,15 @@ func inspectRegular(path string) (sum string, err error) {
 	if !before.Mode().IsRegular() {
 		return "", errors.New("managed path is not a regular file")
 	}
-
 	f, err := openNoFollow(path)
 	if err != nil {
 		return "", err
 	}
 	defer func() {
 		if closeErr := f.Close(); err == nil && closeErr != nil {
-			sum = ""
-			err = closeErr
+			sum, err = "", closeErr
 		}
 	}()
-
 	opened, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -219,12 +252,10 @@ func inspectRegular(path string) (sum string, err error) {
 	if !os.SameFile(before, opened) {
 		return "", errors.New("managed file changed before hashing")
 	}
-
 	hasher := sha256.New()
 	if _, err := io.Copy(hasher, f); err != nil {
 		return "", err
 	}
-
 	after, err := os.Lstat(path)
 	if err != nil {
 		return "", err
@@ -235,26 +266,7 @@ func inspectRegular(path string) (sum string, err error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-func inspectSymlink(path string) (string, error) {
-	dest, err := os.Readlink(path)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(dest))
-	return hex.EncodeToString(sum[:]), nil
-}
-
-func fileStatusFromFilesystemErr(err error) string {
-	if os.IsNotExist(err) {
-		return "missing"
-	}
-	if strings.Contains(err.Error(), "is a directory") {
-		return "drifted"
-	}
-	return "drifted"
-}
-
+// joinReceiptPath joins a slash-separated path of the receipt to root.
 func joinReceiptPath(root, filePath string) string {
-	parts := append([]string{root}, strings.Split(filePath, "/")...)
-	return filepath.Join(parts...)
+	return filepath.Join(root, filepath.FromSlash(filePath))
 }

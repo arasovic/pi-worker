@@ -8,61 +8,59 @@ import (
 	"strings"
 )
 
-const IdentityFile = "PI_WORKER_IDENTITY"
+// IdentityFile is the marker file of an installed pi-worker skill, and
+// IdentityContent is what it holds.
+const (
+	IdentityFile    = "PI_WORKER_IDENTITY"
+	IdentityContent = "pi-worker-skill/v1\n"
+)
 
-const IdentityContent = "pi-worker-skill/v1\n"
+const skillFile = "SKILL.md"
 
-func hasValidSkillIdentity(targetPath string) bool {
-	root, err := os.Lstat(targetPath)
-	if err != nil || !root.IsDir() || root.Mode()&os.ModeSymlink != 0 {
+// hasValidSkillIdentity reports whether the directory at path holds this skill:
+// the marker file and a skill file that names pi-worker.
+func hasValidSkillIdentity(path string) bool {
+	before, err := os.Lstat(path)
+	if err != nil || !before.IsDir() {
 		return false
 	}
-
-	identity, err := readBoundedRegularFile(filepath.Join(targetPath, IdentityFile), int64(len(IdentityContent)))
+	identity, err := readStableRegularFile(filepath.Join(path, IdentityFile), int64(len(IdentityContent)))
 	if err != nil || string(identity) != IdentityContent {
 		return false
 	}
-
-	skill, err := readBoundedRegularFile(filepath.Join(targetPath, "SKILL.md"), maxReceiptBytes)
-	if err != nil {
+	skill, err := readStableRegularFile(filepath.Join(path, skillFile), maxReceiptBytes)
+	if err != nil || !hasPiWorkerFrontMatter(skill) {
 		return false
 	}
-	if !hasPiWorkerFrontMatter(skill) {
-		return false
-	}
-	after, err := os.Lstat(targetPath)
-	return err == nil && after.IsDir() && after.Mode()&os.ModeSymlink == 0 && os.SameFile(root, after)
+	after, err := os.Lstat(path)
+	return err == nil && after.IsDir() && os.SameFile(before, after)
 }
 
+// hasPiWorkerFrontMatter accepts a closed front matter block of "key: value"
+// lines that names pi-worker exactly once. It is stricter than YAML on purpose.
 func hasPiWorkerFrontMatter(data []byte) bool {
 	lines := strings.Split(string(data), "\n")
-	if len(lines) == 0 || strings.TrimSuffix(lines[0], "\r") != "---" {
+	if strings.TrimSuffix(lines[0], "\r") != "---" {
 		return false
 	}
-
-	nameCount := 0
-	for _, rawLine := range lines[1:] {
-		line := strings.TrimSuffix(rawLine, "\r")
+	names := 0
+	for _, line := range lines[1:] {
+		line = strings.TrimSuffix(line, "\r")
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "---" {
-			return nameCount == 1
+			return names == 1
 		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-
-		separator := strings.IndexByte(line, ':')
-		if separator < 0 {
-			return false
-		}
-		key := strings.TrimSpace(line[:separator])
-		value := strings.TrimSpace(line[separator+1:])
-		if !isFrontMatterKey(key) || value == "" {
+		key, value, found := strings.Cut(line, ":")
+		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
+		if !found || !isFrontMatterKey(key) || value == "" {
 			return false
 		}
 		if key == "name" {
-			nameCount++
-			if nameCount != 1 || !frontMatterValueIsPiWorker(value) {
+			names++
+			if names != 1 || unquote(value) != "pi-worker" {
 				return false
 			}
 		}
@@ -71,58 +69,50 @@ func hasPiWorkerFrontMatter(data []byte) bool {
 }
 
 func isFrontMatterKey(key string) bool {
-	if key == "" {
-		return false
-	}
 	for i, r := range key {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (i > 0 && r >= '0' && r <= '9') || r == '_' || r == '-' {
-			continue
+		letter := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+		digit := i > 0 && r >= '0' && r <= '9'
+		if !letter && !digit && r != '_' && r != '-' {
+			return false
 		}
-		return false
 	}
-	return true
+	return key != ""
 }
 
-func frontMatterValueIsPiWorker(value string) bool {
-	if len(value) >= 2 && ((value[0] == '"' && value[len(value)-1] == '"') ||
-		(value[0] == '\'' && value[len(value)-1] == '\'')) {
-		value = value[1 : len(value)-1]
+// unquote removes one pair of matching quotes.
+func unquote(value string) string {
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
+		return value[1 : len(value)-1]
 	}
-	return value == "pi-worker"
+	return value
 }
 
+// hasVerifiedReceiptEvidence reports whether an installed receipt can prove
+// anything: exactly one canonical target that holds this skill, with the marker
+// and the skill file among its recorded files.
 func hasVerifiedReceiptEvidence(r Receipt) bool {
-	if r.Outcome != OutcomeInstalled {
-		return false
-	}
-	canonicalTargets := []Target{}
+	var canonical []Target
 	for _, target := range r.Targets {
 		if target.Kind == targetKindCanonical {
-			canonicalTargets = append(canonicalTargets, target)
+			canonical = append(canonical, target)
 		}
 	}
-	if len(canonicalTargets) != 1 {
+	if len(canonical) != 1 || !hasValidSkillIdentity(canonical[0].Path) {
 		return false
 	}
-	target := canonicalTargets[0]
-	if !hasValidSkillIdentity(target.Path) {
-		return false
-	}
-
-	identityHash := sha256.Sum256([]byte(IdentityContent))
-	wantIdentityHash := hex.EncodeToString(identityHash[:])
-	recordedIdentity := false
-	recordedSkill := false
-	for _, file := range target.Files {
+	sum := sha256.Sum256([]byte(IdentityContent))
+	identityHash := hex.EncodeToString(sum[:])
+	marker, skill := false, false
+	for _, file := range canonical[0].Files {
 		switch filepath.Clean(file.Path) {
 		case IdentityFile:
-			if !strings.EqualFold(file.SHA256, wantIdentityHash) {
+			if !strings.EqualFold(file.SHA256, identityHash) {
 				return false
 			}
-			recordedIdentity = true
-		case "SKILL.md":
-			recordedSkill = true
+			marker = true
+		case skillFile:
+			skill = true
 		}
 	}
-	return recordedIdentity && recordedSkill
+	return marker && skill
 }

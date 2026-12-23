@@ -6,7 +6,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/config"
 )
 
-// UserReceiptPath returns the default location of the skill-install receipt.
+// UserReceiptPath returns where the installer writes the receipt.
 func UserReceiptPath() (string, error) {
 	userDir, err := config.UserDir()
 	if err != nil {
