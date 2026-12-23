@@ -12,13 +12,13 @@ import (
 	"io"
 )
 
-// MaxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
+// maxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
 // final-text frames can exceed 1 MiB during long reviews; 8 MiB keeps those
 // workflows usable while retaining a fixed per-worker memory ceiling.
-const MaxFrameBytes = 8 << 20
+const maxFrameBytes = 8 << 20
 
-// ErrFrameTooLarge reports a JSONL record that exceeds the configured bound.
-var ErrFrameTooLarge = errors.New("frame exceeds maximum record size")
+// errFrameTooLarge reports a JSONL record that exceeds the configured bound.
+var errFrameTooLarge = errors.New("frame exceeds maximum record size")
 
 // errEmptyFrame marks a parsed but empty JSONL record. It keeps empty frames
 // as protocol violations instead of transport EOF.
@@ -58,16 +58,6 @@ func newProtocolError(format string, args ...any) error {
 	return &ProtocolError{Message: fmt.Sprintf(format, args...)}
 }
 
-// ModelUnavailableError reports that the requested exact provider/model
-// selector is not present in the available-model catalog.
-type ModelUnavailableError struct {
-	Model string
-}
-
-func (e *ModelUnavailableError) Error() string {
-	return fmt.Sprintf("model not available: %s", e.Model)
-}
-
 // ReadinessError reports that Pi or its provider/auth state rejected the
 // worker before or during model activation.
 type ReadinessError struct {
@@ -84,7 +74,7 @@ type TaskError struct {
 
 func (e *TaskError) Error() string { return "task failed: " + e.Message }
 
-// Outbound RPC request types. Client.send writes these nine and no other, so
+// Outbound RPC request types. rpcClient.send writes these nine and no other, so
 // direct RPC bash is out of reach.
 const (
 	requestGetAvailableModels         = "get_available_models"
@@ -126,8 +116,8 @@ type ModelProjection struct {
 	ID       string `json:"id"`
 }
 
-// Event is a frame from Pi that is not a response. Raw is the whole frame.
-type Event struct {
+// rpcEvent is a frame from Pi that is not a response. Raw is the whole frame.
+type rpcEvent struct {
 	Type string
 	Raw  json.RawMessage
 }
@@ -141,27 +131,27 @@ type wireResponse struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// FrameReader reads LF-delimited JSONL records of bounded size. A trailing CR
+// frameReader reads LF-delimited JSONL records of bounded size. A trailing CR
 // is dropped.
-type FrameReader struct {
+type frameReader struct {
 	br  *bufio.Reader
 	max int
 }
 
-func NewFrameReader(r io.Reader, max int) *FrameReader {
-	return &FrameReader{br: bufio.NewReader(r), max: max}
+func newFrameReader(r io.Reader, max int) *frameReader {
+	return &frameReader{br: bufio.NewReader(r), max: max}
 }
 
 // ReadFrame returns the next record without its terminating LF. It returns
-// io.EOF at a clean or truncated end of stream and ErrFrameTooLarge for a
+// io.EOF at a clean or truncated end of stream and errFrameTooLarge for a
 // record that exceeds the configured bound.
-func (r *FrameReader) ReadFrame() ([]byte, error) {
+func (r *frameReader) ReadFrame() ([]byte, error) {
 	var record []byte
 	for {
 		chunk, err := r.br.ReadSlice('\n')
 		record = append(record, chunk...)
 		if len(record) > r.max {
-			return nil, ErrFrameTooLarge
+			return nil, errFrameTooLarge
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -179,17 +169,17 @@ func (r *FrameReader) ReadFrame() ([]byte, error) {
 	return record, nil
 }
 
-// FrameWriter writes LF-delimited JSONL records.
-type FrameWriter struct {
+// frameWriter writes LF-delimited JSONL records.
+type frameWriter struct {
 	bw *bufio.Writer
 }
 
-func NewFrameWriter(w io.Writer) *FrameWriter {
-	return &FrameWriter{bw: bufio.NewWriter(w)}
+func newFrameWriter(w io.Writer) *frameWriter {
+	return &frameWriter{bw: bufio.NewWriter(w)}
 }
 
 // WriteFrame marshals v as one JSONL record and flushes it.
-func (w *FrameWriter) WriteFrame(v any) error {
+func (w *frameWriter) WriteFrame(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("encode frame: %w", err)

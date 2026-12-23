@@ -10,11 +10,11 @@ import (
 // messageUpdateRaw builds one message_update event frame carrying the
 // given verbatim frame body. Tests pass their own expected strings as
 // literals and never read them back out of this helper.
-func messageUpdateRaw(raw string) Event {
-	return Event{Type: "message_update", Raw: json.RawMessage(raw)}
+func messageUpdateRaw(raw string) rpcEvent {
+	return rpcEvent{Type: "message_update", Raw: json.RawMessage(raw)}
 }
 
-func textDeltaEvent(delta string) Event {
+func textDeltaEvent(delta string) rpcEvent {
 	frame := struct {
 		Type                  string `json:"type"`
 		AssistantMessageEvent struct {
@@ -43,17 +43,17 @@ func TestTranscriptAccumulatorGrowsSmallDeltasLazily(t *testing.T) {
 	if err := a.OnEvent(textDeltaEvent("x")); err != nil {
 		t.Fatalf("text delta = %v", err)
 	}
-	if len(a.storage) > MaxFrameBytes || cap(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage len/cap = %d/%d, exceeds %d-byte ceiling", len(a.storage), cap(a.storage), MaxFrameBytes)
+	if len(a.storage) > maxFrameBytes || cap(a.storage) > maxFrameBytes {
+		t.Fatalf("storage len/cap = %d/%d, exceeds %d-byte ceiling", len(a.storage), cap(a.storage), maxFrameBytes)
 	}
-	if cap(a.storage) >= MaxFrameBytes/1024 {
-		t.Fatalf("initial storage capacity = %d, want far below %d", cap(a.storage), MaxFrameBytes)
+	if cap(a.storage) >= maxFrameBytes/1024 {
+		t.Fatalf("initial storage capacity = %d, want far below %d", cap(a.storage), maxFrameBytes)
 	}
 }
 
 func TestTranscriptAccumulatorPreservesViewsAcrossGrowth(t *testing.T) {
 	a := &transcriptAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		textDeltaEvent("old"),
 	} {
@@ -62,7 +62,7 @@ func TestTranscriptAccumulatorPreservesViewsAcrossGrowth(t *testing.T) {
 		}
 	}
 	initialCap := cap(a.storage)
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		textDeltaEvent("new"),
 		textDeltaEvent("!"),
@@ -77,8 +77,8 @@ func TestTranscriptAccumulatorPreservesViewsAcrossGrowth(t *testing.T) {
 	if got := string(a.text); got != "new!" {
 		t.Fatalf("text = %q, want %q after growth", got, "new!")
 	}
-	if len(a.storage) > MaxFrameBytes || cap(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage len/cap = %d/%d, exceeds %d-byte ceiling", len(a.storage), cap(a.storage), MaxFrameBytes)
+	if len(a.storage) > maxFrameBytes || cap(a.storage) > maxFrameBytes {
+		t.Fatalf("storage len/cap = %d/%d, exceeds %d-byte ceiling", len(a.storage), cap(a.storage), maxFrameBytes)
 	}
 	if cap(a.storage) <= initialCap {
 		t.Fatalf("storage capacity = %d, want growth beyond initial capacity %d", cap(a.storage), initialCap)
@@ -89,7 +89,7 @@ func TestTranscriptAccumulatorPreservesViewsAcrossGrowth(t *testing.T) {
 }
 
 func TestTranscriptAccumulatorMaintainsUTF8Budget(t *testing.T) {
-	// Every delta is a legal, much-smaller-than-MaxFrameBytes frame. The
+	// Every delta is a legal, much-smaller-than-maxFrameBytes frame. The
 	// first message fills half the aggregate budget, then a newer message
 	// exceeds the remaining half. The newer message is the useful salvage,
 	// so its bytes evict the older message's prefix rather than stopping.
@@ -101,7 +101,7 @@ func TestTranscriptAccumulatorMaintainsUTF8Budget(t *testing.T) {
 	if err := a.OnEvent(event("message_start")); err != nil {
 		t.Fatalf("first message_start = %v", err)
 	}
-	for i := 0; i < MaxFrameBytes/(2*len(chunk)); i++ {
+	for i := 0; i < maxFrameBytes/(2*len(chunk)); i++ {
 		if err := a.OnEvent(textDeltaEvent(chunk)); err != nil {
 			t.Fatalf("first delta %d = %v", i, err)
 		}
@@ -109,17 +109,17 @@ func TestTranscriptAccumulatorMaintainsUTF8Budget(t *testing.T) {
 	if err := a.OnEvent(event("message_start")); err != nil {
 		t.Fatalf("second message_start = %v", err)
 	}
-	for i := 0; i < MaxFrameBytes/len(chunk)/2+1; i++ {
+	for i := 0; i < maxFrameBytes/len(chunk)/2+1; i++ {
 		if err := a.OnEvent(textDeltaEvent(chunk)); err != nil {
 			t.Fatalf("second delta %d = %v", i, err)
 		}
 	}
 
-	if len(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage length = %d, exceeds shared ceiling %d", len(a.storage), MaxFrameBytes)
+	if len(a.storage) > maxFrameBytes {
+		t.Fatalf("storage length = %d, exceeds shared ceiling %d", len(a.storage), maxFrameBytes)
 	}
-	if cap(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage capacity = %d, exceeds shared ceiling %d", cap(a.storage), MaxFrameBytes)
+	if cap(a.storage) > maxFrameBytes {
+		t.Fatalf("storage capacity = %d, exceeds shared ceiling %d", cap(a.storage), maxFrameBytes)
 	}
 	if len(a.text) == 0 || len(a.mostRecent) == 0 {
 		t.Fatalf("retained buffers = text %d, mostRecent %d; want both populated", len(a.text), len(a.mostRecent))
@@ -127,7 +127,7 @@ func TestTranscriptAccumulatorMaintainsUTF8Budget(t *testing.T) {
 	if !utf8.Valid(a.text) || !utf8.Valid(a.mostRecent) || !utf8.ValidString(a.snapshot()) {
 		t.Fatal("retained transcript is not valid UTF-8")
 	}
-	wantSecond := strings.Repeat(chunk, MaxFrameBytes/len(chunk)/2+1)
+	wantSecond := strings.Repeat(chunk, maxFrameBytes/len(chunk)/2+1)
 	if got := a.snapshot(); got != wantSecond {
 		t.Fatalf("snapshot retained %d bytes, want the complete newer message of %d bytes", len(got), len(wantSecond))
 	}
@@ -142,19 +142,19 @@ func TestTranscriptAccumulatorEvictsOldestTextWhenCurrentExceedsBudget(t *testin
 	if err := a.OnEvent(event("message_start")); err != nil {
 		t.Fatalf("message_start = %v", err)
 	}
-	for i := 0; i < MaxFrameBytes/len(chunk)+1; i++ {
+	for i := 0; i < maxFrameBytes/len(chunk)+1; i++ {
 		if err := a.OnEvent(textDeltaEvent(chunk)); err != nil {
 			t.Fatalf("delta %d = %v", i, err)
 		}
 	}
-	if len(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage length = %d, exceeds shared ceiling %d", len(a.storage), MaxFrameBytes)
+	if len(a.storage) > maxFrameBytes {
+		t.Fatalf("storage length = %d, exceeds shared ceiling %d", len(a.storage), maxFrameBytes)
 	}
-	if cap(a.storage) > MaxFrameBytes {
-		t.Fatalf("storage capacity = %d, exceeds shared ceiling %d", cap(a.storage), MaxFrameBytes)
+	if cap(a.storage) > maxFrameBytes {
+		t.Fatalf("storage capacity = %d, exceeds shared ceiling %d", cap(a.storage), maxFrameBytes)
 	}
-	if got := len(a.snapshot()); got != MaxFrameBytes-2 {
-		t.Fatalf("snapshot = %d bytes, want the largest valid UTF-8 suffix %d", got, MaxFrameBytes-2)
+	if got := len(a.snapshot()); got != maxFrameBytes-2 {
+		t.Fatalf("snapshot = %d bytes, want the largest valid UTF-8 suffix %d", got, maxFrameBytes-2)
 	}
 	if !utf8.ValidString(a.snapshot()) {
 		t.Fatal("evicted snapshot is not valid UTF-8")
@@ -169,7 +169,7 @@ func TestTranscriptAccumulatorKeepsEarlierTextAcrossToolCallMessage(t *testing.T
 	// and the assistant text the model already wrote must survive that
 	// message's message_start.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"first part"}}`),
 		event("message_start"),
@@ -190,7 +190,7 @@ func TestTranscriptAccumulatorNewerTextWinsOverRememberedText(t *testing.T) {
 	// the remembered earlier text, because the in-flight message's text
 	// is what the model is producing right now.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"first part"}}`),
 		event("message_start"),
@@ -212,7 +212,7 @@ func TestTranscriptAccumulatorEmptyInFlightFallsBackToRememberedText(t *testing.
 	// An in-flight message that has produced no text yet after a message
 	// that had text: the earlier text is returned, not the empty buffer.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"first part"}}`),
 		event("message_start"),
@@ -233,7 +233,7 @@ func TestTranscriptAccumulatorDeltasConcatenateInOrder(t *testing.T) {
 	// of the message text: the snapshot is their concatenation, in the
 	// order the frames arrived.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"Hello"}}`),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":", "}}`),
@@ -255,7 +255,7 @@ func TestTranscriptAccumulatorMessageStartMakesNewerTextWin(t *testing.T) {
 	// over remembered text. The shared aggregate still retains the older
 	// message for the recent-tail policy, subject to the byte budget.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"first message"}}`),
 		event("message_start"),
@@ -276,7 +276,7 @@ func TestTranscriptAccumulatorNonTextSubtypesContributeNothing(t *testing.T) {
 	// be accumulated: reasoning is not the answer, and tool-call payloads
 	// are not assistant text. The text frames around them still land.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hidden reasoning"}}`),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"toolcall_delta","delta":"tool payload"}}`),
@@ -295,12 +295,12 @@ func TestTranscriptAccumulatorNonTextSubtypesContributeNothing(t *testing.T) {
 
 func TestTranscriptAccumulatorMalformedFramesContributeNothing(t *testing.T) {
 	// A malformed, missing, null, or unparseable assistantMessageEvent
-	// contributes nothing and returns no error: per the EventHandler
+	// contributes nothing and returns no error: per the eventHandler
 	// contract an error is a protocol violation that fails the whole
 	// client, so a salvage feature must never fail a run that otherwise
 	// worked. The missing-type frame also pins the exact-match rule: a
 	// frame carrying a delta without the text_delta type is not text.
-	malformed := []Event{
+	malformed := []rpcEvent{
 		messageUpdateRaw(`{"type":"message_update"}`),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":null}`),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta"}}`),
@@ -312,7 +312,7 @@ func TestTranscriptAccumulatorMalformedFramesContributeNothing(t *testing.T) {
 		messageUpdateRaw(`not json`),
 	}
 	a := &transcriptAccumulator{}
-	stream := []Event{event("message_start")}
+	stream := []rpcEvent{event("message_start")}
 	stream = append(stream, malformed...)
 	for i, ev := range stream {
 		if err := a.OnEvent(ev); err != nil {
@@ -325,7 +325,7 @@ func TestTranscriptAccumulatorMalformedFramesContributeNothing(t *testing.T) {
 
 	// A valid message after the malformed frames is still accumulated in
 	// full: a skipped frame must not poison the message.
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"valid"}}`),
 	} {
@@ -343,7 +343,7 @@ func TestTranscriptAccumulatorMessageEndKeepsText(t *testing.T) {
 	// latest text: message_end must not clear the buffer, or a run killed
 	// after the message finished would report nothing.
 	a := &transcriptAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"finished"}}`),
 		event("message_end"),
@@ -372,7 +372,7 @@ func TestTranscriptAssistantErrorStateFollowsAssistantBoundaries(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			a := &transcriptAccumulator{}
-			stream := []Event{
+			stream := []rpcEvent{
 				{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)},
 				{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"error"}}`)},
 				{Type: "agent_end", Raw: json.RawMessage(`{"type":"agent_end","willRetry":true}`)},
@@ -386,19 +386,19 @@ func TestTranscriptAssistantErrorStateFollowsAssistantBoundaries(t *testing.T) {
 			if !a.assistantError() {
 				t.Fatal("user message_start cleared the prior assistant error")
 			}
-			if err := a.OnEvent(Event{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"toolResult"}}`)}); err != nil {
+			if err := a.OnEvent(rpcEvent{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"toolResult"}}`)}); err != nil {
 				t.Fatalf("tool-result message_start = %v, want nil", err)
 			}
 			if !a.assistantError() {
 				t.Fatal("tool-result message_start cleared the prior assistant error")
 			}
-			if err := a.OnEvent(Event{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)}); err != nil {
+			if err := a.OnEvent(rpcEvent{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)}); err != nil {
 				t.Fatalf("retry assistant message_start = %v, want nil", err)
 			}
 			if a.assistantError() {
 				t.Fatal("new assistant message_start did not clear the prior error")
 			}
-			if err := a.OnEvent(Event{Type: "message_end", Raw: json.RawMessage(test.messageEnd)}); err != nil {
+			if err := a.OnEvent(rpcEvent{Type: "message_end", Raw: json.RawMessage(test.messageEnd)}); err != nil {
 				t.Fatalf("retry message_end = %v, want nil", err)
 			}
 			if a.assistantError() {
@@ -447,7 +447,7 @@ func TestTranscriptLatestAssistantWithoutTextTracksMessageEndContent(t *testing.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			a := &transcriptAccumulator{}
-			ev := Event{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":` + test.message + `}`)}
+			ev := rpcEvent{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":` + test.message + `}`)}
 			if err := a.OnEvent(ev); err != nil {
 				t.Fatalf("message_end = %v, want nil", err)
 			}
@@ -460,7 +460,7 @@ func TestTranscriptLatestAssistantWithoutTextTracksMessageEndContent(t *testing.
 
 func TestTranscriptAssistantMessageStartResetsWithoutTextState(t *testing.T) {
 	a := &transcriptAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"..."}],"stopReason":"length"}}`)},
 		{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)},
 	} {
@@ -479,7 +479,7 @@ func TestTranscriptAccumulatorTextDeltaCountCountsNonEmptyDeltas(t *testing.T) {
 	// deltas, thinking deltas, tool-call deltas, and malformed frames
 	// contribute nothing.
 	a := &transcriptAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		textDeltaEvent(""),
 		messageUpdateRaw(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":""}}`),
@@ -505,7 +505,7 @@ func TestTranscriptAssistantErrorMessageFollowsTheLatestErrorStop(t *testing.T) 
 	// is the error stop, replaced when a newer error stop carries its own
 	// text, and cleared when a newer assistant message supersedes the error.
 	a := &transcriptAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		{Type: "message_start", Raw: json.RawMessage(`{"type":"message_start","message":{"role":"assistant"}}`)},
 		{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"first upstream failure"}}`)},
 	} {
@@ -516,13 +516,13 @@ func TestTranscriptAssistantErrorMessageFollowsTheLatestErrorStop(t *testing.T) 
 	if got := a.assistantErrorMessage(); got != "first upstream failure" {
 		t.Fatalf("assistantErrorMessage = %q, want the first error stop's text", got)
 	}
-	if err := a.OnEvent(Event{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"error"}}`)}); err != nil {
+	if err := a.OnEvent(rpcEvent{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"error"}}`)}); err != nil {
 		t.Fatalf("second error stop = %v, want nil", err)
 	}
 	if got := a.assistantErrorMessage(); got != "" {
 		t.Fatalf("assistantErrorMessage = %q, want empty after an error stop without text", got)
 	}
-	if err := a.OnEvent(Event{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}`)}); err != nil {
+	if err := a.OnEvent(rpcEvent{Type: "message_end", Raw: json.RawMessage(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop"}}`)}); err != nil {
 		t.Fatalf("clean stop = %v, want nil", err)
 	}
 	if got := a.assistantErrorMessage(); got != "" {

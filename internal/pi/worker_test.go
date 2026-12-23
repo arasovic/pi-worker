@@ -710,13 +710,13 @@ func TestWorkerRetriesAllAttemptsFail(t *testing.T) {
 }
 
 func TestWorkerReturnsOriginalConstructionErrorOnFinalRetry(t *testing.T) {
-	// NewProcess can fail before any child starts. The worker may retry that
+	// newWorkerProcess can fail before any child starts. The worker may retry that
 	// construction failure, but the final attempt must preserve the exact
 	// original error text and still classify the result as unavailable.
 	workspace := t.TempDir()
 	badTmpDir := filepath.Join(t.TempDir(), "missing-tmp")
 	t.Setenv("TMPDIR", badTmpDir)
-	_, wantErr := NewProcess(fakePiBin, workspace)
+	_, wantErr := newWorkerProcess(fakePiBin, workspace)
 	if wantErr == nil {
 		t.Fatal("NewProcess unexpectedly succeeded with a missing TMPDIR")
 	}
@@ -1637,7 +1637,7 @@ func TestWorkerDoesNotContinueWhenContextCancelledAtErrorStop(t *testing.T) {
 func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	// These are many individually legal text_delta frames, not one oversized
 	// frame. The older assistant message and the newer in-flight message share
-	// one MaxFrameBytes budget: once the aggregate crosses it, eviction drops
+	// one maxFrameBytes budget: once the aggregate crosses it, eviction drops
 	// the older retained text before the newer message's own prefix, and the
 	// result seam must still return the newest ~budget bytes as bounded valid
 	// UTF-8 rather than stopping or unbounded text.
@@ -1651,8 +1651,8 @@ func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	// this test blow past a tight deadline under -race on a loaded runner.
 	chunk := strings.Repeat("界", 16384) // exactly 48 KiB of UTF-8
 	firstDeltas := 2
-	currentDeltas := MaxFrameBytes/len(chunk) + 1
-	want := strings.Repeat("界", (MaxFrameBytes-2)/utf8.RuneLen('界'))
+	currentDeltas := maxFrameBytes/len(chunk) + 1
+	want := strings.Repeat("界", (maxFrameBytes-2)/utf8.RuneLen('界'))
 	promptSteps := []script.Step{
 		{Response: &script.Response{Success: true}},
 		{Event: json.RawMessage(`{"type":"message_start","message":{"role":"assistant","content":[]}}`)},
@@ -1710,16 +1710,16 @@ func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	if result.PartialExplanation != want {
 		t.Fatal("partialExplanation did not preserve the most recent UTF-8 suffix")
 	}
-	if len(result.PartialExplanation) > MaxFrameBytes || !utf8.ValidString(result.PartialExplanation) {
-		t.Fatalf("partialExplanation violates the %d-byte UTF-8 bound", MaxFrameBytes)
+	if len(result.PartialExplanation) > maxFrameBytes || !utf8.ValidString(result.PartialExplanation) {
+		t.Fatalf("partialExplanation violates the %d-byte UTF-8 bound", maxFrameBytes)
 	}
 }
 
 // halfReserveWorker keeps half of the parent deadline for the wrap-up. The
 // default tenth is small enough for scheduler jitter under -race to eat it
 // before the wrap-up prompt is sent.
-func halfReserveWorker() *DefaultWorker {
-	return &DefaultWorker{executable: fakePiBin, reserveFraction: 2}
+func halfReserveWorker() *defaultWorker {
+	return &defaultWorker{executable: fakePiBin, reserveFraction: 2}
 }
 
 // TestWorkerSpendsReserveOnWrapUpReport covers the working deadline: the first

@@ -113,7 +113,7 @@ func TestCatalogRejectsMalformedDataAsProtocolError(t *testing.T) {
 }
 
 func TestCatalogPreservesMissingOrNullModelsAsProtocolError(t *testing.T) {
-	// This catches Catalog reinterpreting Client's malformed missing/null
+	// This catches Catalog reinterpreting rpcClient's malformed missing/null
 	// models contract as an empty catalog or a readiness failure.
 	for _, data := range []string{`{}`, `{"models":null}`} {
 		t.Run(data, func(t *testing.T) {

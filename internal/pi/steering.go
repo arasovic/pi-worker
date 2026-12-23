@@ -28,7 +28,7 @@ type WorkerControl struct {
 }
 
 // Steer sends a message into the running turn.
-func (c *Client) Steer(ctx context.Context, message string) error {
+func (c *rpcClient) Steer(ctx context.Context, message string) error {
 	if message == "" {
 		return errEmptySteer()
 	}
@@ -41,7 +41,7 @@ func (c *Client) Steer(ctx context.Context, message string) error {
 // turn that settles with a control pending still waits for its response. A
 // closed channel only ends further controls. A pending control receives the
 // error that ends the wait.
-func (c *Client) WaitSettledControlled(ctx context.Context, controls <-chan WorkerControl) error {
+func (c *rpcClient) WaitSettledControlled(ctx context.Context, controls <-chan WorkerControl) error {
 	wait := controlledWait{client: c, controls: controls}
 	for !wait.finished() {
 		if err := wait.step(ctx); err != nil {
@@ -52,7 +52,7 @@ func (c *Client) WaitSettledControlled(ctx context.Context, controls <-chan Work
 }
 
 type controlledWait struct {
-	client   *Client
+	client   *rpcClient
 	controls <-chan WorkerControl
 	pending  *pendingControl
 }
@@ -175,7 +175,7 @@ func (w *controlledWait) settlePending(outcome error) {
 
 // sendControl writes the request for one control. Nothing is written for a
 // control that is not valid.
-func (c *Client) sendControl(control WorkerControl) (sentRequest, error) {
+func (c *rpcClient) sendControl(control WorkerControl) (sentRequest, error) {
 	switch control.Kind {
 	case WorkerControlSteer:
 		if control.Message == "" {

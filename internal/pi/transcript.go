@@ -13,7 +13,7 @@ import (
 // Only text_delta is text. thinking_delta is not the answer, and a renamed
 // subtype costs the partial text but can never produce a wrong one. A run is
 // often cut off during a tool call, when the current message is empty, so the
-// previous message that had text is kept too. Both share one MaxFrameBytes
+// previous message that had text is kept too. Both share one maxFrameBytes
 // budget, and the oldest bytes go first.
 type transcriptAccumulator struct {
 	// storage holds mostRecent followed by text, and both are views into it.
@@ -33,7 +33,7 @@ type transcriptAccumulator struct {
 }
 
 // OnEvent never returns an error: a frame it cannot read just adds nothing.
-func (a *transcriptAccumulator) OnEvent(event Event) error {
+func (a *transcriptAccumulator) OnEvent(event rpcEvent) error {
 	switch event.Type {
 	case "message_start":
 		a.startMessage(event.Raw)
@@ -122,12 +122,12 @@ func (a *transcriptAccumulator) appendDelta(delta string) {
 	if !utf8.ValidString(delta) {
 		delta = string([]rune(delta))
 	}
-	if len(delta) >= MaxFrameBytes {
+	if len(delta) >= maxFrameBytes {
 		a.storage = a.storage[:0]
 		a.mostRecent = a.storage
 		a.text = a.storage
-		delta = utf8Suffix(delta, MaxFrameBytes)
-	} else if need := len(a.storage) + len(delta) - MaxFrameBytes; need > 0 {
+		delta = utf8Suffix(delta, maxFrameBytes)
+	} else if need := len(a.storage) + len(delta) - maxFrameBytes; need > 0 {
 		a.dropPrefix(need)
 	}
 	a.ensureCapacity(len(a.storage) + len(delta))
@@ -136,7 +136,7 @@ func (a *transcriptAccumulator) appendDelta(delta string) {
 }
 
 // ensureCapacity grows storage by doubling. append alone could allocate past
-// MaxFrameBytes.
+// maxFrameBytes.
 func (a *transcriptAccumulator) ensureCapacity(required int) {
 	if required <= cap(a.storage) {
 		return
@@ -145,8 +145,8 @@ func (a *transcriptAccumulator) ensureCapacity(required int) {
 	if newCap < required {
 		newCap = required
 	}
-	if newCap > MaxFrameBytes {
-		newCap = MaxFrameBytes
+	if newCap > maxFrameBytes {
+		newCap = maxFrameBytes
 	}
 	grown := make([]byte, len(a.storage), newCap)
 	copy(grown, a.storage)

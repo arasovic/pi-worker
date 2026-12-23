@@ -18,7 +18,7 @@ const (
 
 // workingContext ends the working turns early enough to leave time for one
 // wrap-up report before ctx's deadline. Without a deadline it returns ctx.
-func (w *DefaultWorker) workingContext(ctx context.Context) (context.Context, context.CancelFunc) {
+func (w *defaultWorker) workingContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return ctx, func() {}

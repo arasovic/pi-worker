@@ -67,11 +67,11 @@ func setupFakePiEnv(t *testing.T, scriptConfig *script.Script) string {
 	return logPath
 }
 
-// startScriptedPi launches fakepi with the given script over a real Process.
-func startScriptedPi(t *testing.T, scriptConfig *script.Script) *Process {
+// startScriptedPi launches fakepi with the given script over a real piProcess.
+func startScriptedPi(t *testing.T, scriptConfig *script.Script) *piProcess {
 	t.Helper()
 	setupFakePiEnv(t, scriptConfig)
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}

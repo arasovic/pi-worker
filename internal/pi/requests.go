@@ -12,7 +12,7 @@ import (
 
 // query sends req and returns the data of a successful response. A rejection
 // means Pi is not ready.
-func (c *Client) query(ctx context.Context, req request) (json.RawMessage, error) {
+func (c *rpcClient) query(ctx context.Context, req request) (json.RawMessage, error) {
 	response, err := c.roundTrip(ctx, req)
 	if err != nil {
 		return nil, err
@@ -25,7 +25,7 @@ func (c *Client) query(ctx context.Context, req request) (json.RawMessage, error
 
 // command sends req and returns the data of a successful response. A rejection
 // fails the task.
-func (c *Client) command(ctx context.Context, req request) (json.RawMessage, error) {
+func (c *rpcClient) command(ctx context.Context, req request) (json.RawMessage, error) {
 	response, err := c.roundTrip(ctx, req)
 	if err != nil {
 		return nil, err
@@ -50,7 +50,7 @@ func responseDetail(response *wireResponse) string {
 
 // GetAvailableModels requests the current available-model catalog. Entries
 // this build cannot name are returned as they are, for the caller to skip.
-func (c *Client) GetAvailableModels(ctx context.Context) ([]ModelProjection, error) {
+func (c *rpcClient) GetAvailableModels(ctx context.Context) ([]ModelProjection, error) {
 	data, err := c.query(ctx, request{Type: requestGetAvailableModels})
 	var transportErr *transportError
 	if errors.As(err, &transportErr) {
@@ -63,7 +63,7 @@ func (c *Client) GetAvailableModels(ctx context.Context) ([]ModelProjection, err
 }
 
 // SetModel activates the exact catalog model and checks Pi confirms that one.
-func (c *Client) SetModel(ctx context.Context, provider, modelID string) error {
+func (c *rpcClient) SetModel(ctx context.Context, provider, modelID string) error {
 	data, err := c.query(ctx, request{Type: requestSetModel, Provider: provider, ModelID: modelID})
 	if err != nil {
 		return err
@@ -72,7 +72,7 @@ func (c *Client) SetModel(ctx context.Context, provider, modelID string) error {
 }
 
 // GetAvailableThinkingLevels returns the thinking levels of the active model.
-func (c *Client) GetAvailableThinkingLevels(ctx context.Context) ([]ThinkingLevel, error) {
+func (c *rpcClient) GetAvailableThinkingLevels(ctx context.Context) ([]ThinkingLevel, error) {
 	data, err := c.query(ctx, request{Type: requestGetAvailableThinkingLevels})
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (c *Client) GetAvailableThinkingLevels(ctx context.Context) ([]ThinkingLeve
 
 // SetThinkingLevel asks Pi to apply one level. A rejection is its own error
 // type, so the worker can keep Pi's default.
-func (c *Client) SetThinkingLevel(ctx context.Context, level ThinkingLevel) error {
+func (c *rpcClient) SetThinkingLevel(ctx context.Context, level ThinkingLevel) error {
 	if _, ok := ParseThinkingLevel(string(level)); !ok {
 		return fmt.Errorf("invalid thinking level %q", level)
 	}
@@ -91,24 +91,24 @@ func (c *Client) SetThinkingLevel(ctx context.Context, level ThinkingLevel) erro
 		return err
 	}
 	if !*response.Success {
-		return &ThinkingLevelRejectedError{Level: level}
+		return &thinkingLevelRejectedError{Level: level}
 	}
 	return nil
 }
 
 // GetState returns the active model, its thinking level, and the session file
 // if Pi reports one.
-func (c *Client) GetState(ctx context.Context) (SessionState, error) {
+func (c *rpcClient) GetState(ctx context.Context) (sessionState, error) {
 	data, err := c.query(ctx, request{Type: requestGetState})
 	if err != nil {
-		return SessionState{}, err
+		return sessionState{}, err
 	}
 	return parseState(data)
 }
 
 // Prompt submits one message. Success only means Pi accepted it. The turn ends
 // with the agent_settled event.
-func (c *Client) Prompt(ctx context.Context, message string) error {
+func (c *rpcClient) Prompt(ctx context.Context, message string) error {
 	c.awaitingSettled, c.settled = true, false
 	_, err := c.command(ctx, request{Type: requestPrompt, Message: message})
 	if err != nil {
@@ -118,13 +118,13 @@ func (c *Client) Prompt(ctx context.Context, message string) error {
 }
 
 // Abort stops the running turn.
-func (c *Client) Abort(ctx context.Context) error {
+func (c *rpcClient) Abort(ctx context.Context) error {
 	_, err := c.command(ctx, request{Type: requestAbort})
 	return err
 }
 
 // GetLastAssistantText returns the final assistant text, or "" when there is none.
-func (c *Client) GetLastAssistantText(ctx context.Context) (string, error) {
+func (c *rpcClient) GetLastAssistantText(ctx context.Context) (string, error) {
 	data, err := c.command(ctx, request{Type: requestGetLastAssistantText})
 	if err != nil {
 		return "", err
@@ -202,8 +202,8 @@ func parseThinkingLevels(data json.RawMessage) ([]ThinkingLevel, error) {
 	return levels, nil
 }
 
-func parseState(data json.RawMessage) (SessionState, error) {
-	var none SessionState
+func parseState(data json.RawMessage) (sessionState, error) {
+	var none sessionState
 	if isAbsent(data) {
 		return none, newProtocolError("get_state data must be an object with model and thinkingLevel")
 	}
@@ -215,7 +215,7 @@ func parseState(data json.RawMessage) (SessionState, error) {
 	if err := json.Unmarshal(data, &object); err != nil {
 		return none, newProtocolError("malformed get_state data: %v", err)
 	}
-	var state SessionState
+	var state sessionState
 	if len(object.SessionFile) > 0 {
 		if err := json.Unmarshal(object.SessionFile, &state.SessionFile); err != nil {
 			return none, newProtocolError("malformed get_state sessionFile: %v", err)

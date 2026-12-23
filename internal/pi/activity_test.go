@@ -10,8 +10,8 @@ import (
 )
 
 // activityEvent builds one Pi event with the given type and raw body.
-func activityEvent(eventType, body string) Event {
-	return Event{Type: eventType, Raw: json.RawMessage(body)}
+func activityEvent(eventType, body string) rpcEvent {
+	return rpcEvent{Type: eventType, Raw: json.RawMessage(body)}
 }
 
 // collectActivity returns a fake clock and an observer that appends every
@@ -119,7 +119,7 @@ func TestActivityAccumulatorReportsEveryToolStart(t *testing.T) {
 func TestActivityAccumulatorNilObserverIsInert(t *testing.T) {
 	clock, _ := collectActivity()
 	a := &activityAccumulator{workerID: 1, now: clock.now}
-	for _, event := range []Event{
+	for _, event := range []rpcEvent{
 		activityEvent("agent_start", `{}`),
 		activityEvent("tool_execution_start", `{"toolName":"bash"}`),
 	} {

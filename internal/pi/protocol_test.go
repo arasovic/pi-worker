@@ -45,7 +45,7 @@ func TestNewRequestAcceptsOnlyTheNineDocumentedTypes(t *testing.T) {
 		"get_last_assistant_text",
 	}
 	var wire bytes.Buffer
-	client := &Client{out: NewFrameWriter(&wire)}
+	client := &rpcClient{out: newFrameWriter(&wire)}
 	for _, kind := range documented {
 		wire.Reset()
 		if _, err := client.send(request{Type: kind}); err != nil {
@@ -128,7 +128,7 @@ func TestRequestEnvelopeMarshalsOnlyDocumentedFields(t *testing.T) {
 
 func TestFrameRoundTripUsesLFJSONLFraming(t *testing.T) {
 	var stream bytes.Buffer
-	writer := NewFrameWriter(&stream)
+	writer := newFrameWriter(&stream)
 	if err := writer.WriteFrame(map[string]any{"type": "prompt"}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestFrameRoundTripUsesLFJSONLFraming(t *testing.T) {
 		t.Fatalf("framing = %q", stream.String())
 	}
 
-	reader := NewFrameReader(&stream, MaxFrameBytes)
+	reader := newFrameReader(&stream, maxFrameBytes)
 	first, err := reader.ReadFrame()
 	if err != nil {
 		t.Fatalf("read first: %v", err)
@@ -161,7 +161,7 @@ func TestFrameRoundTripUsesLFJSONLFraming(t *testing.T) {
 }
 
 func TestFrameReaderToleratesTrailingCarriageReturn(t *testing.T) {
-	reader := NewFrameReader(strings.NewReader("{\"a\":1}\r\n"), MaxFrameBytes)
+	reader := newFrameReader(strings.NewReader("{\"a\":1}\r\n"), maxFrameBytes)
 	frame, err := reader.ReadFrame()
 	if err != nil {
 		t.Fatalf("read: %v", err)
@@ -172,15 +172,15 @@ func TestFrameReaderToleratesTrailingCarriageReturn(t *testing.T) {
 }
 
 func TestFrameReaderRejectsOversizedRecords(t *testing.T) {
-	reader := NewFrameReader(strings.NewReader(strings.Repeat("x", 100)+"\n"), 50)
-	if _, err := reader.ReadFrame(); !errors.Is(err, ErrFrameTooLarge) {
+	reader := newFrameReader(strings.NewReader(strings.Repeat("x", 100)+"\n"), 50)
+	if _, err := reader.ReadFrame(); !errors.Is(err, errFrameTooLarge) {
 		t.Fatalf("err = %v, want ErrFrameTooLarge", err)
 	}
 }
 
 func TestFrameReaderAcceptsLegitimateRecordsAboveOneMiB(t *testing.T) {
 	payload := strings.Repeat("x", (1<<20)+1)
-	reader := NewFrameReader(strings.NewReader(payload+"\n"), MaxFrameBytes)
+	reader := newFrameReader(strings.NewReader(payload+"\n"), maxFrameBytes)
 	frame, err := reader.ReadFrame()
 	if err != nil {
 		t.Fatalf("read large legitimate frame: %v", err)
@@ -191,21 +191,21 @@ func TestFrameReaderAcceptsLegitimateRecordsAboveOneMiB(t *testing.T) {
 }
 
 func TestFrameReaderRejectsEmptyRecords(t *testing.T) {
-	reader := NewFrameReader(strings.NewReader("\n"), MaxFrameBytes)
+	reader := newFrameReader(strings.NewReader("\n"), maxFrameBytes)
 	if _, err := reader.ReadFrame(); err == nil {
 		t.Fatalf("empty frame accepted")
 	}
 }
 
 func TestFrameReaderReportsEOF(t *testing.T) {
-	reader := NewFrameReader(strings.NewReader(""), MaxFrameBytes)
+	reader := newFrameReader(strings.NewReader(""), maxFrameBytes)
 	if _, err := reader.ReadFrame(); !errors.Is(err, io.EOF) {
 		t.Fatalf("err = %v, want io.EOF", err)
 	}
 }
 
 func TestFrameReaderReportsTruncatedFrameAsEOF(t *testing.T) {
-	reader := NewFrameReader(strings.NewReader(`{"type":"agent`), MaxFrameBytes)
+	reader := newFrameReader(strings.NewReader(`{"type":"agent`), maxFrameBytes)
 	if _, err := reader.ReadFrame(); !errors.Is(err, io.EOF) {
 		t.Fatalf("err = %v, want io.EOF", err)
 	}
@@ -214,9 +214,6 @@ func TestFrameReaderReportsTruncatedFrameAsEOF(t *testing.T) {
 func TestTypedErrors(t *testing.T) {
 	if got := (&ProtocolError{Message: "boom"}).Error(); !strings.Contains(got, "protocol") || !strings.Contains(got, "boom") {
 		t.Fatalf("ProtocolError message = %q", got)
-	}
-	if got := (&ModelUnavailableError{Model: "acme/m-1"}).Error(); !strings.Contains(got, "acme/m-1") {
-		t.Fatalf("ModelUnavailableError message = %q", got)
 	}
 	if got := (&ReadinessError{Message: "auth"}).Error(); !strings.Contains(got, "auth") {
 		t.Fatalf("ReadinessError message = %q", got)
@@ -231,7 +228,7 @@ func TestTypedErrors(t *testing.T) {
 }
 
 func TestMaxFrameBytesBoundsRecords(t *testing.T) {
-	if MaxFrameBytes <= 0 {
-		t.Fatalf("MaxFrameBytes = %d", MaxFrameBytes)
+	if maxFrameBytes <= 0 {
+		t.Fatalf("MaxFrameBytes = %d", maxFrameBytes)
 	}
 }

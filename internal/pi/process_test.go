@@ -42,7 +42,7 @@ func readMeta(t *testing.T, path string) fakePiMeta {
 }
 
 func TestProcessRunningTracksPublishedLifecycle(t *testing.T) {
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestProcessStartWithExpiredDeadlineFailsBeforeSpawn(t *testing.T) {
 	// An already-expired deadline must fail Start deterministically with an
 	// error that wraps context.DeadlineExceeded, before any child spawns:
 	// this is the start-failure path the worker classifies as timed-out.
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestProcessInheritsHostEnvironmentWithoutMaterializingEnv(t *testing.T) {
 	t.Setenv("FAKEPI_ENV", "PI_WORKER_TEST_TOKEN")
 
 	workspace := t.TempDir()
-	proc, err := NewProcess(fakePiBin, workspace)
+	proc, err := newWorkerProcess(fakePiBin, workspace)
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestProcessCatalogProfileUsesReadOnlyTools(t *testing.T) {
 
 func TestProcessCancellationTerminatesChild(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestProcessCancellationTerminatesChild(t *testing.T) {
 func TestProcessKillTreeSkipsAReapedChildIdentity(t *testing.T) {
 	called := false
 
-	proc := &Process{
+	proc := &piProcess{
 		started: true,
 		reaped:  true,
 		cmd:     &exec.Cmd{Process: &os.Process{Pid: 4242}},
@@ -240,7 +240,7 @@ func TestProcessKillTreeSkipsAReapedChildIdentity(t *testing.T) {
 }
 
 func TestProcessCloseIsIdempotent(t *testing.T) {
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -275,7 +275,7 @@ func TestProcessCloseIsIdempotent(t *testing.T) {
 func TestProcessCloseKillsChildThatIgnoresEOF(t *testing.T) {
 	t.Setenv("FAKEPI_HOLD", "1")
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -296,7 +296,7 @@ func TestProcessCloseKillsChildThatIgnoresEOF(t *testing.T) {
 }
 
 func TestProcessCloseStartedWithoutContainmentDoesNotPanic(t *testing.T) {
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -329,7 +329,7 @@ func TestProcessCloseJoinsImmediateCancelCallback(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
-		proc, err := NewProcess(fakePiBin, t.TempDir())
+		proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 		if err != nil {
 			t.Fatalf("new process: %v", err)
 		}
@@ -367,17 +367,17 @@ func TestConcurrentProcessesHaveUniqueNamesAndSessionDirs(t *testing.T) {
 	// directory or a --name value: the name derives from the private
 	// session directory, which MkdirTemp guarantees fresh and unique per
 	// worker, and exposes no secrets.
-	a, err := NewProcess(fakePiBin, t.TempDir())
+	a, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process a: %v", err)
 	}
 	defer a.Close()
-	b, err := NewProcess(fakePiBin, t.TempDir())
+	b, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process b: %v", err)
 	}
 	defer b.Close()
-	c, err := NewProcess(fakePiBin, t.TempDir())
+	c, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process c: %v", err)
 	}
@@ -385,7 +385,7 @@ func TestConcurrentProcessesHaveUniqueNamesAndSessionDirs(t *testing.T) {
 
 	dirs := map[string]bool{}
 	names := map[string]bool{}
-	for _, proc := range []*Process{a, b, c} {
+	for _, proc := range []*piProcess{a, b, c} {
 		if proc.SessionDir() == "" {
 			t.Fatalf("empty session directory")
 		}
@@ -410,13 +410,13 @@ func TestConcurrentProcessesHaveUniqueNamesAndSessionDirs(t *testing.T) {
 // regression: a Start that fails after containment creation (here the
 // child executable does not exist, so cmd.Start fails after both pipes
 // were created) must release the containment and every created pipe, leave
-// the Process unstarted, and keep Close safe. Repeated failed starts must
+// the piProcess unstarted, and keep Close safe. Repeated failed starts must
 // not leak descriptors.
 func TestProcessStartFailureReleasesResources(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	before := openFDCount(t)
 	for i := 0; i < 5; i++ {
-		proc, err := NewProcess(missing, t.TempDir())
+		proc, err := newWorkerProcess(missing, t.TempDir())
 		if err != nil {
 			t.Fatalf("new process: %v", err)
 		}
@@ -457,7 +457,7 @@ func TestProcessStdoutSurvivesDelayedReadAfterExit(t *testing.T) {
 
 	// Write a single prompt request; fakepi emits the response frame and
 	// then exits immediately.
-	if err := NewFrameWriter(proc.Stdin()).WriteFrame(request{Type: requestPrompt, Message: "hello"}); err != nil {
+	if err := newFrameWriter(proc.Stdin()).WriteFrame(request{Type: requestPrompt, Message: "hello"}); err != nil {
 		t.Fatalf("write prompt frame: %v", err)
 	}
 
@@ -469,7 +469,7 @@ func TestProcessStdoutSurvivesDelayedReadAfterExit(t *testing.T) {
 		t.Fatalf("Wait after child exit = %v, want nil", err)
 	}
 
-	in := NewFrameReader(proc.Stdout(), MaxFrameBytes)
+	in := newFrameReader(proc.Stdout(), maxFrameBytes)
 	frame, err := in.ReadFrame()
 	if err != nil {
 		t.Fatalf("read response frame after child exited: %v", err)
@@ -501,7 +501,7 @@ func TestTranscriptProcessKeepsItsDirectory(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatalf("create transcript directory: %v", err)
 	}
-	proc := NewTranscriptProcess(fakePiBin, t.TempDir(), dir)
+	proc := newTranscriptProcess(fakePiBin, t.TempDir(), dir)
 	if err := proc.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}

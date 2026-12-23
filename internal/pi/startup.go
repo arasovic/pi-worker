@@ -13,8 +13,8 @@ const startupAttempts = 3
 // session is a pi process ready for a prompt, its RPC client, and the
 // heartbeat watching it.
 type session struct {
-	proc          *Process
-	client        *Client
+	proc          *piProcess
+	client        *rpcClient
 	stopHeartbeat func()
 }
 
@@ -25,9 +25,9 @@ func (s *session) close() {
 
 // closeProcessThenClient ends a started process and its client, in that order.
 // Closing the client first closes the child's stdout pipe. A root that then
-// writes, dies of the broken pipe and is reaped before Process.Close looks at
+// writes, dies of the broken pipe and is reaped before piProcess.Close looks at
 // it leaves its descendants running.
-func closeProcessThenClient(proc *Process, client *Client) {
+func closeProcessThenClient(proc *piProcess, client *rpcClient) {
 	if proc != nil {
 		_ = proc.Close()
 	}
@@ -44,7 +44,7 @@ type startFailure struct {
 
 // start gets pi ready for the first prompt, replacing the process after a
 // transient failure.
-func (w *DefaultWorker) start(ctx context.Context, req WorkerRequest, model modelName, rep *report, debug *WorkerScope) (*session, *WorkerResult) {
+func (w *defaultWorker) start(ctx context.Context, req WorkerRequest, model modelName, rep *report, debug *WorkerScope) (*session, *WorkerResult) {
 	requested := "default"
 	if req.ThinkingLevel != "" {
 		requested = string(req.ThinkingLevel)
@@ -65,7 +65,7 @@ func (w *DefaultWorker) start(ctx context.Context, req WorkerRequest, model mode
 }
 
 // startOnce launches one process and takes it through the handshake.
-func (w *DefaultWorker) startOnce(ctx context.Context, req WorkerRequest, model modelName, rep *report, debug *WorkerScope) (*session, *startFailure) {
+func (w *defaultWorker) startOnce(ctx context.Context, req WorkerRequest, model modelName, rep *report, debug *WorkerScope) (*session, *startFailure) {
 	rep.thinking = thinkingOutcome{requested: req.ThinkingLevel}
 	proc, failure := w.launch(ctx, req)
 	if failure != nil {
@@ -78,7 +78,7 @@ func (w *DefaultWorker) startOnce(ctx context.Context, req WorkerRequest, model 
 			req.OnProcessStart(req.WorkerID, pid)
 		}
 	}
-	started.client = NewClient(proc.Stdin(), proc.Stdout(), rep.events(), debug)
+	started.client = newRPCClient(proc.Stdin(), proc.Stdout(), rep.events(), debug)
 	rep.sessionFile, failure = handshake(ctx, started.client, model, &rep.thinking)
 	if failure != nil {
 		started.stopHeartbeat()
@@ -89,16 +89,16 @@ func (w *DefaultWorker) startOnce(ctx context.Context, req WorkerRequest, model 
 }
 
 // launch starts a fresh pi process.
-func (w *DefaultWorker) launch(ctx context.Context, req WorkerRequest) (*Process, *startFailure) {
+func (w *defaultWorker) launch(ctx context.Context, req WorkerRequest) (*piProcess, *startFailure) {
 	unavailable := func(reason string) *startFailure {
 		return &startFailure{result: WorkerResult{Status: StatusUnavailable, Error: reason}, retryable: true}
 	}
-	var proc *Process
+	var proc *piProcess
 	if req.TranscriptDir != "" {
-		proc = NewTranscriptProcess(w.executable, req.Workspace, req.TranscriptDir)
+		proc = newTranscriptProcess(w.executable, req.Workspace, req.TranscriptDir)
 	} else {
 		var err error
-		if proc, err = NewProcess(w.executable, req.Workspace); err != nil {
+		if proc, err = newWorkerProcess(w.executable, req.Workspace); err != nil {
 			return nil, unavailable(err.Error())
 		}
 	}
@@ -115,7 +115,7 @@ func (w *DefaultWorker) launch(ctx context.Context, req WorkerRequest) (*Process
 
 // handshake activates exactly the requested model and settles the thinking
 // level. It returns the session file pi reports.
-func handshake(ctx context.Context, client *Client, model modelName, thinking *thinkingOutcome) (string, *startFailure) {
+func handshake(ctx context.Context, client *rpcClient, model modelName, thinking *thinkingOutcome) (string, *startFailure) {
 	models, err := client.GetAvailableModels(ctx)
 	if err != nil {
 		return "", requestFailed(ctx, err)
@@ -142,7 +142,7 @@ func handshake(ctx context.Context, client *Client, model modelName, thinking *t
 
 // settleThinking applies the requested level, or the nearest one the model
 // offers, and keeps Pi's default when neither can be set.
-func settleThinking(ctx context.Context, client *Client, model modelName, thinking *thinkingOutcome) *startFailure {
+func settleThinking(ctx context.Context, client *rpcClient, model modelName, thinking *thinkingOutcome) *startFailure {
 	baseline, requested := thinking.effective, thinking.requested
 	levels, err := client.GetAvailableThinkingLevels(ctx)
 	if err != nil {
@@ -160,7 +160,7 @@ func settleThinking(ctx context.Context, client *Client, model modelName, thinki
 	}
 
 	err = client.SetThinkingLevel(ctx, target)
-	var rejected *ThinkingLevelRejectedError
+	var rejected *thinkingLevelRejectedError
 	if err != nil && !errors.As(err, &rejected) {
 		return requestFailed(ctx, err)
 	}
@@ -191,13 +191,13 @@ func settleThinking(ctx context.Context, client *Client, model modelName, thinki
 }
 
 // confirmState reads pi's state and checks the requested model is the active one.
-func confirmState(ctx context.Context, client *Client, model modelName) (SessionState, *startFailure) {
+func confirmState(ctx context.Context, client *rpcClient, model modelName) (sessionState, *startFailure) {
 	state, err := client.GetState(ctx)
 	if err != nil {
-		return SessionState{}, requestFailed(ctx, err)
+		return sessionState{}, requestFailed(ctx, err)
 	}
 	if err := validateStateModel(state, model.provider, model.id); err != nil {
-		return SessionState{}, contradicted(ctx, err)
+		return sessionState{}, contradicted(ctx, err)
 	}
 	return state, nil
 }

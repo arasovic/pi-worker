@@ -67,7 +67,7 @@ func TestProcessTreeTerminatedOnCancellation(t *testing.T) {
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", descendantPidFile)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestProcessTreeTerminatedOnForcedClose(t *testing.T) {
 	descendantPidFile := filepath.Join(t.TempDir(), "descendant.pid")
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", descendantPidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestProcessTreeTerminatedOnNormalChildExit(t *testing.T) {
 	descendantPidFile := filepath.Join(t.TempDir(), "descendant.pid")
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", descendantPidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestProcessCloseSkipsDescendantSnapshotAfterReapedChild(t *testing.T) {
 
 	inspectCalled := false
 
-	proc, err := NewProcess(exitScript, t.TempDir())
+	proc, err := newWorkerProcess(exitScript, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -224,7 +224,7 @@ func TestProcessTreeTerminatedOnNormalChildExitDetachedGroup(t *testing.T) {
 	descendantPidFile := filepath.Join(t.TempDir(), "detached.pid")
 	t.Setenv("FAKEPI_SPAWN_DETACH_PIDFILE", descendantPidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestProcessTreeTerminatedOnNormalChildExitDetachedGroup(t *testing.T) {
 }
 
 // TestProcessWaitReturnsPromptlyDespiteDetachedStderrDescendant is the
-// regression for Process.Wait hanging on an exec stderr copy goroutine:
+// regression for piProcess.Wait hanging on an exec stderr copy goroutine:
 // the fake Pi spawns a long-lived detached descendant whose stderr is
 // explicitly fakepi's stderr, so the descendant inherits and holds fakepi's
 // fd 2 after fakepi itself exits. The production invariant is that
@@ -290,7 +290,7 @@ func TestProcessWaitReturnsPromptlyDespiteDetachedStderrDescendant(t *testing.T)
 	descendantPidFile := filepath.Join(t.TempDir(), "detached-stderr.pid")
 	t.Setenv("FAKEPI_SPAWN_DETACH_STDERR_PIDFILE", descendantPidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestProcessTreeTerminatedOnCancellationDetachedGroup(t *testing.T) {
 	t.Setenv("FAKEPI_SPAWN_DETACH_PIDFILE", descendantPidFile)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestProcessCancellationReleasesStdoutHoldingDescendant(t *testing.T) {
 	t.Setenv("FAKEPI_SPAWN_DETACH_STDOUT_PIDFILE", descendantPidFile)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -450,7 +450,7 @@ func TestProcessStdoutReadReleasedByTeardownDespiteHoldingDescendant(t *testing.
 	descendantPidFile := filepath.Join(t.TempDir(), "detached-stdout.pid")
 	t.Setenv("FAKEPI_SPAWN_DETACH_STDOUT_PIDFILE", descendantPidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestProcessPidTracksPublishedLifecycle(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "fakepi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidFile)
 
-	proc, err := NewProcess(fakePiBin, t.TempDir())
+	proc, err := newWorkerProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}

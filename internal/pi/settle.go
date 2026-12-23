@@ -4,7 +4,7 @@ import "context"
 
 // WaitSettled blocks until the turn started by Prompt settles. agent_end is not
 // the end: retries, compaction and queued work can follow it.
-func (c *Client) WaitSettled(ctx context.Context) error {
+func (c *rpcClient) WaitSettled(ctx context.Context) error {
 	for !c.settled {
 		frame, err := c.nextFrame(ctx)
 		if isContextError(err) {
@@ -27,7 +27,7 @@ func (c *Client) WaitSettled(ctx context.Context) error {
 }
 
 // endTurn stops expecting a settlement.
-func (c *Client) endTurn(err error) error {
+func (c *rpcClient) endTurn(err error) error {
 	c.awaitingSettled = false
 	return err
 }

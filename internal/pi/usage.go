@@ -37,7 +37,7 @@ type usageAccumulator struct {
 }
 
 // OnEvent never returns an error. A usage it cannot trust is skipped.
-func (a *usageAccumulator) OnEvent(event Event) error {
+func (a *usageAccumulator) OnEvent(event rpcEvent) error {
 	switch event.Type {
 	case "message_start", "message_end":
 		a.commit()
@@ -162,7 +162,7 @@ func (a *usageAccumulator) snapshot() *Usage {
 // own to keep the provider's prompt cache alive while a tool runs. Those
 // requests cost money but carry no assistant message, so their reported
 // usage is summed apart from usageAccumulator and never enters the
-// assistant messages' total. It implements EventHandler.
+// assistant messages' total. It implements eventHandler.
 type cacheWarmAccumulator struct {
 	usageAccumulator
 }
@@ -174,7 +174,7 @@ type cacheWarmAccumulator struct {
 // negative, or an object without the tracked counts, is skipped silently
 // and never returned as an error: a measurement problem must never fail
 // a run that otherwise worked.
-func (a *cacheWarmAccumulator) OnEvent(event Event) error {
+func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) error {
 	if event.Type != "entry_appended" {
 		return nil
 	}

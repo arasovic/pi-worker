@@ -22,14 +22,14 @@ const catalogToolAllowlist = "read,grep,find,ls"
 // before killing it.
 const defaultCloseGrace = 5 * time.Second
 
-// Process is one host pi process in RPC mode, with its own session directory.
+// piProcess is one host pi process in RPC mode, with its own session directory.
 // It inherits the host environment as it is, so credentials never reach argv.
 //
 // Cancellation and a forced Close kill the child and the descendants whose
 // lineage can be verified (macOS and Linux). That is best-effort cleanup and no
 // sandbox. A descendant can escape by reparenting first, by starting during the
 // sweep, or when pi is reaped before cleanup begins.
-type Process struct {
+type piProcess struct {
 	executable string
 	workspace  string
 	sessionDir string
@@ -65,17 +65,17 @@ func processName(sessionDir string) string {
 	return "pi-worker-" + strings.TrimPrefix(filepath.Base(sessionDir), "pi-worker-v0-")
 }
 
-// NewProcess prepares a worker process with a temporary session directory. The
+// newWorkerProcess prepares a worker process with a temporary session directory. The
 // executable is resolved by Start.
-func NewProcess(executable, workspace string) (*Process, error) {
+func newWorkerProcess(executable, workspace string) (*piProcess, error) {
 	return newProcess(executable, workspace, toolAllowlist)
 }
 
-// NewTranscriptProcess prepares a worker process that keeps its Pi session in
+// newTranscriptProcess prepares a worker process that keeps its Pi session in
 // transcriptDir, an existing private directory the caller owns. Its name is
 // <runId>-worker-<n> in a run directory.
-func NewTranscriptProcess(executable, workspace, transcriptDir string) *Process {
-	return &Process{
+func newTranscriptProcess(executable, workspace, transcriptDir string) *piProcess {
+	return &piProcess{
 		executable:     executable,
 		workspace:      workspace,
 		sessionDir:     transcriptDir,
@@ -86,16 +86,16 @@ func NewTranscriptProcess(executable, workspace, transcriptDir string) *Process 
 }
 
 // newCatalogProcess prepares a process that can only read.
-func newCatalogProcess(executable, workspace string) (*Process, error) {
+func newCatalogProcess(executable, workspace string) (*piProcess, error) {
 	return newProcess(executable, workspace, catalogToolAllowlist)
 }
 
-func newProcess(executable, workspace, tools string) (*Process, error) {
+func newProcess(executable, workspace, tools string) (*piProcess, error) {
 	sessionDir, err := os.MkdirTemp("", "pi-worker-v0-*")
 	if err != nil {
 		return nil, fmt.Errorf("create session directory: %w", err)
 	}
-	return &Process{
+	return &piProcess{
 		executable: executable,
 		workspace:  workspace,
 		sessionDir: sessionDir,
@@ -105,12 +105,12 @@ func newProcess(executable, workspace, tools string) (*Process, error) {
 }
 
 // SessionDir returns the private session directory for this worker.
-func (p *Process) SessionDir() string {
+func (p *piProcess) SessionDir() string {
 	return p.sessionDir
 }
 
 // Running reports whether the child has started and has not been reaped.
-func (p *Process) Running() bool {
+func (p *piProcess) Running() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.started && !p.reaped
@@ -119,7 +119,7 @@ func (p *Process) Running() bool {
 // Pid is the process id while Running, and 0 otherwise: after the reap the
 // number may belong to someone else. The child leads its own process group on
 // Unix, so it is the group id too.
-func (p *Process) Pid() int {
+func (p *piProcess) Pid() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.started || p.reaped {
@@ -129,7 +129,7 @@ func (p *Process) Pid() int {
 }
 
 // argv is the launch from docs/pi-cli-surface.md.
-func (p *Process) argv() []string {
+func (p *piProcess) argv() []string {
 	return []string{
 		p.executable,
 		"--mode", "rpc",
@@ -147,7 +147,7 @@ func (p *Process) argv() []string {
 
 // Start launches the child in the workspace inside the lifecycle boundary. When
 // ctx ends, the child's tree is killed. An ended ctx starts nothing.
-func (p *Process) Start(ctx context.Context) error {
+func (p *piProcess) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ type startedChild struct {
 }
 
 // spawn starts the child. On failure it leaves no child and no pipe behind.
-func (p *Process) spawn(cont *childContainment) (_ startedChild, failed error) {
+func (p *piProcess) spawn(cont *childContainment) (_ startedChild, failed error) {
 	var none startedChild
 	argv := p.argv()
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -229,7 +229,7 @@ func (p *Process) spawn(cont *childContainment) (_ startedChild, failed error) {
 // watch reaps the child in the background and kills its tree if ctx ends first.
 // waitCh closes only after a kill that started has finished, so Close can then
 // release the containment.
-func (p *Process) watch(ctx context.Context) {
+func (p *piProcess) watch(ctx context.Context) {
 	killed := make(chan struct{})
 	p.stopCancelWatch = context.AfterFunc(ctx, func() {
 		defer close(killed)
@@ -248,18 +248,18 @@ func (p *Process) watch(ctx context.Context) {
 }
 
 // Stdin returns the child stdin writer.
-func (p *Process) Stdin() io.WriteCloser {
+func (p *piProcess) Stdin() io.WriteCloser {
 	return p.stdin
 }
 
 // Stdout returns the child stdout reader.
-func (p *Process) Stdout() io.ReadCloser {
+func (p *piProcess) Stdout() io.ReadCloser {
 	return p.stdout
 }
 
 // Wait blocks until the child has been reaped. It returns at once for a process
 // that never started.
-func (p *Process) Wait() error {
+func (p *piProcess) Wait() error {
 	p.mu.Lock()
 	started := p.started
 	p.mu.Unlock()
@@ -272,7 +272,7 @@ func (p *Process) Wait() error {
 
 // killTree kills the child and its verified descendants, or the child alone if
 // that fails. It does nothing once the child is reaped.
-func (p *Process) killTree() {
+func (p *piProcess) killTree() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.started || p.reaped || p.cmd == nil || p.cmd.Process == nil {
@@ -289,7 +289,7 @@ func (p *Process) killTree() {
 
 // Close ends the child and removes a temporary session directory. It is
 // idempotent and safe after a failed Start.
-func (p *Process) Close() error {
+func (p *piProcess) Close() error {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
@@ -320,7 +320,7 @@ func (p *Process) Close() error {
 
 // reap asks the child to exit, kills its tree after the grace period, then
 // kills the descendants seen before it exited. The order matters.
-func (p *Process) reap(descendants any) {
+func (p *piProcess) reap(descendants any) {
 	_ = p.stdin.Close()
 	grace := p.closeGrace
 	if grace == 0 {

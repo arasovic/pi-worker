@@ -16,7 +16,7 @@ const continuationPrompt = "Your previous turn ended without a final answer. Con
 
 // turnLoop takes the model turns of a started session.
 type turnLoop struct {
-	client   *Client
+	client   *rpcClient
 	controls <-chan WorkerControl
 	report   *report
 	debug    *WorkerScope
@@ -102,7 +102,6 @@ func (t *turnLoop) interrupted(ctx, work context.Context, err error) WorkerResul
 func classify(ctx context.Context, err error) WorkerResult {
 	var protocolErr *ProtocolError
 	var readinessErr *ReadinessError
-	var modelErr *ModelUnavailableError
 	var taskErr *TaskError
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -113,8 +112,6 @@ func classify(ctx context.Context, err error) WorkerResult {
 		return WorkerResult{Status: StatusError, Error: protocolErr.Error()}
 	case errors.As(err, &readinessErr):
 		return WorkerResult{Status: StatusUnavailable, Error: readinessErr.Error()}
-	case errors.As(err, &modelErr):
-		return WorkerResult{Status: StatusUnavailable, Error: modelErr.Error()}
 	case errors.As(err, &taskErr):
 		return WorkerResult{Status: StatusFailed, Error: taskErr.Error()}
 	default:

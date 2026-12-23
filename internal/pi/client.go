@@ -13,16 +13,16 @@ import (
 
 const eventAgentSettled = "agent_settled"
 
-// EventHandler receives every non-response frame. A handler error is a protocol
+// eventHandler receives every non-response frame. A handler error is a protocol
 // violation and fails the client.
-type EventHandler interface {
-	OnEvent(Event) error
+type eventHandler interface {
+	OnEvent(rpcEvent) error
 }
 
 // eventHandlers passes each event to several handlers in order.
-type eventHandlers []EventHandler
+type eventHandlers []eventHandler
 
-func (h eventHandlers) OnEvent(event Event) error {
+func (h eventHandlers) OnEvent(event rpcEvent) error {
 	for _, handler := range h {
 		if err := handler.OnEvent(event); err != nil {
 			return err
@@ -31,12 +31,12 @@ func (h eventHandlers) OnEvent(event Event) error {
 	return nil
 }
 
-// Client speaks Pi's JSONL RPC. It is single-flight: one goroutine sends one
+// rpcClient speaks Pi's JSONL RPC. It is single-flight: one goroutine sends one
 // request at a time, and events arrive between a request and its response.
-type Client struct {
-	in      *FrameReader
-	out     *FrameWriter
-	handler EventHandler
+type rpcClient struct {
+	in      *frameReader
+	out     *frameWriter
+	handler eventHandler
 	debug   *WorkerScope
 	trace   eventTrace
 	nextID  int
@@ -62,11 +62,11 @@ type frameReadResult struct {
 	err   error
 }
 
-// NewClient starts reading stdout. Close stops it.
-func NewClient(stdin io.Writer, stdout io.ReadCloser, handler EventHandler, debug *WorkerScope) *Client {
-	client := &Client{
-		in:           NewFrameReader(stdout, MaxFrameBytes),
-		out:          NewFrameWriter(stdin),
+// newRPCClient starts reading stdout. Close stops it.
+func newRPCClient(stdin io.Writer, stdout io.ReadCloser, handler eventHandler, debug *WorkerScope) *rpcClient {
+	client := &rpcClient{
+		in:           newFrameReader(stdout, maxFrameBytes),
+		out:          newFrameWriter(stdin),
 		handler:      handler,
 		debug:        debug,
 		trace:        eventTrace{debug: debug},
@@ -80,7 +80,7 @@ func NewClient(stdin io.Writer, stdout io.ReadCloser, handler EventHandler, debu
 }
 
 // Close stops the frame pump and closes the reader, so that the pump can exit.
-func (c *Client) Close() error {
+func (c *rpcClient) Close() error {
 	if c == nil {
 		return nil
 	}
@@ -92,7 +92,7 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 
-func (c *Client) pumpFrames() {
+func (c *rpcClient) pumpFrames() {
 	defer close(c.done)
 	for {
 		frame, err := c.in.ReadFrame()
@@ -108,7 +108,7 @@ func (c *Client) pumpFrames() {
 }
 
 // nextFrame returns the next frame, the stream's error, or ctx's.
-func (c *Client) nextFrame(ctx context.Context) ([]byte, error) {
+func (c *rpcClient) nextFrame(ctx context.Context) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (c *Client) nextFrame(ctx context.Context) ([]byte, error) {
 
 // handleFrame returns a response frame. Any other frame is an event: it is
 // handled here and the response is nil.
-func (c *Client) handleFrame(frame []byte) (*wireResponse, error) {
+func (c *rpcClient) handleFrame(frame []byte) (*wireResponse, error) {
 	var head struct {
 		Type string `json:"type"`
 	}
@@ -148,7 +148,7 @@ func (c *Client) handleFrame(frame []byte) (*wireResponse, error) {
 	}
 }
 
-func (c *Client) handleEvent(eventType string, frame []byte) error {
+func (c *rpcClient) handleEvent(eventType string, frame []byte) error {
 	// A settlement that no prompt is waiting for is passed on but changes nothing.
 	switch {
 	case eventType != eventAgentSettled:
@@ -160,7 +160,7 @@ func (c *Client) handleEvent(eventType string, frame []byte) error {
 	if c.handler == nil {
 		return nil
 	}
-	if err := c.handler.OnEvent(Event{Type: eventType, Raw: append(json.RawMessage(nil), frame...)}); err != nil {
+	if err := c.handler.OnEvent(rpcEvent{Type: eventType, Raw: append(json.RawMessage(nil), frame...)}); err != nil {
 		return newProtocolError("event handler rejected %q event: %v", eventType, err)
 	}
 	return nil
@@ -173,7 +173,7 @@ type sentRequest struct {
 }
 
 // send writes one request. Only the documented types can leave the process.
-func (c *Client) send(req request) (sentRequest, error) {
+func (c *rpcClient) send(req request) (sentRequest, error) {
 	if !allowedRequestTypes[req.Type] {
 		return sentRequest{}, fmt.Errorf("disallowed rpc request type %q", req.Type)
 	}
@@ -189,7 +189,7 @@ func (c *Client) send(req request) (sentRequest, error) {
 
 // answer checks that response answers sent and logs how the call went. Request
 // ids are only for correlation and are never logged.
-func (c *Client) answer(sent sentRequest, response *wireResponse) error {
+func (c *rpcClient) answer(sent sentRequest, response *wireResponse) error {
 	if response.ID != sent.id {
 		return newProtocolError("response for unknown request id %q (expected %q)", response.ID, sent.id)
 	}
@@ -206,7 +206,7 @@ func (c *Client) answer(sent sentRequest, response *wireResponse) error {
 
 // roundTrip sends one request and returns its response, handling the events
 // that arrive first. A rejection is a response, not an error.
-func (c *Client) roundTrip(ctx context.Context, req request) (*wireResponse, error) {
+func (c *rpcClient) roundTrip(ctx context.Context, req request) (*wireResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -236,11 +236,11 @@ func (c *Client) roundTrip(ctx context.Context, req request) (*wireResponse, err
 	}
 }
 
-func (c *Client) logRPC(sent sentRequest, outcome string) {
+func (c *rpcClient) logRPC(sent sentRequest, outcome string) {
 	c.debug.Log("rpc="+sent.kind, outcome, "duration="+(c.debug.Elapsed()-sent.started).Round(time.Millisecond).String())
 }
 
-func (c *Client) failRPC(sent sentRequest, err error) error {
+func (c *rpcClient) failRPC(sent sentRequest, err error) error {
 	c.logRPC(sent, debugFailed)
 	return err
 }
@@ -254,8 +254,8 @@ func frameError(err error) error {
 	switch {
 	case errors.Is(err, errEmptyFrame):
 		return newProtocolError("empty frame")
-	case errors.Is(err, ErrFrameTooLarge):
-		return newProtocolError("oversized rpc frame (limit %d bytes)", MaxFrameBytes)
+	case errors.Is(err, errFrameTooLarge):
+		return newProtocolError("oversized rpc frame (limit %d bytes)", maxFrameBytes)
 	default:
 		return newTransportError(err)
 	}

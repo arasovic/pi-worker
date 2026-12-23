@@ -76,7 +76,7 @@ type WorkerResult struct {
 	Warning                string        `json:"warning,omitempty"`
 	Explanation            string        `json:"explanation,omitempty"`
 	// PartialExplanation is the latest streamed text of a run that ended
-	// without a final answer, at most MaxFrameBytes of UTF-8. It is never set
+	// without a final answer, at most maxFrameBytes of UTF-8. It is never set
 	// together with Explanation.
 	PartialExplanation string `json:"partialExplanation,omitempty"`
 	Status             Status `json:"status"`

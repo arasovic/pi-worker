@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// DefaultWorker drives one worker through the host pi executable.
-type DefaultWorker struct {
+// defaultWorker drives one worker through the host pi executable.
+type defaultWorker struct {
 	executable string
 	// reserveFraction divides the time left before a deadline to get the share
 	// kept for the wrap-up report. Zero means defaultReserveFraction.
@@ -16,13 +16,13 @@ type DefaultWorker struct {
 
 // New returns a Worker that launches the given host pi executable.
 func New(executable string) Worker {
-	return &DefaultWorker{executable: executable}
+	return &defaultWorker{executable: executable}
 }
 
 // Run starts pi in the workspace, activates exactly the requested model, and
 // takes turns until one ends with a final answer or continuing cannot help. It
 // never falls back to another model.
-func (w *DefaultWorker) Run(ctx context.Context, req WorkerRequest) (result WorkerResult) {
+func (w *defaultWorker) Run(ctx context.Context, req WorkerRequest) (result WorkerResult) {
 	if req.Model == "" {
 		return WorkerResult{Status: StatusFailed, Error: "model is required"}
 	}

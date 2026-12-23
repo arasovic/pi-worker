@@ -14,7 +14,7 @@ import (
 // childContainment runs the pi root in its own process group and remembers its
 // creation time. The group is never signalled, because after the reap its id can
 // be reused. Teardown kills the root through os.Process and then every
-// descendant whose creation time still matches. See Process for what escapes.
+// descendant whose creation time still matches. See piProcess for what escapes.
 type childContainment struct {
 	root descendantTarget
 	// inspect lists the live descendants of the root. Tests replace it.

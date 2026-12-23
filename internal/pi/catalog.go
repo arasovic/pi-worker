@@ -26,7 +26,7 @@ type catalog struct {
 	executable string
 	// stdout and closeGrace are replaced by tests. Zero values mean the
 	// process's own stdout and the default grace.
-	stdout     func(*Process) io.ReadCloser
+	stdout     func(*piProcess) io.ReadCloser
 	closeGrace time.Duration
 }
 
@@ -44,7 +44,7 @@ func (c *catalog) List(ctx context.Context, req CatalogRequest) ([]ModelProjecti
 		return nil, err
 	}
 	proc.closeGrace = c.closeGrace
-	var client *Client
+	var client *rpcClient
 	defer func() { closeProcessThenClient(proc, client) }()
 
 	// The kill callback can close the stream before the client sees that ctx
@@ -60,7 +60,7 @@ func (c *catalog) List(ctx context.Context, req CatalogRequest) ([]ModelProjecti
 		stdout = c.stdout(proc)
 	}
 	// A catalog query has no worker id, so it is labelled as worker 1.
-	client = NewClient(proc.Stdin(), stdout, nil, req.Debug.Worker(1))
+	client = newRPCClient(proc.Stdin(), stdout, nil, req.Debug.Worker(1))
 	models, err := client.GetAvailableModels(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr

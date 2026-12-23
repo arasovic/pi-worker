@@ -32,23 +32,23 @@ func ParseThinkingLevel(value string) (ThinkingLevel, bool) {
 	}
 }
 
-// SessionState is the narrow Pi state projection required to confirm the
+// sessionState is the narrow Pi state projection required to confirm the
 // active exact model and effective thinking level, plus the session file Pi
 // reported, empty when it reported none.
-type SessionState struct {
+type sessionState struct {
 	Model         ModelProjection
 	ThinkingLevel ThinkingLevel
 	SessionFile   string
 }
 
-// ThinkingLevelRejectedError reports a well-formed Pi rejection of an exact
+// thinkingLevelRejectedError reports a well-formed Pi rejection of an exact
 // thinking level. Worker policy may recover only by retaining the previously
 // confirmed Pi default; protocol and transport failures use different errors.
-type ThinkingLevelRejectedError struct {
+type thinkingLevelRejectedError struct {
 	Level ThinkingLevel
 }
 
-func (e *ThinkingLevelRejectedError) Error() string {
+func (e *thinkingLevelRejectedError) Error() string {
 	return fmt.Sprintf("thinking level rejected: %s", e.Level)
 }
 
@@ -125,7 +125,7 @@ func thinkingNearestWarning(requested, effective ThinkingLevel) string {
 	return fmt.Sprintf("requested thinking=%s unavailable; continuing with nearest available thinking=%s", requested, effective)
 }
 
-func validateStateModel(state SessionState, provider, id string) error {
+func validateStateModel(state sessionState, provider, id string) error {
 	if state.Model.Provider != provider || state.Model.ID != id {
 		return newProtocolError("get_state confirmed a different active model")
 	}

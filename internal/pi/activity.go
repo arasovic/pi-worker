@@ -21,7 +21,7 @@ type activityAccumulator struct {
 }
 
 // OnEvent never returns an error: a report must not fail a run.
-func (a *activityAccumulator) OnEvent(event Event) error {
+func (a *activityAccumulator) OnEvent(event rpcEvent) error {
 	now := a.now().UTC()
 	a.activity.LastEventAt = now
 	if event.Type == "tool_execution_start" {
