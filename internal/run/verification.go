@@ -12,10 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// Verification is the outcome of one run-level check command executed in
-// the workspace after a completed run. A passing verification carries
-// only the argv and a zero exit code: the excerpt, its truncation flag,
-// and the full log path exist only for failing commands.
+// Verification is the outcome of the check command. Output, Truncated and LogFile
+// are set only when it failed.
 type Verification struct {
 	Argv      []string `json:"argv"`
 	ExitCode  int      `json:"exitCode"`
@@ -24,9 +22,8 @@ type Verification struct {
 	LogFile   string   `json:"logFile,omitempty"`
 }
 
-// verifyHeadBytes and verifyTailBytes bound the excerpt of a long
-// failing capture: the first 2 KiB and the last 6 KiB, so a caller sees
-// both the first failure and the final state of the output.
+// The excerpt of a long failing output keeps its start and its end, to show
+// both the first failure and the final state.
 const (
 	verifyHeadBytes = 2 * 1024
 	verifyTailBytes = 6 * 1024
@@ -53,21 +50,11 @@ func NewDefaultVerifier() Verifier {
 	return &DefaultVerifier{}
 }
 
-// Verify runs argv in dir via exec.CommandContext with the parent
-// context, capturing combined stdout and stderr in order, and reports
-// the exit code. A start failure such as a missing command is returned
-// as an error rather than a normal non-zero exit, and so is a context
-// that expires or is cancelled while the command runs: the wrapped
-// context error stays recoverable with errors.Is, so a caller can tell
-// an interrupted run from a failing check. A failing capture longer
-// than the excerpt budget is reduced to its first 2 KiB and last 6 KiB
-// with the elided middle marked, and the full capture is written to a
-// pi-worker-verify-*.log file in the system temp directory; pi-worker
-// leaves that file to the OS temp policy. A log-write failure such as
-// an unwritable temp directory leaves LogFile empty without failing the
-// verification. Output from processes the check leaves running is
-// collected for at most the verifyWaitDelay wait bound after the check
-// exits or its context ends.
+// Verify runs argv in dir, without a shell, and collects stdout and stderr in
+// order. A command that cannot start is an error. So is a context that ends while
+// it runs, wrapped so that the caller can tell an interrupted run from a failing
+// check. A long failing output is shortened and written whole to a
+// pi-worker-verify-*.log file, which is left to the OS to clean up.
 func (v *DefaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
 	if len(argv) == 0 {
 		return Verification{}, fmt.Errorf("verification command is empty")

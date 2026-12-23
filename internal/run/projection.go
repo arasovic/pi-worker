@@ -1,7 +1,3 @@
-// Package run coordinates bounded parallel worker slices: up to three
-// workers execute accepted tasks concurrently in one shared
-// workspace, and the controller aggregates their outcomes into one run
-// result.
 package run
 
 import (
@@ -16,12 +12,8 @@ import (
 // full prompt.
 const PromptCap = 4096
 
-// TaskProjection is one task's read-only slice through the run log. It
-// carries model, thinking level, and the bounded prompt projection persisted for the run,
-// plus whatever the task declared and carried, stripped to a safe
-// shape: no raw file content, because that would leak a material file's
-// contents into the persistent run record. Declared and paths stay
-// separate so a caller can tell "said nothing" from "declared empty".
+// TaskProjection is what a run record keeps of one task: a bounded prompt and,
+// for carried files, path, size and hash but never content.
 type TaskProjection struct {
 	Model           string        `json:"model"`
 	ThinkingLevel   string        `json:"thinkingLevel"`
@@ -32,15 +24,8 @@ type TaskProjection struct {
 	Data            []pi.DataFile `json:"data,omitempty"`
 }
 
-// ProjectTasks projects a run's tasks into the start line. Content must
-// not leak: Task carries the bytes of files composed into the prompt,
-// and only their path, byte count and SHA-256 are recorded. The hash
-// is computed over the content exactly as carried, so it matches a
-// checksum of the file on disk and stays consistent with the recorded
-// byte count. The write declaration keeps its two facts separate,
-// exactly as in WriteDeclaration: a task that declared nothing differs
-// from a task that declared an empty write set, and collapsing them
-// would erase that difference.
+// ProjectTasks builds the records. WritesDeclared keeps "declared nothing" apart
+// from "declared that it writes nothing".
 func ProjectTasks(tasks []Task) []TaskProjection {
 	projected := make([]TaskProjection, len(tasks))
 	for i, task := range tasks {

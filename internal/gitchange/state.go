@@ -14,16 +14,13 @@ type State struct {
 	Branch  string `json:"branch,omitempty"`
 	Dirty   bool   `json:"dirty"`
 	Stashes int    `json:"stashes"`
-	// StashEntries identifies each stash entry as "<sha> <subject>". It is
-	// the comparison key and never appears in the result document, which
-	// keeps the change additive: the serialized shape of an existing field
-	// does not move.
+	// StashEntries are "<sha> <subject>" lines, used to compare. They are not
+	// part of the result document.
 	StashEntries []string `json:"-"`
 }
 
-// StashChange names the stash entries a run added and removed. Entries
-// are compared by identity, not by position or count, so an index shift is
-// not a change and a drop paired with a push is not silence.
+// StashChange names the stash entries a run added and removed. Entries are
+// compared by identity, so a drop followed by a push shows as both.
 type StashChange struct {
 	Added   []string `json:"added,omitempty"`
 	Removed []string `json:"removed,omitempty"`
@@ -36,9 +33,9 @@ type StateChange struct {
 	Stash  *StashChange `json:"stash,omitempty"`
 }
 
-// Inspect returns the git state of dir, or nil and no error when no work
-// tree could be confirmed: dir is outside one, git is missing, or the check
-// itself failed. An unborn branch leaves Head empty and is not an error.
+// Inspect returns the git state of dir. It returns nil and no error when no work
+// tree can be confirmed: dir is outside one, git is missing or the check failed.
+// An unborn branch leaves Head empty.
 func Inspect(ctx context.Context, dir string) (*State, error) {
 	inside, err := gitexec.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(inside) != "true" {
@@ -50,9 +47,7 @@ func Inspect(ctx context.Context, dir string) (*State, error) {
 	}
 	branch, err := gitexec.Run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		// An unborn branch makes this command fail after printing the
-		// literal "HEAD" on stdout, same as a detached HEAD. That is the
-		// unborn-HEAD case, not an error; any other failure is.
+		// On an unborn branch the command prints "HEAD" and fails.
 		if strings.TrimSpace(branch) != "HEAD" {
 			return nil, fmt.Errorf("git branch: %w", err)
 		}
@@ -83,33 +78,30 @@ func diffState(before, after *State) *StateChange {
 	return &StateChange{Before: *before, After: *after, Stash: stash}
 }
 
-// stashDiff names the stash entries a run added and removed: entries
-// present in after but not before are Added, entries present in before
-// but not after are Removed, each in git stash list order (newest
-// first). The sha makes every entry unique, so a plain set difference is
-// correct. It returns nil when nothing appeared and nothing disappeared.
+// stashDiff returns the stash entries a run added and removed, newest first,
+// or nil when there are none.
 func stashDiff(before, after *State) *StashChange {
-	beforeSet := make(map[string]struct{}, len(before.StashEntries))
-	for _, entry := range before.StashEntries {
-		beforeSet[entry] = struct{}{}
+	change := StashChange{
+		Added:   missingFrom(after.StashEntries, before.StashEntries),
+		Removed: missingFrom(before.StashEntries, after.StashEntries),
 	}
-	afterSet := make(map[string]struct{}, len(after.StashEntries))
-	for _, entry := range after.StashEntries {
-		afterSet[entry] = struct{}{}
-	}
-	var added, removed []string
-	for _, entry := range after.StashEntries {
-		if _, seen := beforeSet[entry]; !seen {
-			added = append(added, entry)
-		}
-	}
-	for _, entry := range before.StashEntries {
-		if _, seen := afterSet[entry]; !seen {
-			removed = append(removed, entry)
-		}
-	}
-	if len(added) == 0 && len(removed) == 0 {
+	if change.Added == nil && change.Removed == nil {
 		return nil
 	}
-	return &StashChange{Added: added, Removed: removed}
+	return &change
+}
+
+// missingFrom returns the entries that others does not have, in order.
+func missingFrom(entries, others []string) []string {
+	known := make(map[string]bool, len(others))
+	for _, entry := range others {
+		known[entry] = true
+	}
+	var missing []string
+	for _, entry := range entries {
+		if !known[entry] {
+			missing = append(missing, entry)
+		}
+	}
+	return missing
 }
