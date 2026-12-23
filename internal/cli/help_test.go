@@ -2,7 +2,6 @@ package cli
 
 import (
 	"os"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,24 +17,22 @@ func helpTexts() map[string]string {
 	return texts
 }
 
-// TestCommandHelp requires that -h and --help answer with the command's help
+// TestCommandHelp requires every command to answer -h and --help with its help
 // on stdout and exit 0, also after a subcommand.
 func TestCommandHelp(t *testing.T) {
-	for _, test := range []struct{ args, command string }{
-		{"run --help", "run"},
+	type ask struct{ args, command string }
+	asks := []ask{
 		{"run -h", "run"},
-		{"models --help", "models"},
-		{"doctor -h", "doctor"},
-		{"config --help", "config"},
 		{"config set --help", "config"},
-		{"skill --help", "skill"},
 		{"skill status -h", "skill"},
-		{"runs --help", "runs"},
 		{"runs wait --help", "runs"},
 		{"worktrees remove --help", "worktrees"},
-		{"version --help", "version"},
 		{"--version --help", "version"},
-	} {
+	}
+	for _, c := range commands {
+		asks = append(asks, ask{c.name + " --help", c.name})
+	}
+	for _, test := range asks {
 		code, stdout, stderr := newTestCLI().run(t, strings.Fields(test.args), "")
 		want := helpTexts()[test.command]
 		if code != 0 || stderr != "" || stdout != want || !strings.HasPrefix(want, "pi-worker "+test.command+" - ") {
@@ -98,20 +95,6 @@ func TestCommandHelpCoversEveryFlag(t *testing.T) {
 				t.Errorf("%s help is missing flag %s", test.command, flag)
 			}
 		}
-	}
-}
-
-// TestCommandHelpKeys pins the command set, so that a new command is added to
-// the help tests.
-func TestCommandHelpKeys(t *testing.T) {
-	var got []string
-	for name := range helpTexts() {
-		got = append(got, name)
-	}
-	slices.Sort(got)
-	want := []string{"config", "doctor", "models", "run", "runs", "skill", "version", "worktrees"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("commands = %v, want %v", got, want)
 	}
 }
 

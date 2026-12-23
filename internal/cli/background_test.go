@@ -47,7 +47,7 @@ func TestBackgroundRun(t *testing.T) {
 		t.Fatalf("runs wait = (%d, %q, %q)", code, stdout, stderr)
 	}
 
-	runDir := filepath.Join(filepath.Dir(manager.DebugLogPath(runID)))
+	runDir := filepath.Dir(manager.DebugLogPath(runID))
 	file, err := os.ReadFile(filepath.Join(runDir, "snapshot.json"))
 	var stored map[string]any
 	if err != nil || json.Unmarshal(file, &stored) != nil {
