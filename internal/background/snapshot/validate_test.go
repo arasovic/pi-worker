@@ -42,10 +42,15 @@ func TestValidate(t *testing.T) {
 		{"run id of another time", accepted, func(s *Snapshot) { s.RunID = runlog.RunID(fixtureTime.Add(time.Hour)) }, "runId: prefix"},
 		{"acceptedAt not UTC", accepted, func(s *Snapshot) { s.AcceptedAt = s.AcceptedAt.In(otherZone) }, "acceptedAt must be in UTC"},
 		{"worker acceptedAt not UTC", accepted, func(s *Snapshot) { s.Workers[0].AcceptedAt = fixtureTime.In(otherZone) }, "worker[1]: acceptedAt must be in UTC"},
+		{"no acceptedAt", accepted, func(s *Snapshot) { s.AcceptedAt = time.Time{} }, "acceptedAt must not be zero"},
+		{"no updatedAt", accepted, func(s *Snapshot) { s.UpdatedAt = time.Time{} }, "updatedAt must not be zero"},
+		{"no supervisor", accepted, func(s *Snapshot) { s.Supervisor = ProcessIdentity{} }, "supervisor pid and createTime must be positive"},
+		{"no workers", accepted, func(s *Snapshot) { s.Workers = nil }, "at least one worker required"},
 		{"no execution timeout", accepted, func(s *Snapshot) { s.Workers[0].ExecutionTimeout = "" }, "executionTimeout must not be empty"},
 		{"accepted with a running worker", accepted, func(s *Snapshot) { s.Workers[0].State = WorkerRunning }, "must be queued in accepted"},
 		{"accepted with an error", accepted, func(s *Snapshot) { s.Error = "boom" }, "accepted: error must be empty"},
 		{"running", started, func(*Snapshot) {}, ""},
+		{"running with nobody running", started, func(s *Snapshot) { s.Workers[0].State = WorkerQueued }, "at least one worker must be running or terminal"},
 		{"running with a result", started, func(s *Snapshot) { s.Result = &run.Result{} }, "running: result must be nil"},
 		{"running with an error", started, func(s *Snapshot) { s.Error = "boom" }, "running: error must be empty"},
 		{"activity without a start", started, func(s *Snapshot) { s.Workers[0].StartedAt = nil }, "activity requires startedAt"},
@@ -67,6 +72,12 @@ func TestValidate(t *testing.T) {
 			early := fixtureTime.Add(-time.Hour)
 			s.Workers[0].FinishedAt = &early
 		}, "finishedAt must be >= acceptedAt"},
+		{"result status differs from state", finished, func(s *Snapshot) { s.Result.Status = contracts.RunFailed }, "result.status mismatch with snapshot state"},
+		{"finished before started", finished, func(s *Snapshot) {
+			late := s.UpdatedAt.Add(time.Second)
+			s.Workers[0].StartedAt = &late
+		}, "finishedAt must be >= acceptedAt"},
+		{"finished after the last update", finished, func(s *Snapshot) { s.UpdatedAt = s.AcceptedAt }, "finishedAt must be <= updatedAt"},
 		{"blank write path", accepted, writes("   "), "write path must not be empty"},
 		{"write path is the workspace", accepted, writes("."), "write path must not resolve to ."},
 		{"absolute write path", accepted, writes("/tmp/x"), "write path must be relative"},
