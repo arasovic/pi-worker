@@ -198,6 +198,7 @@ func TestWorkerAppliesTheRequestedThinkingLevel(t *testing.T) {
 			"requested thinking=xhigh unavailable; continuing with nearest available thinking=high", true},
 		{"nearest above", ThinkingMinimal, `"high","low"`, [2]string{"high", "low"}, false, ThinkingLow, above, true},
 		{"nearest is the default", ThinkingMax, `"off","medium"`, [2]string{"medium"}, false, ThinkingMedium, kept, false},
+		{"none listed", ThinkingMax, "", [2]string{"medium"}, false, ThinkingMedium, kept, false},
 		{"listed but rejected", ThinkingMax, `"medium","max"`, [2]string{"medium", "medium"}, true, ThinkingMedium, rejected, true},
 		{"nearest rejected", ThinkingMax, `"medium","xhigh"`, [2]string{"medium", "medium"}, true, ThinkingMedium, kept, true},
 	}
