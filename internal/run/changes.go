@@ -1,7 +1,6 @@
 package run
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // Changes is the manifest of workspace paths a run changed, measured by
@@ -184,7 +185,7 @@ func measureChanges(ctx context.Context, dir string, before *GitState, dirtyStam
 // measurement against the wrong base would quietly report the wrong
 // paths.
 func repoRoot(ctx context.Context, dir string) (string, error) {
-	out, err := gitOutput(ctx, dir, "rev-parse", "--show-toplevel")
+	out, err := gitexec.Run(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse --show-toplevel: %w", err)
 	}
@@ -228,7 +229,7 @@ func repoRoot(ctx context.Context, dir string) (string, error) {
 // replacement, and ordinary entries for everything that survives the
 // .git-marker rejection.
 func measureChangeFiles(ctx context.Context, root, head string, dirtyStamps map[string]fileStamp) (*Changes, error) {
-	trackedOut, err := gitOutput(ctx, root, "diff", "--numstat", "--no-renames", "--ignore-submodules=all", "-z", head, "--")
+	trackedOut, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-renames", "--ignore-submodules=all", "-z", head, "--")
 	if err != nil {
 		return nil, fmt.Errorf("git diff: %w", err)
 	}
@@ -241,7 +242,7 @@ func measureChangeFiles(ctx context.Context, root, head string, dirtyStamps map[
 	// a new file both print "+N/-0", and a removed file and a fully
 	// emptied file both print "+0/-N", so existence at the base is read
 	// from the tree and current presence from the workspace itself.
-	beforeTree, err := gitOutput(ctx, root, "ls-tree", "-r", "--name-only", "-z", head)
+	beforeTree, err := gitexec.Run(ctx, root, "ls-tree", "-r", "--name-only", "-z", head)
 	if err != nil {
 		return nil, fmt.Errorf("git ls-tree: %w", err)
 	}
@@ -249,7 +250,7 @@ func measureChangeFiles(ctx context.Context, root, head string, dirtyStamps map[
 	for _, path := range nulSplit(beforeTree) {
 		existed[path] = true
 	}
-	untrackedOut, err := gitOutput(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
+	untrackedOut, err := gitexec.Run(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
@@ -814,7 +815,7 @@ func snapshotGitMetadata(ctx context.Context, root string) (*gitMetadataSnapshot
 // index changes from a worker's add or commit do not make an otherwise
 // trustworthy manifest unavailable.
 func readIndexMetadata(ctx context.Context, root string) (bool, error) {
-	out, err := gitOutput(ctx, root, "ls-files", "-v", "-z", "--")
+	out, err := gitexec.Run(ctx, root, "ls-files", "-v", "-z", "--")
 	if err != nil {
 		return false, err
 	}
@@ -890,7 +891,7 @@ func readFileMode(ctx context.Context, root string) (bool, error) {
 // way a git command line would.
 func gitConfigValue(ctx context.Context, root string, args ...string) (string, error) {
 	full := append([]string{"config", "--get"}, args...)
-	out, err := gitOutput(ctx, root, full...)
+	out, err := gitexec.Run(ctx, root, full...)
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(out) == "" {
@@ -906,7 +907,7 @@ func gitConfigValue(ctx context.Context, root string, args ...string) (string, e
 // command's working directory (normally .git/info/exclude), so it is
 // resolved against the same root used for every other measurement path.
 func gitPath(ctx context.Context, root, name string) (string, error) {
-	out, err := gitOutput(ctx, root, "rev-parse", "--git-path", name)
+	out, err := gitexec.Run(ctx, root, "rev-parse", "--git-path", name)
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse --git-path %s: %w", name, err)
 	}
@@ -1022,7 +1023,7 @@ func snapshotTreeGitignoreRules(ctx context.Context, root string) (map[string]gi
 		{"ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ":(glob)**/.gitignore"},
 	}
 	for _, args := range listings {
-		out, err := gitOutput(ctx, root, args...)
+		out, err := gitexec.Run(ctx, root, args...)
 		if err != nil {
 			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 		}
@@ -1163,7 +1164,7 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	if err != nil {
 		return nil, err
 	}
-	trackedOut, err := gitOutput(ctx, root, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", base, "--")
+	trackedOut, err := gitexec.Run(ctx, root, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", base, "--")
 	if err != nil {
 		return nil, fmt.Errorf("git diff --name-only: %w", err)
 	}
@@ -1172,7 +1173,7 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	for _, path := range trackedRaw {
 		trackedPaths[strings.TrimSuffix(path, "/")] = true
 	}
-	untrackedOut, err := gitOutput(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
+	untrackedOut, err := gitexec.Run(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
@@ -1548,25 +1549,15 @@ func nulSplit(out string) []string {
 	return parts
 }
 
-// gitOutputAnyExit runs one read-only git command in dir and returns
-// its captured stdout whether or not the command exited non-zero; a
-// start failure or a context that expires or is cancelled is an error.
-// It is the sibling of gitOutput for the commands that exit non-zero as
-// their normal outcome, git diff --no-index chief among them.
+// gitOutputAnyExit runs one read-only git command in dir and returns its
+// stdout also when git exits non-zero, as git diff --no-index does for its
+// normal result. A start failure is an error. A kill by the context is not:
+// os/exec reports it as an exit error too.
 func gitOutputAnyExit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return stdout.String(), nil
-		}
-		return stdout.String(), err
+	out, err := gitexec.Run(ctx, dir, args...)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return out, nil
 	}
-	return stdout.String(), nil
+	return out, err
 }

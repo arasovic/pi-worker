@@ -19,6 +19,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/gitexec"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -340,7 +341,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 			beforeErr = err
 		} else {
 			repoRootVal = root
-			prefixOut, prefixErr := gitOutput(preCtx, req.Workspace, "rev-parse", "--show-prefix")
+			prefixOut, prefixErr := gitexec.Run(preCtx, req.Workspace, "rev-parse", "--show-prefix")
 			if prefixErr != nil {
 				beforeErr = fmt.Errorf("git rev-parse --show-prefix: %w", prefixErr)
 			} else {

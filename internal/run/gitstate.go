@@ -1,11 +1,11 @@
 package run
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // GitState is the git state of a workspace at one instant.
@@ -48,11 +48,10 @@ type GitInspector interface {
 	Inspect(ctx context.Context, dir string) (*GitState, error)
 }
 
-// DefaultGitInspector executes read-only git commands directly with
-// os/exec: no shell and no assembled command strings.
+// DefaultGitInspector runs read-only git commands through gitexec.
 type DefaultGitInspector struct{}
 
-// NewDefaultGitInspector returns the os/exec-backed inspector.
+// NewDefaultGitInspector returns the git-backed inspector.
 func NewDefaultGitInspector() GitInspector {
 	return &DefaultGitInspector{}
 }
@@ -79,15 +78,15 @@ func NewDefaultGitInspector() GitInspector {
 // command after the guard other than the unborn-HEAD case is returned
 // as an error.
 func (i *DefaultGitInspector) Inspect(ctx context.Context, dir string) (*GitState, error) {
-	inside, err := gitOutput(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	inside, err := gitexec.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	if err != nil || strings.TrimSpace(inside) != "true" {
 		return nil, nil
 	}
 	state := &GitState{}
-	if head, err := gitOutput(ctx, dir, "rev-parse", "HEAD"); err == nil {
+	if head, err := gitexec.Run(ctx, dir, "rev-parse", "HEAD"); err == nil {
 		state.Head = strings.TrimSpace(head)
 	}
-	branch, err := gitOutput(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
+	branch, err := gitexec.Run(ctx, dir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		// An unborn branch makes this command fail after printing the
 		// literal "HEAD" on stdout, same as a detached HEAD. That is the
@@ -98,37 +97,18 @@ func (i *DefaultGitInspector) Inspect(ctx context.Context, dir string) (*GitStat
 	} else if trimmed := strings.TrimSpace(branch); trimmed != "HEAD" {
 		state.Branch = trimmed
 	}
-	porcelain, err := gitOutput(ctx, dir, "-c", "status.showUntrackedFiles=all", "status", "--porcelain")
+	porcelain, err := gitexec.Run(ctx, dir, "-c", "status.showUntrackedFiles=all", "status", "--porcelain")
 	if err != nil {
 		return nil, fmt.Errorf("git status: %w", err)
 	}
 	state.Dirty = porcelain != ""
-	stash, err := gitOutput(ctx, dir, "stash", "list", "--format=%H %gs")
+	stash, err := gitexec.Run(ctx, dir, "stash", "list", "--format=%H %gs")
 	if err != nil {
 		return nil, fmt.Errorf("git stash list: %w", err)
 	}
 	state.StashEntries = nonEmptyLines(stash)
 	state.Stashes = len(state.StashEntries)
 	return state, nil
-}
-
-// gitOutput runs one read-only git command in dir and returns its
-// captured stdout. A start failure, a non-zero exit, or a context that
-// expires or is cancelled while the command runs is returned as an
-// error; the command's stderr never reaches the caller.
-func gitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		// The captured stdout stays meaningful on failure: an unborn
-		// branch's rev-parse prints the literal "HEAD" before failing.
-		return stdout.String(), err
-	}
-	return stdout.String(), nil
 }
 
 // nonEmptyLines returns the non-empty lines of output in order. It

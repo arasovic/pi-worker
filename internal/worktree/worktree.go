@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // Prepared describes a freshly created worktree.
@@ -77,17 +78,15 @@ func samePath(a, b string) bool {
 // runGitFunc is the seam for testing. It defaults to runGit.
 var runGitFunc = runGit
 
-// runGit runs one git command in dir and returns its captured stdout.
+// runGit runs one git command in dir and returns its trimmed stdout. A failure
+// states the command and git's stderr.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	var stdout, stderr strings.Builder
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	out, err := gitexec.Run(ctx, dir, args...)
+	var gitErr *gitexec.Error
+	if errors.As(err, &gitErr) {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(gitErr.Stderr))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return strings.TrimSpace(out), nil
 }
 
 // resolveMainRoot resolves the main worktree root from dir. Managed
