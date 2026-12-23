@@ -34,8 +34,7 @@ type Result struct {
 	Checks        []Check `json:"checks"`
 }
 
-// Dependencies is what Run asks about the machine. Workspace, CatalogFactory and
-// InspectGit may be nil, and the check that needs one then says so.
+// Dependencies is what Run asks about the machine.
 type Dependencies struct {
 	Lookup         func(string) (string, error)
 	Version        func(ctx context.Context, executable string) (string, error)

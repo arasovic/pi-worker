@@ -182,7 +182,7 @@ func (c *rpcClient) send(req request) (sentRequest, error) {
 	sent := sentRequest{id: req.ID, kind: req.Type, started: time.Now()}
 	c.debug.Log("rpc="+sent.kind, debugStarted)
 	if err := c.out.WriteFrame(req); err != nil {
-		return sentRequest{}, c.failRPC(sent, newTransportError(err))
+		return sentRequest{}, c.failRPC(sent, &transportError{err: err})
 	}
 	return sent, nil
 }
@@ -257,6 +257,6 @@ func frameError(err error) error {
 	case errors.Is(err, errFrameTooLarge):
 		return newProtocolError("oversized rpc frame (limit %d bytes)", maxFrameBytes)
 	default:
-		return newTransportError(err)
+		return &transportError{err: err}
 	}
 }

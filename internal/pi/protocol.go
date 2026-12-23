@@ -30,20 +30,9 @@ type transportError struct {
 	err error
 }
 
-func (e *transportError) Error() string {
-	return "pi rpc stream failed"
-}
+func (e *transportError) Error() string { return "pi rpc stream failed" }
 
-func (e *transportError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.err
-}
-
-func newTransportError(err error) error {
-	return &transportError{err: err}
-}
+func (e *transportError) Unwrap() error { return e.err }
 
 // ProtocolError reports a deterministic RPC protocol violation, such as
 // malformed JSON, an empty or oversized frame, an unknown request ID or a

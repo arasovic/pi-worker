@@ -84,7 +84,7 @@ func (in *inspection) checkConfig() {
 
 // checkCatalog lists the models in the workspace.
 func (in *inspection) checkCatalog(ctx context.Context) error {
-	in.resolveWorkspace()
+	in.workspace, in.workspaceErr = in.deps.Workspace()
 	in.models, in.catalogErr = in.listModels(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return contextFailure(ctxErr)
@@ -97,27 +97,14 @@ func (in *inspection) checkCatalog(ctx context.Context) error {
 	return nil
 }
 
-func (in *inspection) resolveWorkspace() {
-	if in.deps.Workspace == nil {
-		in.workspaceErr = errors.New("workspace resolver unavailable")
-		return
-	}
-	in.workspace, in.workspaceErr = in.deps.Workspace()
-}
-
 func (in *inspection) listModels(ctx context.Context) ([]pi.ModelProjection, error) {
 	if in.lookupErr != nil {
 		return nil, &pi.ReadinessError{Message: "pi executable is unavailable"}
 	}
-	unavailable := errors.New("catalog unavailable")
-	if in.workspaceErr != nil || in.deps.CatalogFactory == nil {
-		return nil, unavailable
+	if in.workspaceErr != nil {
+		return nil, in.workspaceErr
 	}
-	catalog := in.deps.CatalogFactory(in.executable)
-	if catalog == nil {
-		return nil, unavailable
-	}
-	return catalog.List(ctx, pi.CatalogRequest{Workspace: in.workspace, Debug: in.deps.Debug})
+	return in.deps.CatalogFactory(in.executable).List(ctx, pi.CatalogRequest{Workspace: in.workspace, Debug: in.deps.Debug})
 }
 
 func (in *inspection) checkDefaultModel() {
@@ -138,12 +125,8 @@ func (in *inspection) checkDefaultModel() {
 // Such a run has no change manifest and no declared-writes check. The check asks
 // the guard that a run asks, so the two cannot disagree about a directory.
 func (in *inspection) checkWorkspace(ctx context.Context) error {
-	switch {
-	case in.workspaceErr != nil:
+	if in.workspaceErr != nil {
 		in.add("workspace", CheckWarning, "Workspace could not be determined; git state was not checked")
-		return nil
-	case in.deps.InspectGit == nil:
-		in.add("workspace", CheckWarning, "No git inspector is configured; git state was not checked")
 		return nil
 	}
 	state, err := in.deps.InspectGit(ctx, in.workspace)

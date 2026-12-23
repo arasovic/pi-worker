@@ -169,15 +169,9 @@ func TestRunReportsEachProblem(t *testing.T) {
 			messages: map[int]string{5: "Workspace is inside a confirmed git work tree, but its git state could not be fully measured; a run there would omit its change manifest and skip its declared-writes check"},
 		},
 		{
-			name:     "no git inspector",
-			edit:     func(d *Dependencies) { d.InspectGit = nil },
-			want:     "ooooow",
-			messages: map[int]string{5: "No git inspector is configured; git state was not checked"},
-		},
-		{
 			name: "no workspace",
 			edit: func(d *Dependencies) {
-				d.Workspace = nil
+				d.Workspace = func() (string, error) { return "", seededError }
 				d.InspectGit = func(context.Context, string) (*gitchange.State, error) {
 					t.Error("git was asked without a workspace")
 					return nil, nil
