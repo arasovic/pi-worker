@@ -29,8 +29,8 @@ type startLine struct {
 	CreateTime int64 `json:"createTime,omitempty"`
 }
 
-// processLine names a process of a run that is in flight: the one a worker
-// started, or a descendant of it.
+// processLine names a process of a run that is in flight. It is the process a
+// worker started or a descendant of it.
 type processLine struct {
 	SchemaVersion int    `json:"schemaVersion"`
 	Event         string `json:"event"`

@@ -96,10 +96,10 @@ func (g *Gate) Reconcile() error {
 	return nil
 }
 
-// updateState runs one transition under the lock: load, remove the tickets of
-// owners that are gone, apply update, and save if either changed the state. The
-// removal is saved even when update fails, and a failed save then wins over the
-// error of update.
+// updateState runs one transition under the lock. It loads the state, removes
+// the tickets of owners that are gone, applies update, and saves if either step
+// changed the state. The removal is saved even when update fails, and a failed
+// save then wins over the error of update.
 func (g *Gate) updateState(update func(*state) (changed bool, err error)) error {
 	unlock, err := lockState(g.root)
 	if err != nil {

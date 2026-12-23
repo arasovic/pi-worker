@@ -25,8 +25,8 @@ func NewReader(dir string) Reader {
 	return Reader{dir: dir, procs: newSystemProcesses(), now: time.Now, beforeOpen: func() {}}
 }
 
-// entry is one run in the records directory, in either layout: a run directory
-// named by its run id, or the older flat <id>.jsonl record.
+// entry is one run in the records directory. It is a run directory named by its
+// run id, or a flat <id>.jsonl record of the older layout.
 type entry struct {
 	id   string
 	path string
@@ -41,9 +41,9 @@ func (e entry) recordPath() string {
 	return e.path
 }
 
-// entries lists the runs in id order: os.ReadDir sorts by name and '.' sorts
-// before every digit, so the two layouts interleave correctly. Every other entry
-// of the directory is left out.
+// entries lists the runs in id order and leaves out every other entry. os.ReadDir
+// sorts by name and '.' sorts before every digit, so the two layouts interleave
+// correctly.
 func (r Reader) entries() ([]entry, error) {
 	files, err := os.ReadDir(r.dir)
 	if err != nil {

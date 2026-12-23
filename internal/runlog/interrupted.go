@@ -28,7 +28,7 @@ const UnknownGrace = time.Hour
 // returned, so each run is returned once. When the marker cannot be written the
 // paths come with an error. A missing records directory holds no runs.
 //
-// Accepted limits, each costing one wrong or missing warning at worst:
+// Each of these accepted limits costs one wrong or missing warning at worst.
 //   - A record without a creation time looks alive while any process holds its
 //     pid.
 //   - A process that exited and is not reaped yet still looks alive.

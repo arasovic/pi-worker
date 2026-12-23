@@ -11,12 +11,10 @@ import (
 	"syscall"
 )
 
-// AcquireOwnerLock creates runDir/owner.lock and takes an exclusive
-// lock on it, blocking only while a probe briefly holds a shared lock.
-// The file must not exist yet: a pre-existing file or a symbolic link
-// at that name is refused, so the lock is always one this process
-// created. The caller keeps the returned file open for as long as it
-// owns the run; closing it, or exiting, releases the lock.
+// AcquireOwnerLock creates owner.lock in runDir and takes an exclusive lock on
+// it. It refuses any entry that already has the name, so the lock is always one
+// that this process created. It blocks only while a probe holds a shared lock.
+// The lock lasts until the caller closes the returned file or exits.
 func AcquireOwnerLock(runDir string) (*os.File, error) {
 	path := filepath.Join(runDir, OwnerLockName)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
@@ -30,9 +28,9 @@ func AcquireOwnerLock(runDir string) (*os.File, error) {
 	return f, nil
 }
 
-// ProbeOwnerLock reports the state of runDir's owner lock without ever
-// creating the file. It takes a shared lock, so concurrent probes never
-// see each other as the owner.
+// ProbeOwnerLock reports the state of the owner lock in runDir and never creates
+// the file. It takes a shared lock, so two probes never see each other as the
+// owner.
 func ProbeOwnerLock(runDir string) LockState {
 	f, err := os.OpenFile(filepath.Join(runDir, OwnerLockName), os.O_RDONLY|syscall.O_NOFOLLOW|openNonBlock, 0)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -53,9 +51,8 @@ func ProbeOwnerLock(runDir string) LockState {
 	return LockFree
 }
 
-// TryLockOwner takes an exclusive lock on an already open owner lock
-// file without waiting. It reports false with a nil error when another
-// process holds the lock.
+// TryLockOwner takes an exclusive lock on an open owner lock file without
+// waiting. It returns false and no error when another process holds the lock.
 func TryLockOwner(f *os.File) (bool, error) {
 	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {

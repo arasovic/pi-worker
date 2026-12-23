@@ -82,8 +82,8 @@ func (r Reader) loadLedger() *ledger {
 	return l
 }
 
-// saveLedger replaces the marker. The directory is not synced: a marker lost to
-// a power failure only repeats a warning.
+// saveLedger replaces the marker. It does not sync the directory, because a
+// marker lost to a power failure only repeats a warning.
 func (r Reader) saveLedger(l *ledger) error {
 	m := marker{SchemaVersion: markerSchemaVersion, Watermark: l.watermark}
 	for id := range l.reported {

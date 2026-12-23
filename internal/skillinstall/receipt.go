@@ -69,8 +69,8 @@ type Target struct {
 	Files []FileHash `json:"files"`
 }
 
-// FileHash is one installed file: its slash-separated path below the target and
-// the SHA-256 of its content, or of the destination for a symlink.
+// FileHash is one installed file. Path is slash-separated and relative to the
+// target. SHA256 covers the content of a file and the destination of a symlink.
 type FileHash struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`

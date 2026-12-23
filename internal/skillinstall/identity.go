@@ -17,8 +17,8 @@ const (
 
 const skillFile = "SKILL.md"
 
-// hasValidSkillIdentity reports whether the directory at path holds this skill:
-// the marker file and a skill file that names pi-worker.
+// hasValidSkillIdentity reports whether the directory at path holds this skill,
+// which needs the marker file and a skill file that names pi-worker.
 func hasValidSkillIdentity(path string) bool {
 	before, err := os.Lstat(path)
 	if err != nil || !before.IsDir() {
@@ -36,7 +36,7 @@ func hasValidSkillIdentity(path string) bool {
 	return err == nil && after.IsDir() && os.SameFile(before, after)
 }
 
-// hasPiWorkerFrontMatter accepts a closed front matter block of "key: value"
+// hasPiWorkerFrontMatter accepts a closed front matter block of key and value
 // lines that names pi-worker exactly once. It is stricter than YAML on purpose.
 func hasPiWorkerFrontMatter(data []byte) bool {
 	lines := strings.Split(string(data), "\n")
@@ -88,8 +88,8 @@ func unquote(value string) string {
 }
 
 // hasVerifiedReceiptEvidence reports whether an installed receipt can prove
-// anything: exactly one canonical target that holds this skill, with the marker
-// and the skill file among its recorded files.
+// anything. That needs exactly one canonical target that holds this skill, with
+// the marker and the skill file among its recorded files.
 func hasVerifiedReceiptEvidence(r Receipt) bool {
 	var canonical []Target
 	for _, target := range r.Targets {

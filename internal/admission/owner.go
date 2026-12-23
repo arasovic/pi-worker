@@ -7,8 +7,9 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// OwnerIdentity names one process: its pid and its creation time as the process
-// table reports it. A pid alone can be reused. The zero value names no process.
+// OwnerIdentity names one process by its pid and its creation time, as the
+// process table reports them. A pid alone can be reused. The zero value names no
+// process.
 type OwnerIdentity struct {
 	PID        int
 	CreateTime int64
@@ -46,8 +47,8 @@ func systemProcesses() processes {
 	}
 }
 
-// current returns the identity of this process. It fails rather than returning
-// an identity that another process could match.
+// current returns the identity of this process. A lookup that leaves the
+// identity incomplete is an error, so that no other process can match it.
 func (p processes) current() (OwnerIdentity, error) {
 	pid := p.self()
 	if pid <= 0 {

@@ -10,8 +10,8 @@ import (
 	"github.com/arasovic/pi-worker/internal/piversion"
 )
 
-// inspection is one Run: its result so far, and what a later check needs from an
-// earlier one.
+// inspection is one Run. It holds the result so far and what a later check
+// needs from an earlier one.
 type inspection struct {
 	deps   Dependencies
 	result Result
@@ -134,9 +134,9 @@ func (in *inspection) checkDefaultModel() {
 	}
 }
 
-// checkWorkspace only warns: a run outside a git work tree still works, without
-// its change manifest and its declared-writes check. It asks the guard that a
-// run asks, so the two cannot disagree about a directory.
+// checkWorkspace only warns, because a run outside a git work tree still works.
+// Such a run has no change manifest and no declared-writes check. The check asks
+// the guard that a run asks, so the two cannot disagree about a directory.
 func (in *inspection) checkWorkspace(ctx context.Context) error {
 	switch {
 	case in.workspaceErr != nil:
@@ -162,8 +162,8 @@ func (in *inspection) checkWorkspace(ctx context.Context) error {
 	return nil
 }
 
-// catalogFailure returns the error of a finished inspection: a catalog that
-// failed for another reason than a machine that is not ready.
+// catalogFailure returns the error of a finished inspection. It is set when the
+// catalog failed for another reason than a machine that is not ready.
 func (in *inspection) catalogFailure() error {
 	var readiness *pi.ReadinessError
 	if in.catalogErr == nil || errors.As(in.catalogErr, &readiness) {

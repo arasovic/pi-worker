@@ -22,7 +22,7 @@ type Run struct {
 const (
 	OutcomeRunning     = "running"     // not finished, and its owner is alive
 	OutcomeInterrupted = "interrupted" // not finished, and its owner is gone
-	OutcomeError       = "error"       // the run returned an error, not a result
+	OutcomeError       = "error"       // the run returned an error and no result
 	OutcomeUnknown     = "unknown"     // the record cannot be read
 )
 

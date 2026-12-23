@@ -1,5 +1,5 @@
-// Package releaseartifact builds the release archives of pi-worker: one tar.gz
-// per target and the checksums of all of them. The same source and options give
+// Package releaseartifact builds the release archives of pi-worker, one tar.gz
+// per target and a file with their checksums. The same source and options give
 // the same bytes.
 package releaseartifact
 

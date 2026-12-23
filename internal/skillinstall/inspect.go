@@ -140,8 +140,8 @@ func versionWithoutReleasePrefix(version string) string {
 	return version
 }
 
-// trackedTargetPaths lists what the receipt tracks: each directory, and for a
-// directory of links each link.
+// trackedTargetPaths lists what the receipt tracks, which is each directory and
+// each link of a directory of links.
 func trackedTargetPaths(targets []Target) []string {
 	paths := []string{}
 	for _, target := range targets {
@@ -181,8 +181,9 @@ func recoveryFor(r Receipt, status InspectionStatus, found targetReport) []strin
 }
 
 // mayRemoveGlobally reports whether the global remove command of a blocked
-// receipt is safe to show: every affected path is one the user was told to back
-// up, and the changed targets are exactly the ones the receipt calls drifted.
+// receipt is safe to show. That needs every affected path to be one the user was
+// told to back up, and the changed targets to be exactly those the receipt calls
+// drifted.
 func mayRemoveGlobally(r Receipt, found targetReport) bool {
 	globalRemove := []string{"npx --yes skills@" + PinnedSkillsVersion + " remove pi-worker -g -y", SafeRecoveryCommand}
 	if r.Outcome != OutcomeBlocked || len(found.missing) > 0 || !slices.Equal(r.Recovery, globalRemove) {

@@ -113,8 +113,8 @@ func (r Reader) indexProcesses() (processIndex, error) {
 		byGroup:    make(map[int][]int, len(rows)),
 		byPID:      make(map[int]liveProcess, len(rows)),
 		unreadable: make(map[int]bool),
-		// Taken after the read, which takes time: a process started during it
-		// must not look as if it came from the future.
+		// Taken after the read, which takes time, so that a process started
+		// during it does not look as if it came from the future.
 		now: r.now().UnixMilli(),
 	}
 	for _, row := range rows {
@@ -145,9 +145,9 @@ func (t processIndex) survivors(run endedRun) []int {
 }
 
 // groupMembers returns the live members of the process group of worker that the
-// run can have started: not older than the worker, and not newer than ceiling. A
-// worker leads a group numbered by its pid, and its children stay in it after
-// they are reparented.
+// run can have started. Those are not older than the worker and not newer than
+// ceiling. A worker leads a group numbered by its pid, and its children stay in
+// it after they are reparented.
 //
 // Pid reuse decides whose group that number is now. A holder of the pid that
 // leads its own group and is not the worker owns the group, so nothing is

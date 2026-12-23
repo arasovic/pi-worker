@@ -25,9 +25,9 @@ func (r Reader) ownerAlive(runDir string, pid int, createTime int64) bool {
 }
 
 // processAlive reports whether pid is still held by the process that was created
-// at createTime. A reader must never call a live run dead, so every doubt
-// answers true: a failed lookup, and a creation time that no process can have on
-// either side. Without a usable createTime the pid alone decides.
+// at createTime. A reader must never call a live run dead, so a failed lookup
+// answers true, and so does a creation time that no process can have. Without a
+// usable createTime the pid alone decides.
 func (r Reader) processAlive(pid int, createTime int64) bool {
 	// Converting such a pid to the int32 of the lookup would name another
 	// process. Only a damaged record holds one.
@@ -53,8 +53,8 @@ func (r Reader) processAlive(pid int, createTime int64) bool {
 }
 
 // usableCreateTime reports whether a process can have been created at
-// createTime: after the first second of the epoch and not after now, both in
-// milliseconds.
+// createTime, which is after the first second of the epoch and not after now.
+// Both times are in milliseconds.
 func usableCreateTime(createTime, now int64) bool {
 	return time.UnixMilli(createTime).Unix() > 0 && createTime <= now
 }

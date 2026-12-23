@@ -10,9 +10,9 @@ import (
 
 const runIDTimestampFormat = "20060102T150405Z" // 16 bytes
 
-// RunID returns the id of a run of this process that started at startedAt: the
-// UTC time and the process id, which separates runs of the same second. The id
-// names the run directory.
+// RunID returns the id of a run of this process that started at startedAt. It is
+// made of the UTC time and the process id, which separates runs of one second.
+// The id names the run directory.
 func RunID(startedAt time.Time) string {
 	return startedAt.UTC().Format(runIDTimestampFormat) + "-" + strconv.Itoa(os.Getpid())
 }
