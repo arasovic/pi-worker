@@ -1,3 +1,5 @@
+// Command notices writes THIRD_PARTY_NOTICES, or checks that the file matches
+// the modules a release bundles.
 package main
 
 import (
