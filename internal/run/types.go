@@ -66,8 +66,8 @@ type Worktree struct {
 type Result struct {
 	SchemaVersion int                 `json:"schemaVersion"`
 	Status        contracts.RunStatus `json:"status"`
-	// Outcome words the exit code. The CLI fills it, and it is never omitted
-	// because an absent value must not read as success.
+	// Outcome words the exit code. The supervisor fills it, and it is never
+	// omitted because an absent value must not read as success.
 	Outcome      contracts.Outcome `json:"outcome"`
 	Workers      []pi.WorkerResult `json:"workers"`
 	Verification *Verification     `json:"verification,omitempty"`
@@ -82,6 +82,6 @@ type Result struct {
 	// LeftoverProcesses still carried the run marker when the run ended. An
 	// empty list does not prove that nothing was left behind.
 	LeftoverProcesses []LeftoverProcess `json:"leftoverProcesses,omitempty"`
-	// Worktree is filled by the CLI after Run returns.
+	// Worktree is filled by the supervisor after Run returns.
 	Worktree *Worktree `json:"worktree,omitempty"`
 }
