@@ -2,88 +2,140 @@ package gitchange
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// runGit executes one git command in dir and fails the test on any
-// error, returning combined output.
-func runGit(t *testing.T, dir string, args ...string) string {
+// template is a repository whose one commit holds file.txt. Tests copy it,
+// which costs far less than building one with git.
+var template string
+
+func TestMain(m *testing.M) {
+	home, err := os.MkdirTemp("", "gitchange-home")
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Set once for the whole binary, so that tests can run in parallel.
+	os.Setenv("HOME", home)
+	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// git's own directory first: the macOS /usr/bin/git is a shim that costs
+	// more than most git commands.
+	if out, err := exec.Command("git", "--exec-path").Output(); err == nil {
+		os.Setenv("PATH", strings.TrimSpace(string(out))+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	template = filepath.Join(home, "template")
+	if err := buildTemplate(template); err != nil {
+		log.Fatal(err)
+	}
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+func buildTemplate(dir string) error {
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\n"), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"config", "user.email", "test@pi-worker"},
+		{"config", "user.name", "pi-worker test"},
+		{"config", "gc.auto", "0"},
+		{"add", "file.txt"},
+		{"commit", "-q", "-m", "initial"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("git %v: %w\n%s", args, err, out)
+		}
+	}
+	return nil
+}
+
+func git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	output, err := cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, output)
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
-	return string(output)
+	return strings.TrimSpace(string(out))
 }
 
-// isolateGitConfig keeps temporary-repository tests independent of the
-// host user's git configuration and commit-signing setup.
-func isolateGitConfig(t *testing.T) {
-	t.Helper()
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("HOME", t.TempDir())
-}
-
-// newGitRepo creates an isolated repository in a fresh temporary
-// directory with one committed file and returns the directory.
-func newGitRepo(t *testing.T) string {
+// newRepo returns a copy of the template repository.
+func newRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
-	isolateGitConfig(t)
-	runGit(t, dir, "init", "-q")
-	runGit(t, dir, "config", "user.email", "test@pi-worker")
-	runGit(t, dir, "config", "user.name", "pi-worker test")
-	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-	runGit(t, dir, "add", "file.txt")
-	runGit(t, dir, "commit", "-q", "-m", "initial")
+	copyRepo(t, dir)
 	return dir
 }
 
-// gitCommit stages and commits every change in dir, the way a run that
-// commits its own work does; the change manifest must still report the
-// files because its base is the before-state HEAD, not the current one.
-func gitCommit(t *testing.T, dir string) {
+// copyRepo puts a copy of the template at dir, also inside another repository.
+func copyRepo(t testing.TB, dir string) {
 	t.Helper()
-	runGit(t, dir, "add", "-A")
-	runGit(t, dir, "commit", "-q", "-m", "work")
-}
-
-// edit is what one task does to the workspace. Tasks are numbered from 1.
-type edit func(task int, dir string) error
-
-// mutate is an edit that is the same for every task.
-func mutate(change func(dir string) error) edit {
-	return func(_ int, dir string) error { return change(dir) }
-}
-
-// byTask is an edit that differs per task. A task with no entry writes nothing.
-func byTask(changes map[int]func(dir string) error) edit {
-	return func(task int, dir string) error {
-		if change := changes[task]; change != nil {
-			return change(dir)
-		}
-		return nil
+	if err := os.CopyFS(dir, os.DirFS(template)); err != nil {
+		t.Fatal(err)
 	}
 }
 
-var idle = mutate(func(string) error { return nil })
-
-// measure captures dir, lets every task edit and settle in turn, and reports.
-func measure(t *testing.T, ctx context.Context, dir string, claims [][]string, tasks int, work edit) Report {
+func write(t testing.TB, dir, path, content string) {
 	t.Helper()
-	baseline := Capture(ctx, dir, claims)
-	for task := range tasks {
-		if err := work(task+1, dir); err != nil {
-			t.Fatalf("task %d: %v", task+1, err)
-		}
+	full := filepath.Join(dir, path)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rewrite replaces the content and puts the old modification time back.
+func rewrite(t testing.TB, dir, path, content string) {
+	t.Helper()
+	full := filepath.Join(dir, path)
+	before, err := os.Stat(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, path, content)
+	if err := os.Chtimes(full, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t testing.TB, dir, path string) {
+	t.Helper()
+	if err := os.RemoveAll(filepath.Join(dir, path)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commitAll(t testing.TB, dir string) {
+	t.Helper()
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "work")
+}
+
+// measure captures dir, lets each task work and settle in turn, and reports.
+// A task with a claim and no work never starts.
+func measure(t testing.TB, dir string, claims [][]string, tasks ...func()) Report {
+	t.Helper()
+	baseline := Capture(context.Background(), dir, claims)
+	for task, work := range tasks {
+		work()
 		if err := baseline.Settle(task); err != nil {
 			t.Fatalf("settle: %v", err)
 		}
@@ -95,16 +147,52 @@ func measure(t *testing.T, ctx context.Context, dir string, claims [][]string, t
 	return compared.Report()
 }
 
-func runWithChanges(t *testing.T, work edit, dir string) Report {
+// wantFiles checks a complete manifest, one line for each entry in order.
+func wantFiles(t testing.TB, changes *Changes, want ...string) {
 	t.Helper()
-	return measure(t, context.Background(), dir, nil, 1, work)
+	if changes.Omitted != "" || changes.Truncated || changes.TotalFiles != len(want) {
+		t.Errorf("manifest = omitted %q, truncated %v, total %d, want %d complete entries",
+			changes.Omitted, changes.Truncated, changes.TotalFiles, len(want))
+	}
+	if got := fileLines(changes); !slices.Equal(got, want) {
+		t.Errorf("files:\n got %q\nwant %q", got, want)
+	}
 }
 
-func runWithWrites(t *testing.T, work edit, dir string, tasks []string, claims [][]string) Report {
-	t.Helper()
-	return measure(t, context.Background(), dir, claims, len(tasks), work)
+func fileLines(changes *Changes) []string {
+	var lines []string
+	for _, f := range changes.Files {
+		line := fmt.Sprintf("%s %s +%d -%d", f.Status, f.Path, f.Added, f.Deleted)
+		for _, flag := range []struct {
+			set  bool
+			name string
+		}{{f.Binary, "binary"}, {f.Directory, "dir"}, {f.DirtyBefore, "dirtyBefore"}, {f.NoFinalNewline, "noFinalNewline"}} {
+			if flag.set {
+				line += " " + flag.name
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines
 }
 
-func declaredPaths(paths ...string) []string {
-	return append([]string{}, paths...)
+// wantOmitted checks that nothing is claimed about the changes, and that a run
+// with declarations gets no verdict either.
+func wantOmitted(t testing.TB, report Report, reason string) {
+	t.Helper()
+	if want := (&Changes{Omitted: reason}); !reflect.DeepEqual(report.Changes, want) {
+		t.Errorf("changes = %+v, want only the reason %q", *report.Changes, reason)
+	}
+	if report.Writes != nil && !reflect.DeepEqual(report.Writes, SkippedManifestUnavailable()) {
+		t.Errorf("writes = %+v, want a skipped check", *report.Writes)
+	}
+}
+
+// wantUndeclared checks a write check that was made and not truncated.
+func wantUndeclared(t testing.TB, report Report, paths ...string) {
+	t.Helper()
+	want := &WriteCheck{Undeclared: paths, UndeclaredCount: len(paths)}
+	if !reflect.DeepEqual(report.Writes, want) {
+		t.Errorf("writes = %+v, want %+v", report.Writes, want)
+	}
 }
