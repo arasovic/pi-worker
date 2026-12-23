@@ -2,6 +2,8 @@ package pi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -42,6 +44,26 @@ type WorkerRequest struct {
 	OnActivity ActivityObserver
 	// Controls, when set, steers the model turn while it is in flight.
 	Controls <-chan WorkerControl
+}
+
+// Validate refuses a request that no pi process should be launched for.
+func (r WorkerRequest) Validate() error {
+	if r.Model == "" {
+		return errors.New("model is required")
+	}
+	if _, ok := ParseThinkingLevel(string(r.ThinkingLevel)); r.ThinkingLevel != "" && !ok {
+		return fmt.Errorf("invalid thinking level %q", r.ThinkingLevel)
+	}
+	if r.Prompt == "" {
+		return errors.New("prompt is required")
+	}
+	if r.Workspace == "" {
+		return errors.New("workspace is required")
+	}
+	if _, _, ok := SplitModelSelector(r.Model); !ok {
+		return fmt.Errorf("invalid model selector %q: expected provider/model", r.Model)
+	}
+	return nil
 }
 
 // ProcessObserver is told the pid of a process a worker launched. The pid is

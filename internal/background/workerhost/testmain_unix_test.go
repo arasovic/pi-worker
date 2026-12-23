@@ -46,7 +46,7 @@ func runChild(mode string) int {
 	case "serve with a short write grace":
 		server := newServer(pipes)
 		server.writeGrace = time.Second
-		if _, err := server.serve(); err != nil {
+		if err := server.serve(); err != nil {
 			return roleproc.ExitExchangeFailed
 		}
 		return 0

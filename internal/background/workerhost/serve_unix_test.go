@@ -128,9 +128,8 @@ func TestServeCleansUpWhenTheResponsePipeBreaks(t *testing.T) {
 	if err := errors.Join(s.response.Close(), s.ownership.Close()); err != nil {
 		t.Fatal(err)
 	}
-	err := s.wait(t)
-	if err == nil || !strings.Contains(err.Error(), "write terminal result frame") || s.result.Status != pi.StatusCancelled {
-		t.Fatalf("serve = %+v, %v, want a cancelled result that could not be written", s.result, err)
+	if err := s.wait(t); err == nil || !strings.Contains(err.Error(), "write terminal result frame") {
+		t.Fatalf("serve = %v, want a result that could not be written", err)
 	}
 	bgtest.WaitProcessGone(t, piPID)
 }
@@ -244,8 +243,11 @@ func TestServeOwnerLossRace(t *testing.T) {
 		if err := s.ownership.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.wait(t); err != nil || s.result.Status != pi.StatusCancelled {
-			t.Fatalf("round %d: serve = %+v, %v, want cancelled", i, s.result, err)
+		if result := readResult(t, s.response); result.Status != pi.StatusCancelled {
+			t.Fatalf("round %d: result = %+v, want cancelled", i, result)
+		}
+		if err := s.wait(t); err != nil {
+			t.Fatalf("round %d: serve: %v", i, err)
 		}
 		bgtest.WaitProcessGone(t, piPID)
 		s.request.Close()

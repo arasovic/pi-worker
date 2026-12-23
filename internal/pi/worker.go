@@ -1,9 +1,6 @@
 package pi
 
-import (
-	"context"
-	"fmt"
-)
+import "context"
 
 // defaultWorker drives one worker through the host pi executable.
 type defaultWorker struct {
@@ -22,14 +19,15 @@ func New(executable string) Worker {
 // takes turns until one ends with a final answer or continuing cannot help. It
 // never falls back to another model.
 func (w *defaultWorker) Run(ctx context.Context, req WorkerRequest) (result WorkerResult) {
-	if req.Model == "" {
-		return WorkerResult{Status: StatusFailed, Error: "model is required"}
-	}
 	rep := newReport(req)
-	model, refusal := checkRequest(ctx, req)
-	if refusal != nil {
-		return rep.complete(*refusal)
+	if err := req.Validate(); err != nil {
+		return rep.complete(WorkerResult{Status: StatusFailed, Error: err.Error()})
 	}
+	if err := ctx.Err(); err != nil {
+		return rep.complete(classify(ctx, err))
+	}
+	model := modelName{selector: req.Model}
+	model.provider, model.id, _ = SplitModelSelector(req.Model)
 
 	debug := req.Debug.Worker(workerID(req.WorkerID))
 	stopHeartbeat := func() {}
@@ -54,31 +52,6 @@ func (w *defaultWorker) Run(ctx context.Context, req WorkerRequest) (result Work
 // modelName is a requested provider/model selector and its two parts.
 type modelName struct {
 	selector, provider, id string
-}
-
-// checkRequest refuses a request that no pi process should be launched for.
-func checkRequest(ctx context.Context, req WorkerRequest) (modelName, *WorkerResult) {
-	refuse := func(reason string) (modelName, *WorkerResult) {
-		return modelName{}, &WorkerResult{Status: StatusFailed, Error: reason}
-	}
-	if _, ok := ParseThinkingLevel(string(req.ThinkingLevel)); req.ThinkingLevel != "" && !ok {
-		return refuse(fmt.Sprintf("invalid thinking level %q", req.ThinkingLevel))
-	}
-	if req.Prompt == "" {
-		return refuse("prompt is required")
-	}
-	if req.Workspace == "" {
-		return refuse("workspace is required")
-	}
-	provider, id, ok := SplitModelSelector(req.Model)
-	if !ok {
-		return refuse(fmt.Sprintf("invalid model selector %q: expected provider/model", req.Model))
-	}
-	if err := ctx.Err(); err != nil {
-		ended := classify(ctx, err)
-		return modelName{}, &ended
-	}
-	return modelName{selector: req.Model, provider: provider, id: id}, nil
 }
 
 // workerID maps an unset worker identity onto worker 1.

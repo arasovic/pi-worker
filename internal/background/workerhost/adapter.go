@@ -54,8 +54,11 @@ func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult
 	if !roleproc.Supported {
 		return failed(req.Model, pi.StatusUnavailable, "start worker host: %v", roleproc.ErrUnsupported)
 	}
-	if err := checkRequest(req); err != nil {
+	if err := req.Validate(); err != nil {
 		return failed(req.Model, pi.StatusFailed, "%v", err)
+	}
+	if req.Controls != nil {
+		return failed(req.Model, pi.StatusFailed, "worker host: controls are not supported")
 	}
 	timeout, status, err := timeLeft(ctx)
 	if err != nil {
@@ -66,32 +69,6 @@ func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult
 		return failed(req.Model, pi.StatusFailed, "%v", err)
 	}
 	return a.execute(ctx, req, payload)
-}
-
-// checkRequest repeats the checks pi.Worker makes before it launches Pi, with
-// the same messages.
-func checkRequest(req pi.WorkerRequest) error {
-	if req.Model == "" {
-		return errors.New("model is required")
-	}
-	if req.ThinkingLevel != "" {
-		if parsed, ok := pi.ParseThinkingLevel(string(req.ThinkingLevel)); !ok || parsed != req.ThinkingLevel {
-			return fmt.Errorf("invalid thinking level %q", req.ThinkingLevel)
-		}
-	}
-	if req.Prompt == "" {
-		return errors.New("prompt is required")
-	}
-	if req.Workspace == "" {
-		return errors.New("workspace is required")
-	}
-	if _, _, ok := pi.SplitModelSelector(req.Model); !ok {
-		return fmt.Errorf("invalid model selector %q: expected provider/model", req.Model)
-	}
-	if req.Controls != nil {
-		return errors.New("worker host: controls are not supported")
-	}
-	return nil
 }
 
 // timeLeft turns the deadline of ctx into the execution timeout of a host. When

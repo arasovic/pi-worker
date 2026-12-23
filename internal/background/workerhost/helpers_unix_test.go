@@ -68,7 +68,6 @@ type served struct {
 	response  *os.File // host -> parent
 	ownership *os.File // parent -> host
 	done      chan error
-	result    pi.WorkerResult // valid once done delivered
 }
 
 // newServed opens the three pipes. The handler starts with start.
@@ -95,11 +94,7 @@ func newServed(t *testing.T) *served {
 }
 
 func (s *served) start() {
-	go func() {
-		result, err := s.server.serve()
-		s.result = result
-		s.done <- err
-	}()
+	go func() { s.done <- s.server.serve() }()
 }
 
 func (s *served) send(t *testing.T, req request) {

@@ -23,7 +23,7 @@ func Serve(stderr io.Writer) int {
 		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.WorkerHost, err)
 		return roleproc.ExitPipesUnavailable
 	}
-	if _, err := newServer(pipes).serve(); err != nil {
+	if err := newServer(pipes).serve(); err != nil {
 		fmt.Fprintf(stderr, "pi-worker: receive %s: %v\n", roleproc.WorkerHost, err)
 		return roleproc.ExitExchangeFailed
 	}
@@ -42,11 +42,8 @@ func newServer(pipes *roleproc.Child) *server {
 
 // serve reads one request, runs it, sends one result and closes the pipes. The
 // end of the ownership pipe cancels the run. The end of the request pipe does
-// not. It returns the result it sent or tried to send.
-func (s *server) serve() (result pi.WorkerResult, err error) {
-	if s.pipes == nil {
-		return pi.WorkerResult{}, fmt.Errorf("receive worker host: pipes must not be nil")
-	}
+// not.
+func (s *server) serve() (err error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stopWatching := watchOwner(s.pipes, cancel)
@@ -65,22 +62,21 @@ func (s *server) serve() (result pi.WorkerResult, err error) {
 	if err != nil {
 		return s.refuse(pi.StatusFailed, fmt.Sprintf("decode request frame: %v", err), err)
 	}
-	result, err = s.run(ctx, req)
+	result, err := s.run(ctx, req)
 	if err != nil {
 		// The pipe may end in half a frame, so no result can follow.
-		return result, err
+		return err
 	}
-	return result, s.sendResult(result)
+	return s.sendResult(result)
 }
 
 // refuse answers a request that cannot run. cause is returned only when the
 // answer cannot be sent.
-func (s *server) refuse(status pi.Status, message string, cause error) (pi.WorkerResult, error) {
-	result := pi.WorkerResult{Status: status, Error: "worker host: " + message}
-	if err := s.sendResult(result); err != nil {
-		return pi.WorkerResult{}, errors.Join(cause, err)
+func (s *server) refuse(status pi.Status, message string, cause error) error {
+	if err := s.sendResult(pi.WorkerResult{Status: status, Error: "worker host: " + message}); err != nil {
+		return errors.Join(cause, err)
 	}
-	return result, nil
+	return nil
 }
 
 // run runs the task and reports its progress. The error is the first report that
@@ -186,9 +182,6 @@ func watchOwner(pipes *roleproc.Child, cancel context.CancelFunc) (stop func() e
 			return
 		}
 		cancel()
-		if pipes.Request == nil {
-			return
-		}
 		if err := pipes.Request.SetReadDeadline(time.Now()); err != nil {
 			expireErr = fmt.Errorf("expire request read deadline after ownership loss: %w", err)
 		}
