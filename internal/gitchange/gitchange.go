@@ -136,6 +136,18 @@ func (b *Baseline) Compare() error {
 	return nil
 }
 
+// claimedBy keeps the stamps of the paths that task declared it writes.
+func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]fileStamp {
+	declared := reanchor(b.root, b.workspace, b.claims[task])
+	claimed := make(map[string]fileStamp, len(stamps))
+	for path, stamp := range stamps {
+		if pathDeclared(declared, path) {
+			claimed[path] = stamp
+		}
+	}
+	return claimed
+}
+
 // stampNow stamps the dirty paths under its own limit: a run that was
 // cancelled still has to be measured.
 func (b *Baseline) stampNow() (map[string]fileStamp, error) {

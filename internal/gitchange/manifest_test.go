@@ -851,7 +851,7 @@ func TestSnapshotStampEntryKindDistinguishesSymlinkFromRegularFile(t *testing.T)
 		t.Fatalf("stat symlink: %v", err)
 	}
 	stampTime := info.ModTime()
-	stamp, err := snapshotStamp(dir, "link", true)
+	stamp, err := snapshotStamp(dir, "link")
 	if err != nil {
 		t.Fatalf("snapshotStamp: %v", err)
 	}

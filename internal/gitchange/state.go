@@ -73,21 +73,6 @@ func Inspect(ctx context.Context, dir string) (*State, error) {
 	return state, nil
 }
 
-// nonEmptyLines returns the non-empty lines of output in order. It
-// splits on "\n" rather than scanning with a fixed token buffer, so a
-// single line longer than bufio.Scanner's 64 KiB default limit — a
-// stash subject, say — neither truncates the list nor stops the walk:
-// every following line is still returned.
-func nonEmptyLines(output string) []string {
-	lines := []string{}
-	for _, line := range strings.Split(output, "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			lines = append(lines, trimmed)
-		}
-	}
-	return lines
-}
-
 // diffState returns nil unless HEAD, the branch or the stash list moved. A
 // change of Dirty alone is not reported: modified files are what a run is for.
 func diffState(before, after *State) *StateChange {
