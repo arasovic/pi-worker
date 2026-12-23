@@ -66,7 +66,7 @@ func TestStoreRunLifecycle(t *testing.T) {
 	}
 }
 
-// Nothing but the snapshot and the owner lock is ever deleted.
+// Nothing but what the store writes is ever deleted.
 func TestRemoveRefusesADirectoryHoldingMore(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -91,7 +91,7 @@ func TestRemoveRefusesADirectoryHoldingMore(t *testing.T) {
 			}
 			before := dirNames(t, runDir)
 
-			if err := store.Remove(snap.RunID); err == nil || !strings.Contains(err.Error(), "exactly one snapshot.json entry") {
+			if err := store.Remove(snap.RunID); err == nil || !strings.Contains(err.Error(), "which the snapshot store did not write") {
 				t.Fatalf("Remove = %v, want a refusal", err)
 			}
 			if got := dirNames(t, runDir); !reflect.DeepEqual(got, before) {
@@ -129,8 +129,23 @@ func TestStoreUnknownAndMalformedRuns(t *testing.T) {
 	if _, err := store.Load(snap.RunID); errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "holds no snapshot") {
 		t.Errorf("Load without a snapshot = %v, want holds no snapshot", err)
 	}
-	if err := store.Remove(snap.RunID); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("Remove without a snapshot = %v, want fs.ErrNotExist", err)
+}
+
+// A supervisor killed during Create leaves its lock file and a temporary file.
+func TestRemoveClearsAHalfCreatedRun(t *testing.T) {
+	root := t.TempDir()
+	snap := newSnapshot(t)
+	runDir := filepath.Join(root, snap.RunID)
+	for _, name := range []string{runlog.OwnerLockName, ".snapshot.json.tmp-123456"} {
+		if err := errors.Join(os.MkdirAll(runDir, 0o700), os.WriteFile(filepath.Join(runDir, name), nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := newStore(t, root).Remove(snap.RunID); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if got := dirNames(t, root); len(got) != 0 {
+		t.Fatalf("root after Remove holds %q", got)
 	}
 }
 

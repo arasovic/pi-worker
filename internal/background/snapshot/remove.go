@@ -1,17 +1,22 @@
 package snapshot
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// Remove deletes the run of runID from the store. It deletes only a directory
-// holding the snapshot and at most the owner lock, held or free, never a run
-// record or a debug log. A failure after the first removal is reported as it
-// stands and nothing is restored.
+// Remove deletes the run of runID from the store, also one whose Create or
+// Replace was killed half way. It deletes only a directory that holds nothing
+// but their files, never a run record or a debug log. The owner lock may be
+// held. A failure after the first removal is reported as it stands and nothing
+// is restored.
 func (s *Store) Remove(runID string) error {
 	if _, err := runlog.ParseRunID(runID); err != nil {
 		return fmt.Errorf("remove snapshot (%s): %w", runID, err)
@@ -23,11 +28,11 @@ func (s *Store) Remove(runID string) error {
 }
 
 func (s *Store) removeRun(runID string) error {
-	dir, path := filepath.Join(s.root, runID), snapshotPath(s.root, runID)
+	dir := filepath.Join(s.root, runID)
 	if err := inspectRunDir(dir, "remove"); err != nil {
 		return err
 	}
-	if err := inspectSnapshotFile(path, "remove"); err != nil {
+	if err := inspectSnapshotFile(snapshotPath(s.root, runID), "remove"); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	files, err := removableFiles(dir)
@@ -51,20 +56,22 @@ func (s *Store) removeRun(runID string) error {
 	return nil
 }
 
-// removableFiles lists what Remove deletes in dir, the snapshot first. It
-// refuses a directory holding anything else.
+// removableFiles lists what Remove deletes in dir, the snapshot before the
+// owner lock. It refuses a directory holding anything else.
 func removableFiles(dir string) ([]string, error) {
-	entries, err := os.ReadDir(dir) // sorted by name: the lock comes first
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("read run dir %s: %w", dir, err)
 	}
-	files := []string{filepath.Join(dir, runlog.SnapshotFileName)}
-	if len(entries) == 2 && entries[0].Name() == runlog.OwnerLockName && entries[0].Type().IsRegular() {
-		files = append(files, filepath.Join(dir, runlog.OwnerLockName))
-		entries = entries[1:]
-	}
-	if len(entries) != 1 || entries[0].Name() != runlog.SnapshotFileName {
-		return nil, fmt.Errorf("%s does not contain exactly one snapshot.json entry and at most an owner lock", dir)
+	var files []string
+	// The names are sorted, and snapshot.json comes after owner.lock.
+	for _, entry := range slices.Backward(entries) {
+		name := entry.Name()
+		known := name == runlog.SnapshotFileName || name == runlog.OwnerLockName || durable.IsTemp(name, runlog.SnapshotFileName)
+		if !known || !entry.Type().IsRegular() {
+			return nil, fmt.Errorf("%s holds %q, which the snapshot store did not write", dir, name)
+		}
+		files = append(files, filepath.Join(dir, name))
 	}
 	return files, nil
 }
