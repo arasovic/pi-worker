@@ -29,10 +29,7 @@ func receiveStart(pipes *roleproc.Child) (startResult, error) {
 
 func receiveStartWith(pipes *roleproc.Child, prepare prepareFunc) (result startResult, err error) {
 	defer func() { err = joinErrors(err, pipes.Close()) }()
-	if pipes == nil {
-		return startResult{}, fmt.Errorf("receive supervisor start: pipes must not be nil")
-	}
-	payload, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
+	payload, err := roleproc.ReadFrame(pipes.Request)
 	if err != nil {
 		// A transport failure is reported even when the rejection gets through.
 		cause := fmt.Errorf("receive supervisor start: read request frame: %w", err)
@@ -43,14 +40,11 @@ func receiveStartWith(pipes *roleproc.Child, prepare prepareFunc) (result startR
 		return startResult{}, rejectOnly(pipes.Response, err)
 	}
 	prep, err := prepare(req)
-	switch {
-	case err != nil && prep == nil:
+	if err != nil && prep == nil {
 		return startResult{}, rejectOnly(pipes.Response, err)
-	case err != nil:
+	}
+	if err != nil {
 		return rejectPrepared(pipes.Response, prep, err)
-	case prep == nil:
-		cause := fmt.Errorf("receive supervisor start: prepare returned no preparation")
-		return startResult{}, joinErrors(cause, reject(pipes.Response, cause))
 	}
 	return confirm(pipes.Response, req, prep)
 }
@@ -95,7 +89,7 @@ func confirm(w io.Writer, req Request, prep *preparation) (startResult, error) {
 		return result, joinErrors(cause, reject(w, cause))
 	}
 	counter := &byteCounter{w: w}
-	if err := roleproc.WriteFrame(counter, payload, roleproc.FrameLimit); err != nil {
+	if err := roleproc.WriteFrame(counter, payload); err != nil {
 		result, cause := unprepare(prep, fmt.Errorf("receive supervisor start: write accepted reply frame: %w", err))
 		// A rejection after part of the accepted frame would be read as its rest.
 		if counter.n > 0 {
@@ -112,7 +106,7 @@ func reject(w io.Writer, cause error) error {
 	if err != nil {
 		return fmt.Errorf("receive supervisor start: encode rejection frame: %w", err)
 	}
-	if err := roleproc.WriteFrame(w, payload, roleproc.FrameLimit); err != nil {
+	if err := roleproc.WriteFrame(w, payload); err != nil {
 		return fmt.Errorf("receive supervisor start: write rejection frame: %w", err)
 	}
 	return nil
@@ -121,10 +115,8 @@ func reject(w io.Writer, cause error) error {
 // rejectionReason is the text of cause, or a fixed text when that text cannot be
 // sent as a reason.
 func rejectionReason(cause error) string {
-	if cause != nil {
-		if text := cause.Error(); utf8.ValidString(text) && strings.TrimSpace(text) != "" {
-			return text
-		}
+	if text := cause.Error(); utf8.ValidString(text) && strings.TrimSpace(text) != "" {
+		return text
 	}
 	return "supervisor start rejected"
 }

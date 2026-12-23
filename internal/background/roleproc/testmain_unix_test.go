@@ -55,7 +55,7 @@ func runTestChild(r Role) int {
 		return 0
 	}
 	for {
-		payload, err := ReadFrame(child.Request, FrameLimit)
+		payload, err := ReadFrame(child.Request)
 		switch {
 		case err == io.EOF:
 			return 0
@@ -64,7 +64,7 @@ func runTestChild(r Role) int {
 		case bytes.Equal(payload, exitFrame):
 			return exitCode
 		}
-		if err := WriteFrame(child.Response, payload, FrameLimit); err != nil {
+		if err := WriteFrame(child.Response, payload); err != nil {
 			return 93
 		}
 	}

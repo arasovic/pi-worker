@@ -77,13 +77,7 @@ func (g *Gate) open() error {
 }
 
 // OwnerIdentity returns the process identity under which the Gate holds tickets.
-// A nil Gate has the zero identity.
-func (g *Gate) OwnerIdentity() OwnerIdentity {
-	if g == nil {
-		return OwnerIdentity{}
-	}
-	return g.owner
-}
+func (g *Gate) OwnerIdentity() OwnerIdentity { return g.owner }
 
 // updateState runs one transition under the lock. It loads the state, removes
 // the tickets of owners that are gone, applies update, and saves if either step

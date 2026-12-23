@@ -31,11 +31,6 @@ func (a Admission) check(tasks int) error {
 	if len(a.Tickets) != tasks {
 		return fmt.Errorf("admission: %d prepared tickets for %d tasks", len(a.Tickets), tasks)
 	}
-	for i, ticket := range a.Tickets {
-		if ticket == nil {
-			return fmt.Errorf("admission: prepared ticket %d is nil", i+1)
-		}
-	}
 	switch {
 	case a.RunID == "":
 		return fmt.Errorf("admission: runId must not be empty")

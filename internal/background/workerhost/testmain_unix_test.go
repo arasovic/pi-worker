@@ -41,7 +41,7 @@ func runChild(mode string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 90
 	}
-	readRequest := func() { _, _ = roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit) }
+	readRequest := func() { _, _ = roleproc.ReadFrame(pipes.Request) }
 	switch mode {
 	case "serve with a short write grace":
 		server := newServer(pipes)
@@ -62,7 +62,7 @@ func runChild(mode string) int {
 			return 91
 		}
 		for _, frame := range [][]byte{[]byte(`{"schemaVersion":1,"kind":"unknown"}`), result} {
-			if err := roleproc.WriteFrame(pipes.Response, frame, roleproc.FrameLimit); err != nil {
+			if err := roleproc.WriteFrame(pipes.Response, frame); err != nil {
 				return 92
 			}
 		}

@@ -67,10 +67,7 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (StartedRun, err
 	if err != nil {
 		return StartedRun{}, fmt.Errorf("start: %w", err)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := m.validateStartOptions(opts); err != nil {
+	if err := opts.validate(); err != nil {
 		return StartedRun{}, err
 	}
 	// A spent deadline must not create a worktree on the way to failing.
@@ -119,16 +116,9 @@ func roleExecutable(configured string) (string, error) {
 	return executable, nil
 }
 
-// validateStartOptions checks what the request cannot: the Manager itself, and
-// what preparing a worktree needs. The request validates everything else before
-// any process starts.
-func (m *Manager) validateStartOptions(opts StartOptions) error {
-	if m == nil {
-		return errors.New("start: nil manager")
-	}
-	if m.root == "" || m.admissionRoot == "" || m.maxModelWorkers <= 0 {
-		return errors.New("start: manager carries no roots or no positive worker limit")
-	}
+// validate checks what preparing a worktree needs. The request validates
+// everything else before any process starts.
+func (opts StartOptions) validate() error {
 	if opts.Workspace == "" {
 		return errors.New("start: workspace is required")
 	}

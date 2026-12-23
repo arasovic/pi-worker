@@ -103,7 +103,7 @@ func (p *preparation) rollback() error {
 
 // releaseOwnerLock tells every reader that the owner is gone.
 func (p *preparation) releaseOwnerLock() {
-	if p == nil || p.ownerLock == nil {
+	if p.ownerLock == nil {
 		return
 	}
 	p.ownerLock.Close()
@@ -114,9 +114,6 @@ func (p *preparation) releaseOwnerLock() {
 func cancelTickets(runID string, tickets []*admission.QueueTicket) error {
 	var errs []error
 	for i, ticket := range tickets {
-		if ticket == nil {
-			continue
-		}
 		if err := ticket.Cancel(); err != nil {
 			errs = append(errs, fmt.Errorf("cancel prepared ticket %d (run %s): %w", i+1, runID, err))
 		}

@@ -53,7 +53,7 @@ func (s *server) serve() (result pi.WorkerResult, err error) {
 	// The watch ends before the pipes it uses are closed.
 	defer func() { err = errors.Join(err, stopWatching(), s.pipes.Close()) }()
 
-	payload, err := roleproc.ReadFrame(s.pipes.Request, roleproc.FrameLimit)
+	payload, err := roleproc.ReadFrame(s.pipes.Request)
 	if err != nil {
 		status, reason := pi.StatusFailed, fmt.Sprintf("read request frame: %v", err)
 		if ctx.Err() != nil {
@@ -137,7 +137,7 @@ func (s *server) write(frame []byte) error {
 	if err := s.pipes.Response.SetWriteDeadline(time.Now().Add(s.writeGrace)); err != nil {
 		return fmt.Errorf("set write deadline: %w", err)
 	}
-	return roleproc.WriteFrame(s.pipes.Response, frame, roleproc.FrameLimit)
+	return roleproc.WriteFrame(s.pipes.Response, frame)
 }
 
 // progress sends the frames that precede the result. After the first failure the

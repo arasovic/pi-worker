@@ -57,9 +57,6 @@ const (
 
 func openInherited(fd int, name string) (*os.File, error) {
 	f := os.NewFile(uintptr(fd), fmt.Sprintf("/dev/fd/%d", fd))
-	if f == nil {
-		return nil, fmt.Errorf("open child %s fd %d: NewFile returned nil", name, fd)
-	}
 	if _, err := f.Stat(); err != nil {
 		return nil, closeAfter(fmt.Errorf("stat child %s fd %d: %w", name, fd, err), namedFile{name + " fd", f})
 	}

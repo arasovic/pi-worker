@@ -42,10 +42,6 @@ func TestOwnerIdentityIsSampledByOpen(t *testing.T) {
 	if got := g.OwnerIdentity(); got != testOwner {
 		t.Errorf("OwnerIdentity() = %+v, want %+v", got, testOwner)
 	}
-	var none *Gate
-	if got := none.OwnerIdentity(); got != (OwnerIdentity{}) {
-		t.Errorf("nil Gate OwnerIdentity() = %+v, want the zero value", got)
-	}
 }
 
 func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {

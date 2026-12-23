@@ -81,7 +81,7 @@ func runChild(mode string) int {
 // answerBadly prepares the run as receiveStart does, so that the reply differs
 // from a real one only in the intended damage.
 func answerBadly(pipes *roleproc.Child, mode string) error {
-	payload, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
+	payload, err := roleproc.ReadFrame(pipes.Request)
 	if err != nil {
 		return err
 	}
@@ -114,5 +114,5 @@ func answerBadly(pipes *roleproc.Child, mode string) error {
 		_, err = pipes.Response.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(reply))), reply[:len(reply)/2]...))
 		return err
 	}
-	return roleproc.WriteFrame(pipes.Response, reply, roleproc.FrameLimit)
+	return roleproc.WriteFrame(pipes.Response, reply)
 }

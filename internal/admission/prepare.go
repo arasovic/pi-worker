@@ -16,9 +16,6 @@ type Request struct {
 // consecutive in the queue. It returns one QueueTicket per request, in input
 // order. On error it enqueues nothing.
 func (g *Gate) Prepare(requests []Request) ([]*QueueTicket, error) {
-	if g == nil {
-		return nil, errors.New("admission prepare: gate must not be nil")
-	}
 	if len(requests) == 0 {
 		return nil, errors.New("admission prepare: requests must not be empty")
 	}

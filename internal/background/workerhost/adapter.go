@@ -49,9 +49,6 @@ func NewAdapter(config Config) *Adapter {
 // worker could never run is refused without starting a host, and so are
 // controls, which a host does not support.
 func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	// Checked first: where no host can run, a fault in the request is beside
 	// the point.
 	if !roleproc.Supported {

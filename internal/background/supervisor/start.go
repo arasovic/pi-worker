@@ -53,9 +53,6 @@ type starter struct {
 func newStarter() starter { return starter{start: startProcess} }
 
 func (s starter) run(ctx context.Context, executable string, req Request) (*snapshot.Snapshot, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	payload, err := requestFrame(req)
 	if err != nil {
 		return nil, err

@@ -15,9 +15,6 @@ import (
 // written, so no reader sees a snapshot whose lock is free while its owner
 // lives. A failed Create removes what it added.
 func (s *Store) Create(snap Snapshot) (*os.File, error) {
-	if s == nil || s.root == "" {
-		return nil, fmt.Errorf("create snapshot: nil store or empty root")
-	}
 	if err := snap.Validate(); err != nil {
 		return nil, fmt.Errorf("create snapshot: validate: %w", err)
 	}

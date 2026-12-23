@@ -94,10 +94,6 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 			t.Errorf("%s: state.json = %s, want %s", name, after, before)
 		}
 	}
-	var none *Gate
-	if _, err := none.Prepare(one); err == nil {
-		t.Error("Prepare on a nil Gate = nil, want an error")
-	}
 }
 
 func TestPrepareSavesTheRemovalOfGoneOwnersEvenWhenItFails(t *testing.T) {

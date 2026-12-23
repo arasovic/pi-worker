@@ -32,16 +32,10 @@ func (m *Manager) Status(runID string) (snapshot.Snapshot, error) {
 // is reported at once, as by Status. A run that cannot be read comes with the
 // zero Snapshot, so it is never taken for one that is still going.
 func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration) (snapshot.Snapshot, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
-	}
-	if m == nil {
-		return snapshot.Snapshot{}, fmt.Errorf("wait (%s): nil manager", runID)
 	}
 	found, err := m.locate("wait", runID)
 	if err != nil {

@@ -108,7 +108,7 @@ func (s *served) send(t *testing.T, req request) {
 	if err != nil {
 		t.Fatalf("encodeRequest: %v", err)
 	}
-	if err := roleproc.WriteFrame(s.request, payload, roleproc.FrameLimit); err != nil {
+	if err := roleproc.WriteFrame(s.request, payload); err != nil {
 		t.Fatalf("WriteFrame: %v", err)
 	}
 }
@@ -130,7 +130,7 @@ func readFrame(t *testing.T, f *os.File) response {
 	if err := f.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		t.Fatalf("set read deadline: %v", err)
 	}
-	payload, err := roleproc.ReadFrame(f, roleproc.FrameLimit)
+	payload, err := roleproc.ReadFrame(f)
 	if err != nil {
 		t.Fatalf("ReadFrame: %v", err)
 	}

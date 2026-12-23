@@ -42,10 +42,12 @@ type Manager struct {
 
 // NewManager returns a Manager that keeps run state under root and admits at
 // most maxModelWorkers live model workers through the gate at admissionRoot.
-// legacyRoot holds runs an older version started, which are only read; it may
-// be empty. Nothing is created on disk here, and Start refuses an empty root or
-// admissionRoot.
+// legacyRoot holds runs an older version started, which are only read. It may be
+// empty. Nothing is created on disk here.
 func NewManager(root, legacyRoot, admissionRoot string, maxModelWorkers int) (*Manager, error) {
+	if root == "" || admissionRoot == "" {
+		return nil, errors.New("the directories for runs and admission must not be empty")
+	}
 	if maxModelWorkers <= 0 {
 		return nil, fmt.Errorf("maxModelWorkers must be positive, got %d", maxModelWorkers)
 	}

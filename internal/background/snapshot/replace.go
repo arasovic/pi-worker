@@ -14,9 +14,6 @@ import (
 // before the rename leaves the previous snapshot in place. A failure after it
 // leaves one complete document, old or new.
 func (s *Store) Replace(snap Snapshot) error {
-	if s == nil || s.root == "" {
-		return fmt.Errorf("replace snapshot: nil store or empty root")
-	}
 	if err := snap.Validate(); err != nil {
 		return fmt.Errorf("replace snapshot: validate: %w", err)
 	}

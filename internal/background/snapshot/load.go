@@ -20,9 +20,6 @@ import (
 // Unknown fields are ignored, so an older binary reads a snapshot a newer one
 // wrote. A breaking change bumps schemaVersion.
 func (s *Store) Load(runID string) (Snapshot, error) {
-	if s == nil || s.root == "" {
-		return Snapshot{}, fmt.Errorf("load snapshot (%s): nil store or empty root", runID)
-	}
 	if _, err := runlog.ParseRunID(runID); err != nil {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): %w", runID, err)
 	}

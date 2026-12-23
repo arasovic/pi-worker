@@ -52,14 +52,14 @@ func (p *Process) Send(payload []byte) error {
 	if closed, err := p.requests.state(); closed {
 		return errors.Join(errRequestClosed, err)
 	}
-	return WriteFrame(p.requests.file, payload, FrameLimit)
+	return WriteFrame(p.requests.file, payload)
 }
 
 // Receive reads one response frame.
 func (p *Process) Receive() ([]byte, error) {
 	p.receiveMu.Lock()
 	defer p.receiveMu.Unlock()
-	return ReadFrame(p.responses.file, FrameLimit)
+	return ReadFrame(p.responses.file)
 }
 
 // CloseRequest closes the request pipe, so the child reads EOF.

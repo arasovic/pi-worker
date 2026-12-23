@@ -19,11 +19,8 @@ type Child struct {
 	err    error
 }
 
-// Close closes the files once and clears them. It is safe on a nil Child.
+// Close closes the files once and clears them.
 func (c *Child) Close() error {
-	if c == nil {
-		return nil
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {

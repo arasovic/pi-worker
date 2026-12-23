@@ -39,7 +39,7 @@ func TestServeAnswersABadRequestWithoutStartingPi(t *testing.T) {
 			return err
 		}, "worker host: read request frame: frame payload exceeds limit"},
 		{"not a request", func(_ *testing.T, request *os.File) error {
-			return roleproc.WriteFrame(request, []byte("not a request"), roleproc.FrameLimit)
+			return roleproc.WriteFrame(request, []byte("not a request"))
 		}, "worker host: decode request frame"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -13,9 +13,6 @@ import (
 // record or a debug log. A failure after the first removal is reported as it
 // stands and nothing is restored.
 func (s *Store) Remove(runID string) error {
-	if s == nil || s.root == "" {
-		return fmt.Errorf("remove snapshot (%s): nil store or empty root", runID)
-	}
 	if _, err := runlog.ParseRunID(runID); err != nil {
 		return fmt.Errorf("remove snapshot (%s): %w", runID, err)
 	}

@@ -63,7 +63,7 @@ func (x *exchange) serve(prepare prepareFunc) {
 
 func (x *exchange) send(t *testing.T, payload []byte) {
 	t.Helper()
-	if err := roleproc.WriteFrame(x.request, payload, roleproc.FrameLimit); err != nil {
+	if err := roleproc.WriteFrame(x.request, payload); err != nil {
 		t.Fatalf("write request: %v", err)
 	}
 }
@@ -71,7 +71,7 @@ func (x *exchange) send(t *testing.T, payload []byte) {
 // reply reads the one reply frame.
 func (x *exchange) reply(t *testing.T) ([]byte, reply) {
 	t.Helper()
-	payload, err := roleproc.ReadFrame(x.response, roleproc.FrameLimit)
+	payload, err := roleproc.ReadFrame(x.response)
 	if err != nil {
 		t.Fatalf("read reply: %v", err)
 	}
@@ -97,7 +97,7 @@ func (x *exchange) wait(t *testing.T) (startResult, error) {
 // supervisor's ends are closed.
 func (x *exchange) requireClosed(t *testing.T) {
 	t.Helper()
-	if _, err := roleproc.ReadFrame(x.response, roleproc.FrameLimit); !errors.Is(err, io.EOF) {
+	if _, err := roleproc.ReadFrame(x.response); !errors.Is(err, io.EOF) {
 		t.Errorf("read after the reply = %v, want EOF", err)
 	}
 	if x.pipes.Request != nil || x.pipes.Response != nil {
