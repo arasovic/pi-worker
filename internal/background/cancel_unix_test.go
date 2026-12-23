@@ -8,121 +8,84 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
-	"github.com/arasovic/pi-worker/internal/background/snapshot"
-	"github.com/arasovic/pi-worker/internal/contracts"
-	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
+	"golang.org/x/sys/unix"
 )
 
-// TestManagerCancelTerminalSnapshotDoesNotSignal proves that a terminal
-// snapshot is returned as-is without consulting or signalling its supervisor.
-func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
-	identity := liveIdentity(t)
-
-	snap, err := snapshot.New(snapshot.Acceptance{
-		RunID:            makeRunID(fixtureTime),
-		AcceptedAt:       fixtureTime,
-		Workspace:        t.TempDir(),
-		Supervisor:       identity,
-		Tasks:            []run.Task{fixtureTask()},
-		ExecutionTimeout: time.Minute,
-	})
-	if err != nil {
-		t.Fatalf("build snapshot: %v", err)
-	}
-	finishedAt := fixtureTime.Add(time.Second)
-	snap.State = snapshot.RunCompleted
-	snap.Terminal = true
-	snap.UpdatedAt = finishedAt
-	snap.Status = ptrRunStatus(contracts.RunCompleted)
-	outcome := contracts.OutcomeCompleted
-	snap.Outcome = &outcome
-	snap.Workers[0].State = snapshot.WorkerCompleted
-	snap.Workers[0].FinishedAt = &finishedAt
-	if err := snap.Validate(); err != nil {
-		t.Fatalf("build terminal snapshot: %v", err)
-	}
-
+func TestCancelOfAFinishedRunSignalsNothing(t *testing.T) {
 	root := t.TempDir()
-	store, err := snapshot.NewStore(root)
+	accepted := storeSnapshot(t, root, liveIdentity(t))
+	store := openStore(t, root)
+	if err := store.Replace(finished(t, accepted)); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.Load(accepted.RunID)
 	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+		t.Fatal(err)
 	}
-	if err := createUnlockedSnapshot(store, root, snap); err != nil {
-		t.Fatalf("store terminal snapshot: %v", err)
-	}
-	manager, err := NewManager(root, "", t.TempDir(), 1)
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-
-	called := countSignals(manager)
-
-	got, err := manager.Cancel(snap.RunID)
-	if err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	if !reflect.DeepEqual(got, snap) {
-		t.Fatalf("Cancel returned a changed snapshot:\n got: %+v\nwant: %+v", got, snap)
-	}
-	if *called != 0 {
-		t.Fatalf("signal sent %d times, want none", *called)
-	}
-}
-
-// countSignals makes manager send no signal and count the ones it was asked to.
-func countSignals(manager *Manager) *int {
-	called := 0
-	manager.signal = func(int) error {
-		called++
+	m := newManager(t, root, "")
+	m.signal = func(pid int) error {
+		t.Errorf("signalled %d", pid)
 		return nil
 	}
-	return &called
+	if got, err := m.Cancel(stored.RunID); err != nil || !reflect.DeepEqual(got, stored) {
+		t.Errorf("Cancel = %+v, %v, want the stored snapshot", got, err)
+	}
 }
 
-// TestManagerCancelSignalsOnlyWhenOwnerLockIsHeld requires that Cancel
-// signals a live supervisor whose owner lock is held or whose run directory
-// has no owner lock (the pid rule decides), and signals nothing
-// when the lock is free or cannot be probed, although the recorded pid is
-// the live test process in every case.
-func TestManagerCancelSignalsOnlyWhenOwnerLockIsHeld(t *testing.T) {
+// Cancel signals only a process it can show to be the owner of the run. The
+// recorded pid is the live test process in every case.
+func TestCancelSignalsOnlyTheOwner(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		arrange    func(t *testing.T, runDir string)
-		wantSignal bool
+		name    string
+		lock    func(t *testing.T, runDir string)
+		reused  bool // the pid now names a process created at another time
+		fails   error
+		signals int
+		want    any // *SupervisorUnavailableError, *SupervisorSignalError or nil
 	}{
-		{"held", holdOwnerLock, true},
-		{"absent", func(*testing.T, string) {}, true},
-		{"free", leaveOwnerLockFree, false},
-		{"unknown", func(t *testing.T, runDir string) {
-			// O_NOFOLLOW refuses a symbolic link, so the probe cannot tell.
+		{name: "lock held", lock: holdOwnerLock, signals: 1},
+		{name: "no lock file", signals: 1},
+		{name: "lock free", lock: leaveOwnerLockFree, want: new(*SupervisorUnavailableError)},
+		{name: "lock cannot be probed", want: new(*SupervisorUnavailableError), lock: func(t *testing.T, runDir string) {
+			// The probe does not follow a symbolic link.
 			if err := os.Symlink(filepath.Join(runDir, "missing"), filepath.Join(runDir, runlog.OwnerLockName)); err != nil {
-				t.Fatalf("symlink owner lock: %v", err)
+				t.Fatal(err)
 			}
-		}, false},
+		}},
+		{name: "pid reused", reused: true, want: new(*SupervisorUnavailableError)},
+		{name: "gone at the signal", fails: unix.ESRCH, signals: 1, want: new(*SupervisorUnavailableError)},
+		{name: "signal refused", fails: unix.EPERM, signals: 1, want: new(*SupervisorSignalError)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
-			runID := storeLiveSnapshot(t, root, liveIdentity(t))
-			tc.arrange(t, filepath.Join(root, runID))
-			manager, err := NewManager(root, "", t.TempDir(), 1)
-			if err != nil {
-				t.Fatalf("NewManager: %v", err)
+			owner := liveIdentity(t)
+			if tc.reused {
+				owner.CreateTime--
 			}
-			called := countSignals(manager)
-
-			_, err = manager.Cancel(runID)
-			if tc.wantSignal {
-				if err != nil || *called != 1 {
-					t.Fatalf("Cancel = %v with %d signals, want nil and one signal", err, *called)
+			stored := storeSnapshot(t, root, owner)
+			if tc.lock != nil {
+				tc.lock(t, filepath.Join(root, stored.RunID))
+			}
+			m := newManager(t, root, "")
+			signals := 0
+			m.signal = func(pid int) error {
+				if pid != owner.PID {
+					t.Errorf("signalled %d, want %d", pid, owner.PID)
 				}
-				return
+				signals++
+				return tc.fails
 			}
-			var unavailable *SupervisorUnavailableError
-			if !errors.As(err, &unavailable) || *called != 0 {
-				t.Fatalf("Cancel = %v with %d signals, want *SupervisorUnavailableError and none", err, *called)
+			_, err := m.Cancel(stored.RunID)
+			if tc.want == nil && err != nil || tc.want != nil && !errors.As(err, tc.want) {
+				t.Errorf("Cancel = %v, want %T", err, tc.want)
+			}
+			if _, refused := tc.want.(**SupervisorSignalError); refused && !errors.Is(err, tc.fails) {
+				t.Errorf("Cancel = %v, want it to wrap %v", err, tc.fails)
+			}
+			if signals != tc.signals {
+				t.Errorf("signals = %d, want %d", signals, tc.signals)
 			}
 		})
 	}
