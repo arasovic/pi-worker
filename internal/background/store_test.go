@@ -14,7 +14,6 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/run"
-	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
 // newRunningSnapshot builds a valid running-state Snapshot derived from an
@@ -68,21 +67,6 @@ func TestNewStore_ExplicitTempRootHasNoSideEffect(t *testing.T) {
 	}
 	if _, statErr := os.Stat(root); !os.IsNotExist(statErr) {
 		t.Errorf("root was created prematurely (%v)", statErr)
-	}
-}
-
-// DefaultRoot is exactly UserDir / background.
-func TestDefaultRoot_EqualsRunlogDir(t *testing.T) {
-	got, err := DefaultRoot()
-	if err != nil {
-		t.Fatalf("DefaultRoot: %v", err)
-	}
-	want, err := runlog.Dir()
-	if err != nil {
-		t.Fatalf("runlog.Dir: %v", err)
-	}
-	if got != want {
-		t.Errorf("DefaultRoot() = %q; want %q", got, want)
 	}
 }
 

@@ -194,7 +194,7 @@ func StartAt(runDir, runID string, startedAt time.Time, workspace string, tasks 
 	if err := ValidateRunID(runID, startedAt); err != nil {
 		return nil, err
 	}
-	return startRecord(filepath.Join(runDir, recordFileName), runID, startedAt, workspace, tasks)
+	return startRecord(filepath.Join(runDir, RecordFileName), runID, startedAt, workspace, tasks)
 }
 
 // startRecord opens the record at path exclusively and writes its start

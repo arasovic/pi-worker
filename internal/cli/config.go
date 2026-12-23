@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -278,7 +277,7 @@ func configuredRunSettings() (runSettings, error) {
 	} else if err != nil {
 		return runSettings{}, &configuredRunConfigError{err: fmt.Errorf("load config: %w", err)}
 	}
-	admissionRoot := filepath.Join(filepath.Dir(path), "admission")
+	admissionRoot := configpkg.AdmissionDir(path)
 	return runSettings{
 		defaultModel:    cfg.DefaultModel,
 		maxModelWorkers: cfg.MaxModelWorkers,

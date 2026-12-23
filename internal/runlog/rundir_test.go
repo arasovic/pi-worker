@@ -31,13 +31,13 @@ func writeRunDir(t *testing.T, dir, runID string, withSnapshot bool, pid int, te
 		if err != nil {
 			t.Fatalf("marshal snapshot: %v", err)
 		}
-		if err := os.WriteFile(filepath.Join(runDir, snapshotFileName), data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(runDir, SnapshotFileName), data, 0o600); err != nil {
 			t.Fatalf("write snapshot: %v", err)
 		}
 	}
 	if withRecord {
 		path := writeRecord(t, runDir, runID, pid, false)
-		if err := os.Rename(path, filepath.Join(runDir, recordFileName)); err != nil {
+		if err := os.Rename(path, filepath.Join(runDir, RecordFileName)); err != nil {
 			t.Fatalf("rename record: %v", err)
 		}
 	}

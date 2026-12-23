@@ -873,22 +873,10 @@ func removePruneRun(roots map[string]*os.Root, dir, bgRoot string, arts []runArt
 // stage a killed supervisor can leave behind.
 func pruneRunDirEntry(name string) bool {
 	switch name {
-	case "record.jsonl", "snapshot.json", "debug.log", runlog.OwnerLockName:
+	case runlog.RecordFileName, runlog.SnapshotFileName, runlog.DebugLogFileName, runlog.OwnerLockName:
 		return true
 	}
-	return strings.HasPrefix(name, ".snapshot.json.tmp-")
-}
-
-// pruneWorkerDirName reports whether name is a worker's transcript
-// directory: worker-<n>, n a worker id exactly as the supervisor
-// numbers them from 1, with no sign and no leading zero.
-func pruneWorkerDirName(name string) bool {
-	digits, ok := strings.CutPrefix(name, "worker-")
-	if !ok {
-		return false
-	}
-	id, err := strconv.Atoi(digits)
-	return err == nil && id > 0 && strconv.Itoa(id) == digits
+	return runlog.IsSnapshotTemp(name)
 }
 
 // openPruneWorkerDir opens one worker transcript directory of a run as
@@ -918,7 +906,7 @@ func openPruneWorkerDir(runRoot *os.Root, name string) (*os.Root, []string, erro
 	}
 	files := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), runlog.TranscriptSuffix) {
 			root.Close()
 			return nil, nil, fmt.Errorf("unexpected entry %q", name+"/"+entry.Name())
 		}
@@ -1028,7 +1016,7 @@ func removeRunDir(parent *os.Root, run runlog.Run, listed os.FileInfo) (spared s
 		}
 	}()
 	for _, entry := range entries {
-		if entry.IsDir() && pruneWorkerDirName(entry.Name()) {
+		if _, isWorkerDir := runlog.ParseWorkerDirName(entry.Name()); isWorkerDir && entry.IsDir() {
 			root, files, err := openPruneWorkerDir(runRoot, entry.Name())
 			if err != nil {
 				return "", fmt.Errorf("refusing to delete %q: %v", run.Path, err)

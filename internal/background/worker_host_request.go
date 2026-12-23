@@ -160,8 +160,8 @@ func validateWorkerHostRequest(req workerHostRequest) error {
 		return fmt.Errorf("debugLog and debugStart must be set together")
 	}
 	if req.debugLog != "" {
-		if !filepath.IsAbs(req.debugLog) || filepath.Clean(req.debugLog) != req.debugLog || filepath.Base(req.debugLog) != debugLogName {
-			return fmt.Errorf("debugLog must be a clean absolute path to a %s file", debugLogName)
+		if !filepath.IsAbs(req.debugLog) || filepath.Clean(req.debugLog) != req.debugLog || filepath.Base(req.debugLog) != runlog.DebugLogFileName {
+			return fmt.Errorf("debugLog must be a clean absolute path to a %s file", runlog.DebugLogFileName)
 		}
 	}
 	if req.transcriptDir != "" {
@@ -170,9 +170,9 @@ func validateWorkerHostRequest(req workerHostRequest) error {
 		runDir := filepath.Dir(req.transcriptDir)
 		_, runIDErr := runlog.ParseRunID(filepath.Base(runDir))
 		if !filepath.IsAbs(req.transcriptDir) || filepath.Clean(req.transcriptDir) != req.transcriptDir ||
-			req.transcriptDir != workerTranscriptDir(runDir, req.workerID) || runIDErr != nil ||
+			req.transcriptDir != filepath.Join(runDir, runlog.WorkerDirName(req.workerID)) || runIDErr != nil ||
 			(req.debugLog != "" && filepath.Dir(req.debugLog) != runDir) {
-			return fmt.Errorf("transcriptDir must be a clean absolute path to the run directory's worker-%d directory", req.workerID)
+			return fmt.Errorf("transcriptDir must be a clean absolute path to the run directory's %s directory", runlog.WorkerDirName(req.workerID))
 		}
 	}
 	return nil

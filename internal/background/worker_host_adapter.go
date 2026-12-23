@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
 // workerHostAdapter is one concrete private pi.Worker: it executes one
@@ -107,7 +109,7 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 	workerID := workerHostWorkerID(req.WorkerID)
 	transcriptDir := ""
 	if a.runDir != "" {
-		transcriptDir = workerTranscriptDir(a.runDir, workerID)
+		transcriptDir = filepath.Join(a.runDir, runlog.WorkerDirName(workerID))
 	}
 	wireReq := workerHostRequest{
 		// The wire carries the positive identity the debug-label mapping

@@ -63,7 +63,7 @@ func writeLeftoverRunDir(t *testing.T, dir, runID string, startPID int, workers 
 		t.Fatalf("mkdir run dir: %v", err)
 	}
 	flat := writeLeftoverRecord(t, runDir, runID, startPID, false, workers...)
-	path = filepath.Join(runDir, recordFileName)
+	path = filepath.Join(runDir, RecordFileName)
 	if err := os.Rename(flat, path); err != nil {
 		t.Fatalf("rename record: %v", err)
 	}

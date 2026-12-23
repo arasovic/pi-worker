@@ -17,6 +17,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/contracts"
+	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
@@ -144,9 +145,9 @@ func setupSupervisedBinary(t *testing.T, s *script.Script) (string, *background.
 	}
 	t.Setenv("PATH", piDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(t.TempDir())
-	root, err := background.DefaultRoot()
+	root, err := runlog.Dir()
 	if err != nil {
-		t.Fatalf("DefaultRoot: %v", err)
+		t.Fatalf("runlog.Dir: %v", err)
 	}
 	manager, err := background.NewManager(root, "", t.TempDir(), 1)
 	if err != nil {

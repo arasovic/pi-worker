@@ -1,11 +1,5 @@
 package runlog
 
-// OwnerLockName is the file inside a run directory whose advisory lock
-// the process that owns the run holds for as long as it lives. The
-// kernel drops the lock when that process exits, however it exits, so
-// the lock answers "is the owner still there" without a pid lookup.
-const OwnerLockName = "owner.lock"
-
 // LockState is what one probe of a run directory's owner lock found.
 type LockState int
 

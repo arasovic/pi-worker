@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
@@ -29,7 +30,7 @@ func TestWorkerHostDebugLogUnavailableIsAWarning(t *testing.T) {
 	}
 	setupFakePiEnv(t, cfg)
 	// A directory where the debug file belongs cannot be opened for writing.
-	debugLog := filepath.Join(t.TempDir(), debugLogName)
+	debugLog := filepath.Join(t.TempDir(), runlog.DebugLogFileName)
 	if err := os.Mkdir(debugLog, 0o700); err != nil {
 		t.Fatalf("create directory at the debug file: %v", err)
 	}

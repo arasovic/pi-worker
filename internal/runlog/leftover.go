@@ -8,9 +8,6 @@ import (
 	"time"
 )
 
-// recordFileName is the run record inside a run directory.
-const recordFileName = "record.jsonl"
-
 // Leftover is the report of one settled run whose recorded worker
 // groups still hold live members: the run's id, its path — the run
 // directory, or an older run's .jsonl record — and the pids of the
@@ -193,7 +190,7 @@ func Leftovers(dir string) ([]Leftover, error) {
 				continue
 			}
 			runDir := filepath.Join(dir, name)
-			runID, path, recordPath = name, runDir, filepath.Join(runDir, recordFileName)
+			runID, path, recordPath = name, runDir, filepath.Join(runDir, RecordFileName)
 			settled = func(rec recordFacts) bool {
 				return rec.finished || !OwnerAlive(runDir, rec.pid, rec.createTime)
 			}

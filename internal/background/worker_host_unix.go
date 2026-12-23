@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
 // workerHostWriteGrace bounds every response-frame write the child host
@@ -304,7 +305,7 @@ func openWorkerHostDebug(req workerHostRequest) (*pi.DebugSink, func(), error) {
 	}
 	info, err := f.Stat()
 	if err == nil && !info.Mode().IsRegular() {
-		err = fmt.Errorf("%s is not a regular file", debugLogName)
+		err = fmt.Errorf("%s is not a regular file", runlog.DebugLogFileName)
 	}
 	if err != nil {
 		_ = f.Close()

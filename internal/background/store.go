@@ -48,22 +48,12 @@ var removeSnapshotForCleanup = os.Remove
 
 // snapshotPath returns <root>/<runId>/snapshot.json.
 func snapshotPath(root, runID string) string {
-	return filepath.Join(root, runID, "snapshot.json")
+	return filepath.Join(root, runID, runlog.SnapshotFileName)
 }
-
-// debugLogName is the file a debug run's worker hosts append their debug
-// lines to, beside the run's snapshot.
-const debugLogName = "debug.log"
 
 // debugLogPath returns <root>/<runId>/debug.log.
 func debugLogPath(root, runID string) string {
-	return filepath.Join(root, runID, debugLogName)
-}
-
-// workerTranscriptDir returns <runDir>/worker-<n>, the directory worker n's
-// Pi session is kept in.
-func workerTranscriptDir(runDir string, workerID int) string {
-	return filepath.Join(runDir, fmt.Sprintf("worker-%d", workerID))
+	return filepath.Join(root, runID, runlog.DebugLogFileName)
 }
 
 // Store provides snapshot read and write access through a per-run directory
@@ -71,13 +61,6 @@ func workerTranscriptDir(runDir string, workerID int) string {
 type Store struct {
 	root    string
 	syncDir func(string) error
-}
-
-// DefaultRoot returns the directory every run's own directory lives in:
-// the run-records directory [runlog.Dir] names, so a run's snapshot, its
-// record, its debug log and its owner lock sit together in <root>/<runId>/.
-func DefaultRoot() (string, error) {
-	return runlog.Dir()
 }
 
 // LegacyRoot returns the directory older versions kept each run's snapshot
@@ -474,7 +457,7 @@ func (s *Store) Replace(snapshot Snapshot) error {
 	}
 
 	// Create a temp file in the same run directory with owner-only permissions.
-	f, err := createSnapshotTemp(runDir, ".snapshot.json.tmp-*")
+	f, err := createSnapshotTemp(runDir, runlog.SnapshotTempPattern)
 	if err != nil {
 		return fmt.Errorf("replace snapshot (%s): create temp file %s: %w", runID, runDir, err)
 	}
@@ -647,8 +630,8 @@ func (s *Store) Remove(runID string) error {
 	if err != nil {
 		return fmt.Errorf("remove snapshot (%s): read run dir %s: %w", runID, runDir, err)
 	}
-	withLock := len(entries) == 2 && entries[0].Name() == runlog.OwnerLockName && entries[0].Type().IsRegular() && entries[1].Name() == "snapshot.json"
-	if !withLock && (len(entries) != 1 || entries[0].Name() != "snapshot.json") {
+	withLock := len(entries) == 2 && entries[0].Name() == runlog.OwnerLockName && entries[0].Type().IsRegular() && entries[1].Name() == runlog.SnapshotFileName
+	if !withLock && (len(entries) != 1 || entries[0].Name() != runlog.SnapshotFileName) {
 		return fmt.Errorf("remove snapshot (%s): %s does not contain exactly one snapshot.json entry and at most an owner lock", runID, runDir)
 	}
 

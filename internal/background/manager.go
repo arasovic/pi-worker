@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -63,29 +62,11 @@ type Manager struct {
 // NewManager returns the Manager that writes run state under root, reads it
 // there and, for a run an older version started, under legacyRoot, and admits
 // at most maxModelWorkers live model workers through the admission Gate at
-// admissionRoot. An empty root or admission root falls back to the default
-// location of that kind of state inside the user configuration tree: the run
-// directory [DefaultRoot] names, and the admission directory beside the
-// configuration file a foreground run opens its own gate from, so an empty
-// admission root never names the filesystem root. An empty legacyRoot reads
-// no older runs. The limit must be positive, because a Gate with no live slot
-// could admit nothing. Nothing here touches the filesystem: constructing a
-// Manager creates no directory and no state.
+// admissionRoot. An empty legacyRoot reads no older runs. Start refuses an
+// empty root or admissionRoot. The limit must be positive, because a Gate with
+// no live slot could admit nothing. Nothing here touches the filesystem:
+// constructing a Manager creates no directory and no state.
 func NewManager(root, legacyRoot, admissionRoot string, maxModelWorkers int) (*Manager, error) {
-	if root == "" {
-		defaultRoot, err := DefaultRoot()
-		if err != nil {
-			return nil, fmt.Errorf("resolve the user configuration directory: %w", err)
-		}
-		root = defaultRoot
-	}
-	if admissionRoot == "" {
-		userDir, err := config.UserDir()
-		if err != nil {
-			return nil, fmt.Errorf("resolve the user configuration directory: %w", err)
-		}
-		admissionRoot = filepath.Join(userDir, "admission")
-	}
 	if maxModelWorkers <= 0 {
 		return nil, fmt.Errorf("maxModelWorkers must be positive, got %d", maxModelWorkers)
 	}

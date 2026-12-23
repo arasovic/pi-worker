@@ -280,11 +280,6 @@ func classifyRecord(path string, entry fs.DirEntry) runState {
 	return runInterrupted
 }
 
-// snapshotFileName is the state document inside a run directory. Its
-// writer lives in internal/background; this package decodes only the
-// two facts the scan needs, so it does not import that package.
-const snapshotFileName = "snapshot.json"
-
 // UnknownGrace is how long a run that cannot be classified yet may stay
 // that way before it is treated as abandoned: a record that has not
 // been written for an hour is not being written. runs prune spares an
@@ -313,7 +308,7 @@ const UnknownGrace = time.Hour
 // damaged and settled: the accepted cost is one missed warning should
 // that very run later be interrupted.
 func classifyRunDir(runDir string, entry fs.DirEntry) runState {
-	data, err := readRecordFile(filepath.Join(runDir, snapshotFileName))
+	data, err := readRecordFile(filepath.Join(runDir, SnapshotFileName))
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && len(data) == 0) {
 		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > UnknownGrace {
 			return runSettled

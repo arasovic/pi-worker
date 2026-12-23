@@ -46,6 +46,12 @@ func UserPath() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
+// AdmissionDir returns the directory of the admission gate that belongs to the
+// configuration document at configPath.
+func AdmissionDir(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "admission")
+}
+
 // Validate reports whether cfg is a well-formed configuration document.
 // The schema version must be 2. DefaultModel may be empty; a non-empty
 // value must be an exact provider/model selector: it must split at its
