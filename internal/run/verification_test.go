@@ -388,14 +388,10 @@ func TestDefaultVerifierReportsContextExpiryAsError(t *testing.T) {
 }
 
 func TestDefaultVerifierBoundsContextExpiryWithChildHoldingPipe(t *testing.T) {
-	previous := verifyWaitDelay
-	verifyWaitDelay = 200 * time.Millisecond
-	t.Cleanup(func() { verifyWaitDelay = previous })
-
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	verification, err := NewDefaultVerifier().Verify(ctx, t.TempDir(), []string{"sh", "-c", "sleep 10 & sleep 10"})
+	verification, err := (&DefaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(ctx, t.TempDir(), []string{"sh", "-c", "sleep 10 & sleep 10"})
 	if elapsed := time.Since(start); elapsed >= 3*time.Second {
 		t.Fatalf("Verify took %s, want under 3s", elapsed)
 	}
@@ -408,12 +404,8 @@ func TestDefaultVerifierBoundsContextExpiryWithChildHoldingPipe(t *testing.T) {
 }
 
 func TestDefaultVerifierPassesCheckThatLeavesChildHoldingPipe(t *testing.T) {
-	previous := verifyWaitDelay
-	verifyWaitDelay = 200 * time.Millisecond
-	t.Cleanup(func() { verifyWaitDelay = previous })
-
 	start := time.Now()
-	verification, err := NewDefaultVerifier().Verify(context.Background(), t.TempDir(), []string{"sh", "-c", "sleep 10 & exit 0"})
+	verification, err := (&DefaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(context.Background(), t.TempDir(), []string{"sh", "-c", "sleep 10 & exit 0"})
 	if elapsed := time.Since(start); elapsed >= 3*time.Second {
 		t.Fatalf("Verify took %s, want under 3s", elapsed)
 	}
@@ -431,7 +423,7 @@ func TestControllerRunsVerificationOnceWithWorkspaceAndArgv(t *testing.T) {
 	ctx := context.Background()
 	req := validRequest("a", "b", "c")
 	req.Verify = []string{"go", "test", "./..."}
-	result, err := New(worker, WithVerifier(verifier)).Run(ctx, req)
+	result, err := admittedRun(t, ctx, worker, req, WithVerifier(verifier))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -492,7 +484,7 @@ func TestControllerSkipsVerificationWithoutCompletedRun(t *testing.T) {
 			}
 			req := validRequest(tasks...)
 			req.Verify = []string{"go", "test", "./..."}
-			result, err := New(worker, WithVerifier(verifier)).Run(context.Background(), req)
+			result, err := admittedRun(t, context.Background(), worker, req, WithVerifier(verifier))
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -545,7 +537,7 @@ func TestControllerSkipsVerificationOnDoneContext(t *testing.T) {
 			verifier := &scriptedVerifier{result: Verification{ExitCode: 0}}
 			req := validRequest("a", "b")
 			req.Verify = []string{"go", "test", "./..."}
-			result, err := New(worker, WithVerifier(verifier)).Run(test.ctx(), req)
+			result, err := admittedRun(t, test.ctx(), worker, req, WithVerifier(verifier))
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -570,7 +562,7 @@ func TestControllerPropagatesVerificationContextExpiry(t *testing.T) {
 	req.Workspace = t.TempDir()
 	req.Verify = verifyHelperArgs(t, "0", "0")
 	t.Setenv("PI_WORKER_VERIFY_SLEEP_MS", "5000")
-	_, err := New(worker, WithVerifier(NewDefaultVerifier())).Run(ctx, req)
+	_, err := admittedRun(t, ctx, worker, req, WithVerifier(NewDefaultVerifier()))
 	if err == nil {
 		t.Fatalf("Run accepted a verification that outlived the context")
 	}
@@ -583,7 +575,7 @@ func TestControllerWithoutVerifierBehavesAsBefore(t *testing.T) {
 	worker := newScriptedWorker()
 	req := validRequest("a", "b")
 	req.Verify = []string{"go", "test", "./..."}
-	result, err := New(worker).Run(context.Background(), req)
+	result, err := admittedRun(t, context.Background(), worker, req)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -607,7 +599,7 @@ func TestControllerPropagatesVerifierStartFailure(t *testing.T) {
 	verifier := &scriptedVerifier{err: fmt.Errorf("exec: no such command")}
 	req := validRequest("a", "b")
 	req.Verify = []string{"no-such-command"}
-	result, err := New(worker, WithVerifier(verifier)).Run(context.Background(), req)
+	result, err := admittedRun(t, context.Background(), worker, req, WithVerifier(verifier))
 	if err == nil {
 		t.Fatalf("Run accepted a verifier start failure")
 	}

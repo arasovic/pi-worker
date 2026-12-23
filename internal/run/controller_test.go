@@ -256,9 +256,31 @@ func validRequest(prompts ...string) Request {
 	return Request{Tasks: records, Workspace: "/workspace"}
 }
 
+// admitted prepares an admission for tasks tasks in a gate of their own, so
+// that no task waits for another.
+func admitted(t *testing.T, tasks int) Admission {
+	t.Helper()
+	t.Setenv(RunMarkerEnv, "")
+	if tasks == 0 {
+		return Admission{}
+	}
+	gate, err := admission.Open(t.TempDir(), tasks)
+	if err != nil {
+		t.Fatalf("open gate: %v", err)
+	}
+	runID := fmt.Sprintf("%s-%d", t.Name(), os.Getpid())
+	return preparedAdmission(t, gate, runID, time.Now(), time.Hour, tasks)
+}
+
+// admittedRun runs req through a controller admitted for it.
+func admittedRun(t *testing.T, ctx context.Context, worker pi.Worker, req Request, opts ...Option) (Result, error) {
+	t.Helper()
+	return New(worker, admitted(t, len(req.Tasks)), opts...).Run(ctx, req)
+}
+
 // preparedAdmission prepares one ticket per task in gate, in task order,
-// and returns the option that admits the run's tasks with them.
-func preparedAdmission(t *testing.T, gate *admission.Gate, runID string, acceptedAt time.Time, executionTimeout time.Duration, tasks int) Option {
+// and returns the admission that holds them.
+func preparedAdmission(t *testing.T, gate *admission.Gate, runID string, acceptedAt time.Time, executionTimeout time.Duration, tasks int) Admission {
 	t.Helper()
 	requests := make([]admission.Request, tasks)
 	for i := range requests {
@@ -268,7 +290,7 @@ func preparedAdmission(t *testing.T, gate *admission.Gate, runID string, accepte
 	if err != nil {
 		t.Fatalf("prepare admission: %v", err)
 	}
-	return WithPreparedAdmission(runID, acceptedAt, executionTimeout, tickets)
+	return Admission{RunID: runID, AcceptedAt: acceptedAt, ExecutionTimeout: executionTimeout, Tickets: tickets}
 }
 
 func TestControllerPassesEachTaskThinkingLevelToItsWorker(t *testing.T) {
@@ -276,7 +298,7 @@ func TestControllerPassesEachTaskThinkingLevelToItsWorker(t *testing.T) {
 	// worker receives its own task's level, and the levels do not leak
 	// into one another.
 	worker := newScriptedWorker()
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks: []Task{
 			{Prompt: "a", Model: "acme/m-1", ThinkingLevel: pi.ThinkingOff},
 			{Prompt: "b", Model: "acme/m-1", ThinkingLevel: pi.ThinkingMax},
@@ -301,7 +323,7 @@ func TestControllerPassesEachTaskModelToItsWorker(t *testing.T) {
 	// receives its own task's model, asserted per worker rather than in
 	// aggregate.
 	worker := newScriptedWorker()
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks: []Task{
 			{Prompt: "a", Model: "acme/m-1"},
 			{Prompt: "b", Model: "acme/m-2"},
@@ -338,7 +360,7 @@ func TestControllerRejectsInvalidRequestsBeforeStartingWorkers(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			worker := newScriptedWorker()
-			result, err := New(worker).Run(context.Background(), test.req)
+			result, err := admittedRun(t, context.Background(), worker, test.req)
 			if err == nil {
 				t.Fatalf("Run accepted invalid request %#v", test.req)
 			}
@@ -372,7 +394,7 @@ func TestControllerRejectsInvalidDeclaredWritesBeforeStartingWorkers(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			worker := newScriptedWorker()
 			req := Request{Tasks: test.tasks, Workspace: "/workspace"}
-			result, err := New(worker).Run(context.Background(), req)
+			result, err := admittedRun(t, context.Background(), worker, req)
 			if err == nil {
 				t.Fatalf("Run accepted invalid writes %#v", test.tasks)
 			}
@@ -432,7 +454,7 @@ func TestControllerRejectsOverlappingDeclaredWrites(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			worker := newScriptedWorker()
 			req := Request{Tasks: test.tasks, Workspace: "/workspace"}
-			_, err := New(worker).Run(context.Background(), req)
+			_, err := admittedRun(t, context.Background(), worker, req)
 			if err == nil {
 				t.Fatalf("Run accepted overlapping writes %#v", test.tasks)
 			}
@@ -486,7 +508,7 @@ func TestControllerAcceptsDisjointDeclaredWrites(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			worker := newScriptedWorker()
 			req := Request{Tasks: test.tasks, Workspace: "/workspace"}
-			result, err := New(worker).Run(context.Background(), req)
+			result, err := admittedRun(t, context.Background(), worker, req)
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -515,7 +537,7 @@ func TestControllerRunsAllAcceptedWorkersConcurrently(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		result, err = New(worker).Run(ctx, validRequest("a", "b", "c"))
+		result, err = admittedRun(t, ctx, worker, validRequest("a", "b", "c"))
 	}()
 	waitGate(t, worker.gate)
 	select {
@@ -532,11 +554,11 @@ func TestControllerRunsAllAcceptedWorkersConcurrently(t *testing.T) {
 	if peak := worker.peakConcurrency(); peak != 3 {
 		t.Fatalf("peak concurrency = %d, want 3", peak)
 	}
-	// Every worker received the same parent context, and results preserve
+	// Every worker ran under an execution deadline, and results preserve
 	// input order.
 	for i, seen := range worker.contextsSeen() {
-		if seen != ctx {
-			t.Fatalf("worker %d received a different context", i+1)
+		if _, ok := seen.Deadline(); !ok {
+			t.Fatalf("worker %d ran without an execution deadline", i+1)
 		}
 	}
 	if result.Status != contracts.RunCompleted {
@@ -565,7 +587,7 @@ func TestControllerPreservesInputOrderUnderReversedCompletion(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		result, err = New(worker).Run(context.Background(), validRequest(tasks...))
+		result, err = admittedRun(t, context.Background(), worker, validRequest(tasks...))
 	}()
 	waitGate(t, worker.gate)
 	// Complete in reverse input order, waiting for each released worker's
@@ -665,7 +687,7 @@ func TestControllerAggregatesWorkerOutcomes(t *testing.T) {
 			for task := range test.results {
 				tasks = append(tasks, task)
 			}
-			result, err := New(worker).Run(context.Background(), validRequest(tasks...))
+			result, err := admittedRun(t, context.Background(), worker, validRequest(tasks...))
 			if err != nil {
 				t.Fatalf("run: %v", err)
 			}
@@ -697,7 +719,7 @@ func TestControllerParentCancellationAggregatesCancelled(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		result, err = New(worker).Run(ctx, validRequest("a", "b"))
+		result, err = admittedRun(t, ctx, worker, validRequest("a", "b"))
 	}()
 	waitGate(t, worker.gate)
 	waitBlocked(t, worker, 2)
@@ -742,7 +764,7 @@ func TestControllerWaitsForEveryWorkerOnCancellation(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		result, err = New(worker).Run(ctx, validRequest("a", "b", "c"))
+		result, err = admittedRun(t, ctx, worker, validRequest("a", "b", "c"))
 	}()
 	waitGate(t, worker.gate)
 	waitBlocked(t, worker, 3)
@@ -779,7 +801,7 @@ func TestControllerDeadlineExceededAggregatesTimedOut(t *testing.T) {
 	worker := newScriptedWorker()
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
-	result, err := New(worker).Run(ctx, validRequest("a", "b"))
+	result, err := admittedRun(t, ctx, worker, validRequest("a", "b"))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -803,7 +825,7 @@ func TestControllerTimeoutWhileWorkersRunningAggregatesTimedOut(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	result, err := New(worker).Run(ctx, validRequest("a", "b"))
+	result, err := admittedRun(t, ctx, worker, validRequest("a", "b"))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -826,7 +848,7 @@ func TestControllerParentStateDominatesWorkerOutcomes(t *testing.T) {
 
 	deadlineCtx, cancelDeadline := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancelDeadline()
-	result, err := New(worker).Run(deadlineCtx, validRequest("a", "b"))
+	result, err := admittedRun(t, deadlineCtx, worker, validRequest("a", "b"))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -836,7 +858,7 @@ func TestControllerParentStateDominatesWorkerOutcomes(t *testing.T) {
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err = New(worker).Run(cancelCtx, validRequest("a", "b"))
+	result, err = admittedRun(t, cancelCtx, worker, validRequest("a", "b"))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -852,7 +874,7 @@ func TestControllerLabelsDebugLinesWithWorkerIdentity(t *testing.T) {
 	var buf bytes.Buffer
 	sink := pi.NewDebugSink(&buf)
 	worker := newScriptedWorker()
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks:     []Task{{Prompt: "a", Model: "acme/m-1"}, {Prompt: "b", Model: "acme/m-1"}, {Prompt: "c", Model: "acme/m-1"}},
 		Workspace: "/workspace",
 		Debug:     sink,
@@ -1021,7 +1043,7 @@ func TestControllerFailedWorkerStillReportsChangeManifest(t *testing.T) {
 			return pi.WorkerResult{Status: pi.StatusFailed, Error: "agent settled without producing final text"}
 		},
 	}
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks:     []Task{{Prompt: "task-a", Model: "acme/m-1"}},
 		Workspace: dir,
 	})
@@ -1140,7 +1162,7 @@ func TestControllerDisjointOutputsPreservedWritesOk(t *testing.T) {
 		},
 		Workspace: dir,
 	}
-	result, err := New(worker).Run(context.Background(), req)
+	result, err := admittedRun(t, context.Background(), worker, req)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

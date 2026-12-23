@@ -2,6 +2,7 @@ package run
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -31,10 +32,9 @@ const (
 	verifyTailBytes = 6 * 1024
 )
 
-// verifyWaitDelay bounds how long output from processes the check left
-// running is still collected after the check exits or its context ends;
-// tests override it.
-var verifyWaitDelay = 5 * time.Second
+// defaultVerifyWaitDelay bounds how long output is still collected from
+// processes a check left running, after it exits or its context ends.
+const defaultVerifyWaitDelay = 5 * time.Second
 
 // Verifier runs one command in a workspace directory and reports the
 // process outcome.
@@ -44,7 +44,9 @@ type Verifier interface {
 
 // DefaultVerifier executes commands directly with os/exec: no shell and
 // no assembled command strings.
-type DefaultVerifier struct{}
+type DefaultVerifier struct {
+	waitDelay time.Duration // zero means defaultVerifyWaitDelay
+}
 
 // NewDefaultVerifier returns the os/exec-backed verifier.
 func NewDefaultVerifier() Verifier {
@@ -75,7 +77,7 @@ func (v *DefaultVerifier) Verify(ctx context.Context, dir string, argv []string)
 	capture := newVerifyCapture()
 	cmd.Stdout = capture
 	cmd.Stderr = capture
-	cmd.WaitDelay = verifyWaitDelay
+	cmd.WaitDelay = cmp.Or(v.waitDelay, defaultVerifyWaitDelay)
 	err := cmd.Run()
 	verification := Verification{Argv: argv}
 	if ctxErr := ctx.Err(); ctxErr != nil {

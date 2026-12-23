@@ -1,6 +1,9 @@
 package run
 
 import (
+	"context"
+	"errors"
+
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
@@ -69,4 +72,35 @@ func RunFailure(result Result) (contracts.RunStatus, *contracts.RunError) {
 		return contracts.RunCompleted, &contracts.RunError{Kind: contracts.ErrorVerification}
 	}
 	return contracts.RunCompleted, nil
+}
+
+// aggregateStatus is the status of a run whose workers all returned. The end of
+// the run's context outranks what the workers reported.
+func aggregateStatus(ctx context.Context, workers []pi.WorkerResult) contracts.RunStatus {
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return contracts.RunTimedOut
+	case errors.Is(ctx.Err(), context.Canceled):
+		return contracts.RunCancelled
+	}
+	completed := 0
+	allTimedOut := true
+	for _, worker := range workers {
+		if worker.Status == pi.StatusCompleted {
+			completed++
+		}
+		if worker.Status != pi.StatusTimedOut {
+			allTimedOut = false
+		}
+	}
+	switch {
+	case completed == len(workers):
+		return contracts.RunCompleted
+	case completed > 0:
+		return contracts.RunPartial
+	case len(workers) > 0 && allTimedOut:
+		return contracts.RunTimedOut
+	default:
+		return contracts.RunFailed
+	}
 }

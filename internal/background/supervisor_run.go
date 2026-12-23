@@ -320,8 +320,8 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	if len(req.verify) > 0 {
 		options = append(options, run.WithVerifier(run.NewDefaultVerifier()))
 	}
-	options = append(options, run.WithPreparedAdmission(req.runID, req.acceptedAt, req.executionTimeout, prep.tickets))
-	runResult, runErr := run.New(worker, options...).Run(ctx, run.Request{
+	accepted := run.Admission{RunID: req.runID, AcceptedAt: req.acceptedAt, ExecutionTimeout: req.executionTimeout, Tickets: prep.tickets}
+	runResult, runErr := run.New(worker, accepted, options...).Run(ctx, run.Request{
 		Tasks:     req.tasks,
 		Workspace: req.workspace,
 		Verify:    req.verify,

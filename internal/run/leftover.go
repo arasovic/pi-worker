@@ -116,14 +116,6 @@ func roundup(n, multiple int) int {
 	return (n + multiple - 1) / multiple * multiple
 }
 
-// processEnviron reads one process's environment. It is a seam for
-// tests; the real implementation is per-OS.
-var processEnviron = defaultProcessEnviron
-
-// runProcesses finds live processes carrying runID's marker. It is a
-// seam for tests.
-var runProcesses = findRunProcesses
-
 // createdFloor returns the earliest creation time, in Unix
 // milliseconds, that can belong to a process started at or after since.
 // On Linux a creation time is derived from a boot time counted in whole
@@ -141,7 +133,7 @@ func createdFloor(since time.Time) int64 {
 // carry this run's marker. It returns nil when listing fails or nothing
 // matches, and it never returns an error: a lookup problem must never
 // fail a run.
-func findRunProcesses(runID string, since time.Time) []LeftoverProcess {
+func findRunProcesses(runID string, since time.Time, environ func(pid int32) ([]string, error)) []LeftoverProcess {
 	procs, err := process.Processes()
 	if err != nil {
 		return nil
@@ -153,7 +145,7 @@ func findRunProcesses(runID string, since time.Time) []LeftoverProcess {
 		if err != nil || created < cutoff {
 			continue
 		}
-		env, err := processEnviron(p.Pid)
+		env, err := environ(p.Pid)
 		if err != nil {
 			continue
 		}

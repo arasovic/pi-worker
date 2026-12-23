@@ -109,7 +109,7 @@ func TestControllerChangesMeasuredOnExpiredContext(t *testing.T) {
 
 	req := validRequest("a")
 	req.Workspace = dir
-	result, err := New(worker).Run(ctx, req)
+	result, err := admittedRun(t, ctx, worker, req)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -144,7 +144,7 @@ func TestControllerWritesCheckedOnTimedOutRun(t *testing.T) {
 	req := validRequest("a")
 	req.Workspace = dir
 	req.Tasks[0].Writes = declaredPaths("declared.txt")
-	result, err := New(worker).Run(ctx, req)
+	result, err := admittedRun(t, ctx, worker, req)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -170,10 +170,9 @@ func TestControllerRejectsPartialWriteDeclaration(t *testing.T) {
 	req := validRequest("a", "b")
 	req.Workspace = dir
 	req.Tasks[0].Writes = declaredPaths("file.txt")
-	_, err := New(mutate(func(dir string) error {
+	_, err := admittedRun(t, context.Background(), mutate(func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "file.txt"), []byte("changed\n"), 0o644)
-	}),
-	).Run(context.Background(), req)
+	}), req)
 	const want = "task 2 declared no writes while another task declared: the declaration is all-or-none; declare this task's paths, or declare the empty set if it writes nothing"
 	if err == nil || err.Error() != want {
 		t.Fatalf("run error = %v, want %q", err, want)
