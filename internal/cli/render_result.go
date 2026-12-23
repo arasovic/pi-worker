@@ -34,10 +34,10 @@ func finishedExitCode(snap background.Snapshot) int {
 
 // printFinished prints a finished run as the waiting "run" does and returns the
 // run's exit code.
-func (a *app) printFinished(snap background.Snapshot, asJSON bool) int {
+func (a *app) printFinished(snap background.Snapshot, format outputFormat) int {
 	a.printRunError(snap)
 	if snap.Result != nil {
-		if code := a.printResult(*snap.Result, asJSON); code != exitOK {
+		if code := a.printResult(*snap.Result, format); code != exitOK {
 			return code
 		}
 	}
@@ -55,8 +55,8 @@ func (a *app) printRunError(snap background.Snapshot) {
 // stderr line per failing worker, or else the human summary. The worker
 // warnings come first in both. It returns non-zero only if the document could
 // not be encoded.
-func (a *app) printResult(result run.Result, asJSON bool) int {
-	if !asJSON {
+func (a *app) printResult(result run.Result, format outputFormat) int {
+	if format == humanOutput {
 		a.printSummary(result)
 		return exitOK
 	}

@@ -24,7 +24,7 @@ const defaultRunsWaitTimeout = 30 * time.Minute
 
 type runsOptions struct {
 	command string
-	json    bool
+	format  outputFormat
 	// debug streams the run's debug file while runs wait waits.
 	debug bool
 	// runID is the run that status, wait and cancel ask about.
@@ -79,7 +79,7 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 		var err error
 		switch s.name {
 		case "--json":
-			opts.json = true
+			opts.format = jsonOutput
 			err = s.boolean()
 		case "--yes":
 			opts.yes = true
@@ -178,7 +178,7 @@ func (a *app) listRuns(opts runsOptions) int {
 	if err != nil {
 		return a.fail("%v", err)
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		return a.printJSON("runs", struct {
 			SchemaVersion int          `json:"schemaVersion"`
 			Runs          []runlog.Run `json:"runs"`

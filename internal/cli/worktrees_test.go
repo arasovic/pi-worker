@@ -25,12 +25,12 @@ func TestParseWorktreesArgsAccepted(t *testing.T) {
 		want worktreesOptions
 	}{
 		{args: []string{"list"}, want: worktreesOptions{command: "list"}},
-		{args: []string{"list", "--json"}, want: worktreesOptions{command: "list", json: true}},
+		{args: []string{"list", "--json"}, want: worktreesOptions{command: "list", format: jsonOutput}},
 		{args: []string{"remove", "alpha"}, want: worktreesOptions{command: "remove", name: "alpha"}},
 		{args: []string{"remove", "alpha", "--yes"}, want: worktreesOptions{command: "remove", name: "alpha", yes: true}},
-		{args: []string{"remove", "alpha", "--json"}, want: worktreesOptions{command: "remove", name: "alpha", json: true}},
-		{args: []string{"remove", "alpha", "--yes", "--json"}, want: worktreesOptions{command: "remove", name: "alpha", yes: true, json: true}},
-		{args: []string{"remove", "alpha", "--json", "--yes"}, want: worktreesOptions{command: "remove", name: "alpha", yes: true, json: true}},
+		{args: []string{"remove", "alpha", "--json"}, want: worktreesOptions{command: "remove", name: "alpha", format: jsonOutput}},
+		{args: []string{"remove", "alpha", "--yes", "--json"}, want: worktreesOptions{command: "remove", name: "alpha", yes: true, format: jsonOutput}},
+		{args: []string{"remove", "alpha", "--json", "--yes"}, want: worktreesOptions{command: "remove", name: "alpha", yes: true, format: jsonOutput}},
 	} {
 		opts, err := parseWorktreesArgs(test.args)
 		if err != nil {
@@ -111,7 +111,7 @@ func TestWorktreesListHuman(t *testing.T) {
 	gitRun(t, alphaPath, "add", "file.txt")
 	gitRun(t, alphaPath, "commit", "-q", "-m", "advance alpha")
 	var stdout, stderr bytes.Buffer
-	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), humanOutput)
 	if code != 0 {
 		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
@@ -160,7 +160,7 @@ func TestWorktreesListJSON(t *testing.T) {
 	gitRun(t, alphaPath, "add", "file.txt")
 	gitRun(t, alphaPath, "commit", "-q", "-m", "advance alpha")
 	var stdout, stderr bytes.Buffer
-	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), jsonOutput)
 	if code != 0 {
 		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
@@ -218,13 +218,13 @@ func TestWorktreesListEmpty(t *testing.T) {
 	repo := canonicalRepo(t, newGitWorkspace(t))
 	_ = repo
 	var stdout, stderr bytes.Buffer
-	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), humanOutput)
 	if code != 0 || stdout.String() != "no managed worktrees\n" || stderr.Len() != 0 {
 		t.Fatalf("empty human = (%d, %q, %q), want (0, \"no managed worktrees\\n\", \"\")", code, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
+	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), jsonOutput)
 	if code != 0 || stderr.Len() != 0 {
 		t.Fatalf("empty json = (%d, %q, %q), want exit 0", code, stdout.String(), stderr.String())
 	}
@@ -241,7 +241,7 @@ func TestWorktreesListInventoryFailure(t *testing.T) {
 	}
 	_ = repo
 	var stdout, stderr bytes.Buffer
-	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), humanOutput)
 	if code != 9 {
 		t.Fatalf("inventory failure = %d, want 9; stdout %q stderr %q", code, stdout.String(), stderr.String())
 	}
@@ -261,7 +261,7 @@ func TestWorktreesListPreservesSpaces(t *testing.T) {
 	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), true)
+	code := cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), jsonOutput)
 	if code != 0 {
 		t.Fatalf("listWorktrees = %d, want 0; stderr %q", code, stderr.String())
 	}
@@ -278,7 +278,7 @@ func TestWorktreesListPreservesSpaces(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), false)
+	code = cli.app(nil, &stdout, &stderr).listWorktrees(context.Background(), humanOutput)
 	if code != 0 {
 		t.Fatalf("human listWorktrees = %d, want 0", code)
 	}

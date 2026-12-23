@@ -124,10 +124,9 @@ func TestRunJSONDeclaredEmptyWritesCarriesCleanVerdict(t *testing.T) {
 
 func TestRunUndeclaredWriteExitsFourWithViolationOnStderr(t *testing.T) {
 	cli := newTestCLI()
-	// runExitCode is unit-tested with a constructed result, but nothing
-	// drove an actual run whose worker writes an undeclared path and
-	// asserted the process exits 4 with the violation on stderr. The
-	// stray path must appear while the run is in progress, not before
+	// An actual run whose worker writes an undeclared path exits 4 with the
+	// violation on stderr. The stray path must appear while the run is in
+	// progress, not before
 	// it: a file present before the run is a before-dirty path, the
 	// manifest subtracts the untouched one, the check runs clean, and
 	// the test would silently stop testing what it claims. The fakepi

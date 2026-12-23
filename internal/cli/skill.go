@@ -17,7 +17,7 @@ const shownSkillValueRunes = 1024
 
 type skillOptions struct {
 	command string
-	json    bool
+	format  outputFormat
 }
 
 func (a *app) parseSkill(args []string) (action, error) {
@@ -30,9 +30,9 @@ func (a *app) parseSkill(args []string) (action, error) {
 			return code
 		}
 		if opts.command == "receipt-path" {
-			return a.skillReceiptPath(ctx, opts.json)
+			return a.skillReceiptPath(ctx, opts.format)
 		}
-		return a.skillStatus(ctx, opts.json)
+		return a.skillStatus(ctx, opts.format)
 	}, nil
 }
 
@@ -55,7 +55,7 @@ func parseSkillArgs(args []string) (skillOptions, error) {
 		if err := s.boolean(); err != nil {
 			return opts, err
 		}
-		opts.json = true
+		opts.format = jsonOutput
 	}
 	return opts, nil
 }
@@ -90,12 +90,12 @@ func (a *app) receiptPath(ctx context.Context) (string, int) {
 	return path, exitOK
 }
 
-func (a *app) skillReceiptPath(ctx context.Context, asJSON bool) int {
+func (a *app) skillReceiptPath(ctx context.Context, format outputFormat) int {
 	path, code := a.receiptPath(ctx)
 	if code != exitOK {
 		return code
 	}
-	if asJSON {
+	if format == jsonOutput {
 		return a.printJSON("skill receipt path", struct {
 			SchemaVersion int    `json:"schemaVersion"`
 			ReceiptPath   string `json:"receiptPath"`
@@ -105,7 +105,7 @@ func (a *app) skillReceiptPath(ctx context.Context, asJSON bool) int {
 	return exitOK
 }
 
-func (a *app) skillStatus(ctx context.Context, asJSON bool) int {
+func (a *app) skillStatus(ctx context.Context, format outputFormat) int {
 	path, code := a.receiptPath(ctx)
 	if code != exitOK {
 		return code
@@ -126,7 +126,7 @@ func (a *app) skillStatus(ctx context.Context, asJSON bool) int {
 	if inspection.Status != skillinstall.StatusVerified {
 		code = exitNotReady
 	}
-	if asJSON {
+	if format == jsonOutput {
 		if failed := a.printJSON("skill status", inspection); failed != exitOK {
 			return failed
 		}

@@ -64,7 +64,7 @@ func TestRunsWorkerAnswerFinishedUnchanged(t *testing.T) {
 func renderRunsSnapshotText(t *testing.T, snap background.Snapshot) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(false, snap, ""); code != 0 {
+	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(humanOutput, snap, ""); code != 0 {
 		t.Fatalf("printSnapshot = %d, want 0; stderr = %q", code, stderr.String())
 	}
 	if stderr.Len() != 0 {
@@ -308,7 +308,7 @@ func TestRenderRunsSnapshotExtraLinesFollowWorkerOrderAndFullTextOnce(t *testing
 func TestRenderRunsSnapshotJSONIsUnchangedByExtraLines(t *testing.T) {
 	snap := timeoutRunsSnapshot(1, strings.Repeat("x", shownReportRunes+5))
 	var stdout, stderr bytes.Buffer
-	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(true, snap, ""); code != 0 {
+	if code := newTestCLI().app(nil, &stdout, &stderr).printSnapshot(jsonOutput, snap, ""); code != 0 {
 		t.Fatalf("printSnapshot --json = %d, stderr = %q", code, stderr.String())
 	}
 	want, err := json.Marshal(snap)
@@ -414,8 +414,8 @@ func TestRunsRenderPrintsTheRunError(t *testing.T) {
 
 	for name, render := range map[string]func(a *app){
 		"result": func(a *app) { a.printWaited(runsOptions{}, snap) },
-		"table":  func(a *app) { a.printSnapshot(false, tableOnly, "") },
-		"json":   func(a *app) { a.printWaited(runsOptions{json: true}, snap) },
+		"table":  func(a *app) { a.printSnapshot(humanOutput, tableOnly, "") },
+		"json":   func(a *app) { a.printWaited(runsOptions{format: jsonOutput}, snap) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer

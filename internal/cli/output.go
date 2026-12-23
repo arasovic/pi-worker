@@ -21,6 +21,15 @@ const (
 	exitInternal  = 9
 )
 
+// outputFormat is how a command writes what it found on stdout. --json selects
+// jsonOutput.
+type outputFormat int
+
+const (
+	humanOutput outputFormat = iota
+	jsonOutput
+)
+
 // fail reports an internal failure and returns its exit code.
 func (a *app) fail(format string, args ...any) int {
 	fmt.Fprintf(a.stderr, "pi-worker: "+format+"\n", args...)

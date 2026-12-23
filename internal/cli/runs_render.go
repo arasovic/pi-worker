@@ -16,9 +16,9 @@ const shownReportRunes = 160
 // printSnapshot prints the state of one run: the stored document with --json,
 // else a short table and, for a finished run, the check lines and the outcome.
 // note goes to stderr, where it does not disturb a reader of stdout.
-func (a *app) printSnapshot(asJSON bool, snap background.Snapshot, note string) int {
+func (a *app) printSnapshot(format outputFormat, snap background.Snapshot, note string) int {
 	a.printRunError(snap)
-	if asJSON {
+	if format == jsonOutput {
 		if code := a.printJSON("run "+snap.RunID, snap); code != exitOK {
 			return code
 		}

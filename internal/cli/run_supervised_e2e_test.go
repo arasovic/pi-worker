@@ -169,7 +169,7 @@ func TestRunJSONIsTheStoredResult(t *testing.T) {
 		t.Fatalf("stored run = %+v, want the terminal run %s with a result", snap, runID)
 	}
 	var want, discard bytes.Buffer
-	if failed := cli.app(nil, &want, &discard).printResult(*snap.Result, true); failed != 0 {
+	if failed := cli.app(nil, &want, &discard).printResult(*snap.Result, jsonOutput); failed != 0 {
 		t.Fatalf("render stored result: %d", failed)
 	}
 	if stdout != want.String() {

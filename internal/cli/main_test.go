@@ -263,12 +263,12 @@ func (cli *testCLI) mustResolveRun(t *testing.T, args []string, stdin string) (r
 
 // renderRun prints result the way `run` prints a finished run: it assigns
 // the outcome and returns the exit code with what reached each stream.
-func renderRun(t *testing.T, result run.Result, jsonOutput bool) (int, string, string) {
+func renderRun(t *testing.T, result run.Result, format outputFormat) (int, string, string) {
 	t.Helper()
 	outcome, code := runOutcome(result)
 	result.Outcome = outcome
 	var stdout, stderr bytes.Buffer
-	if failed := newTestCLI().app(nil, &stdout, &stderr).printResult(result, jsonOutput); failed != 0 {
+	if failed := newTestCLI().app(nil, &stdout, &stderr).printResult(result, format); failed != 0 {
 		t.Fatalf("printResult = %d", failed)
 	}
 	return code, stdout.String(), stderr.String()
@@ -632,11 +632,8 @@ func TestRunMissingModelAnswersWithRemedyNotUsage(t *testing.T) {
 	}
 }
 
-// TestRunRejectsNonUTF8TaskFile requires a task file whose bytes are not
-// valid UTF-8 to be refused as a usage error on the foreground path,
-// before anything starts: the same bad input the background start
-// request encoder used to reject as an internal failure must be caught
-// where the rest of the command line is resolved.
+// TestRunRejectsNonUTF8TaskFile requires a task file that is not valid UTF-8 to
+// be refused as a usage error before anything starts.
 func TestRunRejectsNonUTF8TaskFile(t *testing.T) {
 	cli := newTestCLI()
 	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
@@ -659,11 +656,8 @@ func TestRunRejectsNonUTF8TaskFile(t *testing.T) {
 	}
 }
 
-// TestRunBackgroundRejectsNonUTF8TaskFile pins the defect: the same task
-// file exits 9 with --background when the check only lives in the start
-// request encoder. With the check in resolveTasks the rejection happens
-// before the background command runs, so no fake supervisor is needed
-// and stdout stays empty.
+// TestRunBackgroundRejectsNonUTF8TaskFile is the same with --background. The
+// refusal comes before anything starts, so no fake supervisor is needed.
 func TestRunBackgroundRejectsNonUTF8TaskFile(t *testing.T) {
 	cli := newTestCLI()
 	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
@@ -849,12 +843,8 @@ func TestRunWritesWhitespaceAroundCommasDoesNotDefeatOverlapCheck(t *testing.T) 
 
 func TestRunRejectedWritesDeclarationsExitTwoWithUnchangedControllerMessage(t *testing.T) {
 	cli := newTestCLI()
-	// A bad --writes declaration used to fail the controller's validate
-	// and exit 9 as an internal failure. The CLI now validates the
-	// declaration in resolveRunInput, so the rejection is a usage error
-	// exiting 2 like every other argv mistake. The message text is the
-	// controller's message verbatim and is pinned here, so a future edit
-	// cannot quietly reword it while only changing the exit path.
+	// A bad --writes declaration is a usage error like every other argv
+	// mistake. The message is the controller's, verbatim.
 	tests := []struct {
 		name       string
 		args       []string
@@ -895,8 +885,7 @@ func TestRunRejectedWritesDeclarationsExitTwoWithUnchangedControllerMessage(t *t
 			if stdout != "" {
 				t.Fatalf("stdout = %q, want empty", stdout)
 			}
-			// Usage errors from resolveRunInput print the usage block; the
-			// write-declaration rejection must behave exactly like them.
+			// The rejection prints the usage block like any usage error.
 			if !strings.Contains(stderr, "usage:") {
 				t.Fatalf("stderr missing usage text: %q", stderr)
 			}
@@ -911,8 +900,7 @@ func TestParseRunArgsEmptyWritesDeclaresEmptySet(t *testing.T) {
 	// --writes "" is the one spelling that cannot collide with a real
 	// path: it is how a task declares that it writes nothing. The same
 	// whitespace trimming the flag already applies to real paths must
-	// apply here, so --writes "  " means the same thing. Every other
-	// parse failure keeps failing exactly as before.
+	// apply here, so --writes "  " means the same thing.
 	for _, value := range []string{"", "   "} {
 		for _, args := range [][]string{
 			{"--task", "a", "--writes", value},
@@ -1154,7 +1142,7 @@ func TestRunThinkingPropagatesAndLabelsHumanOutput(t *testing.T) {
 		ThinkingLevel:          pi.ThinkingMax,
 		Status:                 pi.StatusCompleted,
 		Explanation:            "All done.",
-	}), false)
+	}), humanOutput)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -1318,7 +1306,7 @@ func TestRunNameRuleAcceptsColonAndSpaceInId(t *testing.T) {
 			if len(tasks) != 1 || tasks[0].Model != value {
 				t.Fatalf("tasks = %#v, want model %q", tasks, value)
 			}
-			code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted, pi.WorkerResult{Model: value, Status: pi.StatusCompleted, Explanation: "done"}), true)
+			code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted, pi.WorkerResult{Model: value, Status: pi.StatusCompleted, Explanation: "done"}), jsonOutput)
 			if code != 0 {
 				t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 			}
@@ -1404,7 +1392,7 @@ func TestRunThinkingFallbackWarnsAndKeepsSuccessfulExit(t *testing.T) {
 		Explanation:            "Completed with default effort.",
 	})
 
-	code, stdout, stderr := renderRun(t, result, true)
+	code, stdout, stderr := renderRun(t, result, jsonOutput)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1418,7 +1406,7 @@ func TestRunThinkingFallbackWarnsAndKeepsSuccessfulExit(t *testing.T) {
 }
 
 func TestRunSuccessJSON(t *testing.T) {
-	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted, pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusCompleted, Explanation: "JSON answer"}), true)
+	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted, pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusCompleted, Explanation: "JSON answer"}), jsonOutput)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1567,7 +1555,7 @@ func TestRunThreeTasksHumanSuccessIsOrderedAndConcurrent(t *testing.T) {
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "first done"},
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "second done"},
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "third done"},
-	), false)
+	), humanOutput)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}
@@ -1613,7 +1601,7 @@ func TestRunRepeatedTaskFilesPreserveInputOrder(t *testing.T) {
 	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted,
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "first file done"},
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "second file done"},
-	), false)
+	), humanOutput)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1632,7 +1620,7 @@ func TestRunTwoTaskJSONResultOrder(t *testing.T) {
 	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunCompleted,
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "json one"},
 		pi.WorkerResult{Status: pi.StatusCompleted, Model: "acme/m-1", Explanation: "json two"},
-	), true)
+	), jsonOutput)
 	if code != 0 {
 		t.Fatalf("exit = %d, want 0; stderr = %q", code, stderr)
 	}
@@ -1665,7 +1653,7 @@ func TestRunExitCodes(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			result := finishedRun(contracts.RunFailed, test.res)
-			code, stdout, stderr := renderRun(t, result, false)
+			code, stdout, stderr := renderRun(t, result, humanOutput)
 			if code != test.want {
 				t.Fatalf("human exit = %d, want %d", code, test.want)
 			}
@@ -1677,7 +1665,7 @@ func TestRunExitCodes(t *testing.T) {
 				t.Fatalf("human stdout = %q, want the changes: line and an outcome= line", stdout)
 			}
 
-			code, stdout, stderr = renderRun(t, result, true)
+			code, stdout, stderr = renderRun(t, result, jsonOutput)
 			if code != test.want {
 				t.Fatalf("json exit = %d, want %d", code, test.want)
 			}
@@ -1725,7 +1713,7 @@ func TestRunExitCodePartialAndLabeledErrors(t *testing.T) {
 		pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusFailed, Error: "agent failed"},
 	)
 
-	code, stdout, stderr := renderRun(t, result, false)
+	code, stdout, stderr := renderRun(t, result, humanOutput)
 	if code != 5 {
 		t.Fatalf("human exit = %d, want 5", code)
 	}
@@ -1737,7 +1725,7 @@ func TestRunExitCodePartialAndLabeledErrors(t *testing.T) {
 		t.Fatalf("human stderr = %q", stderr)
 	}
 
-	code, stdout, stderr = renderRun(t, result, true)
+	code, stdout, stderr = renderRun(t, result, jsonOutput)
 	if code != 5 {
 		t.Fatalf("json exit = %d, want 5", code)
 	}
@@ -1763,7 +1751,7 @@ func TestRunAllUnavailableExitCode3(t *testing.T) {
 	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunFailed,
 		pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusUnavailable, Error: "model unavailable"},
 		pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusUnavailable, Error: "adapter unavailable"},
-	), true)
+	), jsonOutput)
 	if code != 3 {
 		t.Fatalf("exit = %d, want 3", code)
 	}
@@ -1788,7 +1776,7 @@ func TestRunStatusErrorAndUnavailableExitCode9(t *testing.T) {
 	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunFailed,
 		pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusError, Error: "protocol error"},
 		pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusUnavailable, Error: "model unavailable"},
-	), true)
+	), jsonOutput)
 	if code != 9 {
 		t.Fatalf("exit = %d, want 9", code)
 	}
@@ -1848,16 +1836,15 @@ func TestRunTimeoutFlag(t *testing.T) {
 }
 
 func TestRunTimedOutHumanPrintsPartialTextOnStdout(t *testing.T) {
-	// A timed-out worker that salvaged partial text: the result carries
-	// the salvaged explanation, the error line still goes to stderr
-	// exactly as before, and the salvaged text is printed on stdout in
-	// full, marked (incomplete) so it cannot read as a finished answer.
+	// A timed-out worker that salvaged partial text: the error line goes to
+	// stderr and the salvaged text is printed on stdout in full, marked
+	// (incomplete) so it cannot read as a finished answer.
 	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunTimedOut, pi.WorkerResult{
 		Model:              "acme/m-1",
 		Status:             pi.StatusTimedOut,
 		Error:              "timed out",
 		PartialExplanation: "partial text from the interrupted run",
-	}), false)
+	}), humanOutput)
 	if code != 7 {
 		t.Fatalf("exit = %d, want 7; stderr = %q", code, stderr)
 	}
@@ -1871,7 +1858,7 @@ func TestRunTimedOutHumanPrintsNothingExtraWhenPartialTextEmpty(t *testing.T) {
 	// A timed-out worker with no salvaged text prints nothing extra:
 	// stdout stays exactly the change-manifest line followed by the
 	// final outcome line, and the error line still names the timeout.
-	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunTimedOut, pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusTimedOut, Error: "timed out"}), false)
+	code, stdout, stderr := renderRun(t, finishedRun(contracts.RunTimedOut, pi.WorkerResult{Model: "acme/m-1", Status: pi.StatusTimedOut, Error: "timed out"}), humanOutput)
 	if code != 7 {
 		t.Fatalf("exit = %d, want 7; stderr = %q", code, stderr)
 	}
@@ -1897,7 +1884,7 @@ func TestRunCompletedHumanOutputUnchanged(t *testing.T) {
 		Status:             pi.StatusCompleted,
 		Explanation:        "All done.",
 		PartialExplanation: "must never print",
-	}), false)
+	}), humanOutput)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr)
 	}

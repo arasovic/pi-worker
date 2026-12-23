@@ -54,7 +54,7 @@ func (a *app) listModels(ctx context.Context, opts inspectOptions) int {
 			named = append(named, modelOutput{Provider: model.Provider, ID: model.ID, Selector: selector})
 		}
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		if code := a.printJSON("models", modelsOutput{SchemaVersion: modelsSchemaVersion, Models: named}); code != exitOK {
 			return code
 		}

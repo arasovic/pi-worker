@@ -1026,7 +1026,7 @@ func (c *cancelAfterDeletedLine) Write(b []byte) (int, error) {
 // 9 and never claims the prune finished: the loop's context check
 // sits before each delete, so the command needs one more check after
 // the loop. The deleted lines are already on stdout — each record
-// reported as it went — and cancelledPrune adds the verbatim message
+// reported as it went — and reportCancelledPrune adds the verbatim message
 // on stderr; the summary line must not appear.
 func TestRunsPruneCancelledAfterFinalDeleteExits9AndReportsDeleted(t *testing.T) {
 	cli := newTestCLI()

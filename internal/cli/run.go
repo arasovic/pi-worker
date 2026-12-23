@@ -105,7 +105,7 @@ func (a *app) runAndWait(ctx context.Context, request runRequest) int {
 	if err != nil {
 		return a.reportWaitError(started.RunID, err)
 	}
-	return a.printFinished(snap, request.opts.json)
+	return a.printFinished(snap, request.opts.format)
 }
 
 // runDetached starts the run and returns once it is accepted. The run's id goes
@@ -130,9 +130,9 @@ func (a *app) runDetached(ctx context.Context, request runRequest) int {
 		if err != nil {
 			return a.reportWaitError(started.RunID, err)
 		}
-		return a.printFinished(snap, request.opts.json)
+		return a.printFinished(snap, request.opts.format)
 	}
-	if request.opts.json {
+	if request.opts.format == jsonOutput {
 		return a.printJSON("accepted run", newAcceptedDocument(started.Snapshot))
 	}
 	fmt.Fprintf(a.stdout, "run %s accepted with %d worker(s); it continues in the background\n", started.RunID, len(started.Snapshot.Workers))

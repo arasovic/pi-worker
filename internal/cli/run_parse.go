@@ -25,7 +25,8 @@ type runOptions struct {
 	verify   []string
 	worktree string
 
-	json, debug, noTranscript bool
+	format              outputFormat
+	debug, noTranscript bool
 	// background returns as soon as the run is accepted.
 	background bool
 }
@@ -74,7 +75,7 @@ func (o *runOptions) apply(s *argScanner) (err error) {
 			err = invalidWorktreeNameError(o.worktree)
 		}
 	case "--json":
-		o.json = true
+		o.format = jsonOutput
 		err = s.boolean()
 	case "--debug":
 		o.debug = true

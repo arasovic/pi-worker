@@ -9,8 +9,9 @@ const inspectTimeout = 30 * time.Second
 // inspectOptions are the flags of the read-only Pi inspections, models and
 // doctor.
 type inspectOptions struct {
-	timeout     time.Duration
-	json, debug bool
+	timeout time.Duration
+	format  outputFormat
+	debug   bool
 }
 
 func parseInspectArgs(args []string) (inspectOptions, error) {
@@ -22,7 +23,7 @@ func parseInspectArgs(args []string) (inspectOptions, error) {
 		case "--timeout":
 			opts.timeout, err = s.timeout()
 		case "--json":
-			opts.json = true
+			opts.format = jsonOutput
 			err = s.boolean()
 		case "--debug":
 			opts.debug = true

@@ -31,7 +31,7 @@ func (a *app) inspectMachine(ctx context.Context, opts inspectOptions) int {
 	if err != nil {
 		return code
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		if failed := a.printJSON("doctor result", result); failed != exitOK {
 			return failed
 		}

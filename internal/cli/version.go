@@ -10,16 +10,20 @@ import (
 )
 
 func (a *app) parseVersion(args []string) (action, error) {
-	asJSON := len(args) == 1 && args[0] == "--json"
-	if len(args) > 0 && !asJSON {
+	format := humanOutput
+	switch {
+	case len(args) == 0:
+	case len(args) == 1 && args[0] == "--json":
+		format = jsonOutput
+	default:
 		return nil, errors.New("invalid version syntax")
 	}
-	return func(context.Context) int { return a.printVersion(asJSON) }, nil
+	return func(context.Context) int { return a.printVersion(format) }, nil
 }
 
-func (a *app) printVersion(asJSON bool) int {
+func (a *app) printVersion(format outputFormat) int {
 	info := buildinfo.Current()
-	if !asJSON {
+	if format == humanOutput {
 		fmt.Fprintf(a.stdout, "pi-worker %s\n", info)
 		return exitOK
 	}

@@ -19,7 +19,7 @@ const worktreesSchemaVersion = 1
 type worktreesOptions struct {
 	command string
 	name    string
-	json    bool
+	format  outputFormat
 	yes     bool
 }
 
@@ -46,7 +46,7 @@ func (a *app) parseWorktrees(args []string) (action, error) {
 		if opts.command == "remove" {
 			return a.removeWorktree(ctx, opts)
 		}
-		return a.listWorktrees(ctx, opts.json)
+		return a.listWorktrees(ctx, opts.format)
 	}, nil
 }
 
@@ -78,7 +78,7 @@ func parseWorktreesArgs(args []string) (worktreesOptions, error) {
 		var err error
 		switch {
 		case s.name == "--json":
-			opts.json = true
+			opts.format = jsonOutput
 			err = s.boolean()
 		case s.name == "--yes" && opts.command == "remove":
 			opts.yes = true
@@ -110,12 +110,12 @@ func (a *app) managedWorktrees(ctx context.Context) (dir string, entries []workt
 	return dir, entries, exitOK
 }
 
-func (a *app) listWorktrees(ctx context.Context, asJSON bool) int {
+func (a *app) listWorktrees(ctx context.Context, format outputFormat) int {
 	_, entries, code := a.managedWorktrees(ctx)
 	if code != exitOK {
 		return code
 	}
-	if asJSON {
+	if format == jsonOutput {
 		listed := make([]worktreeListEntry, 0, len(entries))
 		for _, entry := range entries {
 			listed = append(listed, worktreeListEntry(entry))
@@ -134,7 +134,7 @@ func (a *app) listWorktrees(ctx context.Context, asJSON bool) int {
 }
 
 func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
-	if !opts.yes && (opts.json || !a.env.isTerminal()) {
+	if !opts.yes && (opts.format == jsonOutput || !a.env.isTerminal()) {
 		fmt.Fprintln(a.stderr, "pi-worker: worktrees remove needs --yes when it cannot ask")
 		return exitUsage
 	}
@@ -169,7 +169,7 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 	if err := worktree.Remove(ctx, dir, selected); err != nil {
 		return a.fail("%v", err)
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		return a.printJSON("worktrees", struct {
 			SchemaVersion int             `json:"schemaVersion"`
 			Removed       removedWorktree `json:"removed"`

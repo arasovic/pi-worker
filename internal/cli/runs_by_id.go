@@ -31,7 +31,7 @@ func (a *app) showStatus(opts runsOptions) int {
 	case err != nil:
 		return a.reportReadError(opts.runID, err)
 	}
-	if code := a.printSnapshot(opts.json, snap, ""); code != exitOK || !snap.Terminal {
+	if code := a.printSnapshot(opts.format, snap, ""); code != exitOK || !snap.Terminal {
 		return code
 	}
 	return finishedExitCode(snap)
@@ -76,12 +76,12 @@ func (a *app) waitForRun(ctx context.Context, opts runsOptions) int {
 // printWaited prints a run that finished within the wait. With a result
 // document it prints what the foreground run prints.
 func (a *app) printWaited(opts runsOptions, snap background.Snapshot) int {
-	if !opts.json && snap.Terminal && snap.Result != nil {
+	if opts.format == humanOutput && snap.Terminal && snap.Result != nil {
 		a.printRunError(snap)
 		a.printSummary(*snap.Result)
 		return finishedExitCode(snap)
 	}
-	if code := a.printSnapshot(opts.json, snap, ""); code != exitOK {
+	if code := a.printSnapshot(opts.format, snap, ""); code != exitOK {
 		return code
 	}
 	return finishedExitCode(snap)
@@ -90,7 +90,7 @@ func (a *app) printWaited(opts runsOptions, snap background.Snapshot) int {
 // printStillRunning prints the state a wait that ran out last saw.
 func (a *app) printStillRunning(opts runsOptions, snap background.Snapshot) int {
 	note := fmt.Sprintf("pi-worker: runs wait %s ran out after %s; the run is still going and was not cancelled or touched", opts.runID, opts.timeout)
-	if code := a.printSnapshot(opts.json, snap, note); code != exitOK {
+	if code := a.printSnapshot(opts.format, snap, note); code != exitOK {
 		return code
 	}
 	return exitTimeout
@@ -99,7 +99,7 @@ func (a *app) printStillRunning(opts runsOptions, snap background.Snapshot) int 
 // printInterrupted prints the last state of a run whose supervisor is gone.
 func (a *app) printInterrupted(opts runsOptions, snap background.Snapshot) int {
 	note := fmt.Sprintf("pi-worker: runs %s %s: supervisor is no longer there; the run was interrupted and will not finish", opts.command, opts.runID)
-	if code := a.printSnapshot(opts.json, snap, note); code != exitOK {
+	if code := a.printSnapshot(opts.format, snap, note); code != exitOK {
 		return code
 	}
 	return exitInternal
@@ -133,7 +133,7 @@ func (a *app) cancelRun(opts runsOptions) int {
 	if !snap.Terminal {
 		note = fmt.Sprintf("pi-worker: runs cancel %s stop requested; the run reports cancelled once it has finished stopping — runs wait follows it", opts.runID)
 	}
-	if code := a.printSnapshot(opts.json, snap, note); code != exitOK || !snap.Terminal {
+	if code := a.printSnapshot(opts.format, snap, note); code != exitOK || !snap.Terminal {
 		return code
 	}
 	return finishedExitCode(snap)

@@ -21,7 +21,7 @@ const (
 type configOptions struct {
 	// set names the setting to write. It is empty for "config show".
 	set        string
-	json       bool
+	format     outputFormat
 	model      string
 	maxWorkers int
 	// timeout and debug belong to the catalog query of default-model.
@@ -48,7 +48,7 @@ func parseConfigArgs(args []string) (configOptions, error) {
 			if len(args) != 2 || args[1] != "--json" {
 				return opts, errors.New("invalid config show syntax")
 			}
-			opts.json = true
+			opts.format = jsonOutput
 		}
 		return opts, nil
 	case "set":
@@ -132,7 +132,7 @@ func (a *app) configure(ctx context.Context, opts configOptions) int {
 	case setMaxModelWorkers:
 		return a.saveMaxModelWorkers(path, opts.maxWorkers)
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		return a.printJSON("config", cfg)
 	}
 	fmt.Fprintf(a.stdout, "default-model: %s\n", cfg.DefaultModel)

@@ -12,7 +12,7 @@ import (
 func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 	// Refuse before anything is read when nobody can answer: a JSON caller
 	// must never get a question.
-	if !opts.yes && (opts.json || !a.env.isTerminal()) {
+	if !opts.yes && (opts.format == jsonOutput || !a.env.isTerminal()) {
 		fmt.Fprintln(a.stderr, "pi-worker: runs prune needs --yes when it cannot ask")
 		return exitUsage
 	}
@@ -28,7 +28,7 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 
 	// A cancelled context is never reported as a finished prune, not even
 	// with nothing to delete.
-	if len(plan.Runs) == 0 && !opts.json && ctx.Err() == nil {
+	if len(plan.Runs) == 0 && opts.format == humanOutput && ctx.Err() == nil {
 		fmt.Fprintln(a.stdout, "nothing to prune")
 		return exitOK
 	}
@@ -51,7 +51,7 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 	if ctx.Err() != nil {
 		return a.reportCancelledPrune(opts, plan.Outcome)
 	}
-	if opts.json {
+	if opts.format == jsonOutput {
 		if failed := a.printPruneDocument(plan.Outcome); failed != exitOK {
 			return failed
 		}
@@ -93,7 +93,7 @@ func (a *app) deletePlanned(ctx context.Context, opts runsOptions, plan *history
 		switch {
 		case result.Fate == history.Failed:
 			code = a.fail("delete %s: %v", result.RunID, result.Err)
-		case opts.json:
+		case opts.format == jsonOutput:
 		case result.Fate == history.Spared:
 			fmt.Fprintf(a.stdout, "kept %s\n", result.RunID)
 		default:
@@ -104,7 +104,7 @@ func (a *app) deletePlanned(ctx context.Context, opts runsOptions, plan *history
 }
 
 func (a *app) reportCancelledPrune(opts runsOptions, outcome history.Outcome) int {
-	if opts.json {
+	if opts.format == jsonOutput {
 		if code := a.printPruneDocument(outcome); code != exitOK {
 			return code
 		}
