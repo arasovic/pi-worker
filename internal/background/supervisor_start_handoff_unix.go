@@ -384,7 +384,7 @@ func bindSupervisorStartAccepted(req supervisorStartRequest, snap snapshot.Snaps
 		errs = append(errs, fmt.Errorf("runId %q does not match request runId %q", snap.RunID, req.runID))
 	}
 
-	// NewSnapshot normalizes the accepted time to UTC truncated to whole
+	// snapshot.New normalizes the accepted time to UTC truncated to whole
 	// seconds before building the snapshot and stamps the initial
 	// snapshot's UpdatedAt with that same instant, so binding compares
 	// the normalized whole-second UTC time on both stamps.

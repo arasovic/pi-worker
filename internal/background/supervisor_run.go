@@ -7,27 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
-	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
-
-// supervisorLaunch is what the run observer learned about one worker while
-// its process was still alive: the identity of the launched process, sampled
-// from the process table at that moment, and the moment the start was
-// observed. A launch whose identity the process table could not answer
-// carries no process at all rather than an invented one.
-type supervisorLaunch struct {
-	process   *snapshot.ProcessIdentity
-	startedAt time.Time
-}
 
 // supervisorRunObserver is the run controller's process observer and the one
 // writer of every non-terminal snapshot of one run. It holds the last
@@ -45,7 +35,7 @@ type supervisorRunObserver struct {
 	mu       sync.Mutex
 	store    *snapshot.Store
 	durable  snapshot.Snapshot
-	launched map[int]supervisorLaunch
+	launched map[int]snapshot.Launch
 	// identityFailures are launches whose process identity could not be
 	// sampled: each is a fact the terminal snapshot can never carry, so each
 	// fails its run. persistFailures are running snapshots that could not be
@@ -61,11 +51,7 @@ type supervisorRunObserver struct {
 // durable Snapshot it starts from is the one acceptance persisted; store may
 // be nil for an observer that records launches without persisting anything.
 func newSupervisorRunObserver(store *snapshot.Store, accepted snapshot.Snapshot) *supervisorRunObserver {
-	workers := make([]snapshot.Worker, len(accepted.Workers))
-	copy(workers, accepted.Workers)
-	durable := accepted
-	durable.Workers = workers
-	return &supervisorRunObserver{store: store, durable: durable, launched: make(map[int]supervisorLaunch)}
+	return &supervisorRunObserver{store: store, durable: accepted, launched: make(map[int]snapshot.Launch)}
 }
 
 // observer returns the pi.ProcessObserver handed to every worker. The pid it
@@ -73,52 +59,25 @@ func newSupervisorRunObserver(store *snapshot.Store, accepted snapshot.Snapshot)
 // its creation time can be sampled truthfully.
 func (o *supervisorRunObserver) observer() pi.ProcessObserver {
 	return func(workerID, pid int) {
-		// Sampled before mu is taken: the identity is only knowable while the
-		// process is alive, and a lock held by another launch must never be
-		// what delays the observation.
-		launch := supervisorLaunch{startedAt: time.Now().UTC()}
+		// Sampled before mu is taken: the identity exists only while the
+		// process lives, and another launch must not delay the sample.
+		startedAt := time.Now().UTC()
 		created, err := supervisorPidCreateTime(pid)
-		if err == nil {
-			launch.process = &snapshot.ProcessIdentity{PID: pid, CreateTime: created}
-		}
 
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		if launch.process == nil {
-			// No identity exists, so this worker cannot be reported as
-			// running: it stays queued in the durable snapshot and the reason
-			// is recorded instead. This fails the run.
+		if err != nil {
+			// The worker stays queued in the durable snapshot, and the run fails.
 			o.noteIdentityFailure(fmt.Errorf("observe worker %d launch: %w", workerID, err))
 			return
 		}
+		launch := snapshot.Launch{Process: snapshot.ProcessIdentity{PID: pid, CreateTime: created}, StartedAt: startedAt}
 		o.launched[workerID] = launch
 		if o.store == nil {
 			return
 		}
-
-		pending := o.snapshotLocked()
-		workers := make([]snapshot.Worker, len(pending.Workers))
-		copy(workers, pending.Workers)
-		pending.Workers = workers
-
-		now := launch.startedAt
-		pending.State = snapshot.RunRunning
-		pending.Terminal = false
-		pending.UpdatedAt = now
-		for i := range pending.Workers {
-			if pending.Workers[i].WorkerID != workerID {
-				continue
-			}
-			pending.Workers[i].State = snapshot.WorkerRunning
-			pending.Workers[i].StartedAt = &now
-			pending.Workers[i].Process = launch.process
-			pending.Workers[i].FinishedAt = nil
-			pending.Workers[i].Result = nil
-		}
+		pending := o.durable.WorkerStarted(workerID, launch)
 		if err := o.store.Replace(pending); err != nil {
-			// The worker really did launch and its identity is known, so the
-			// launch stays recorded; only the promotion is not durable yet,
-			// and the next launch retries it over the same base.
 			o.notePersistFailure(fmt.Errorf("persist running snapshot for worker %d: %w", workerID, err))
 			return
 		}
@@ -139,39 +98,12 @@ func (o *supervisorRunObserver) activity() pi.ActivityObserver {
 		if o.store == nil {
 			return
 		}
-		pending := o.snapshotLocked()
-		running := false
-		for i := range pending.Workers {
-			if pending.Workers[i].WorkerID == workerID && pending.Workers[i].State == snapshot.WorkerRunning {
-				running = true
-				break
-			}
+		pending, running := o.durable.WorkerReported(workerID, activity, time.Now().UTC())
+		// Best effort: a lost liveness report must not fail the run, and the
+		// next report retries over the same durable base.
+		if running && o.store.Replace(pending) == nil {
+			o.durable = pending
 		}
-		if !running {
-			return
-		}
-
-		workers := make([]snapshot.Worker, len(pending.Workers))
-		copy(workers, pending.Workers)
-		pending.Workers = workers
-
-		now := time.Now().UTC()
-		pending.UpdatedAt = now
-		for i := range pending.Workers {
-			if pending.Workers[i].WorkerID != workerID {
-				continue
-			}
-			report := activity
-			pending.Workers[i].Activity = &report
-		}
-		if err := o.store.Replace(pending); err != nil {
-			// Best effort: the durable snapshot keeps its previous activity and
-			// the next report retries. This is deliberately not recorded as an
-			// identity or persist failure: a lost liveness report must not fail
-			// the run.
-			return
-		}
-		o.durable = pending
 	}
 }
 
@@ -180,19 +112,14 @@ func (o *supervisorRunObserver) activity() pi.ActivityObserver {
 func (o *supervisorRunObserver) current() snapshot.Snapshot {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	snap := o.snapshotLocked()
-	workers := make([]snapshot.Worker, len(snap.Workers))
-	copy(workers, snap.Workers)
-	snap.Workers = workers
-	return snap
+	return o.durable
 }
 
-// launch returns the recorded launch for a worker ID, and whether one exists.
-func (o *supervisorRunObserver) launch(workerID int) (supervisorLaunch, bool) {
+// launches returns the observed launches by worker id.
+func (o *supervisorRunObserver) launches() map[int]snapshot.Launch {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	launch, ok := o.launched[workerID]
-	return launch, ok
+	return maps.Clone(o.launched)
 }
 
 // identityFailures returns the launches whose process identity could not be
@@ -227,13 +154,6 @@ func (o *supervisorRunObserver) noteIdentityFailure(err error) {
 // o.mu must be held.
 func (o *supervisorRunObserver) notePersistFailure(err error) {
 	o.persistRecorded = append(o.persistRecorded, err)
-}
-
-// snapshotLocked reads the durable snapshot. o.mu must be held, and the
-// result shares its worker slice with what the observer keeps: callers that
-// mutate must copy first.
-func (o *supervisorRunObserver) snapshotLocked() snapshot.Snapshot {
-	return o.durable
 }
 
 // supervisorPidCreateTime samples a process's creation time. Tests replace it
@@ -336,7 +256,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	// Step 2 — the terminal Snapshot. Whatever the observer made durable is
 	// its base; when the observer persisted nothing, the accepted snapshot is.
 	base := observer.current()
-	terminal, terminalErr := buildTerminalRunSnapshot(base, runResult, observer, runErr)
+	terminal, terminalErr := base.Finished(snapshot.Ending{Result: runResult, Err: runErr, Launches: observer.launches(), At: time.Now().UTC()})
 	if terminalErr != nil {
 		err := fmt.Errorf("run accepted run (%s): build terminal snapshot: %w", req.runID, terminalErr)
 		errs = append(errs, err)
@@ -356,7 +276,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 			// The terminal snapshot cannot be stored at its full size. The run
 			// stays readable: the reduced snapshot drops only the worker answer
 			// texts and records why.
-			reduced := reduceTerminalSnapshotForSize(terminal, tooLarge)
+			reduced := terminal.WithoutAnswers(tooLarge)
 			if reducedErr := store.Replace(reduced); reducedErr != nil {
 				errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.runID, reducedErr))
 				cause := error(tooLarge)
@@ -401,157 +321,6 @@ func observerFailures(runID string, errs []error) []error {
 	return out
 }
 
-// buildTerminalRunSnapshot derives the terminal Snapshot from what the
-// controller returned: the run status, outcome and full result on top, and
-// each worker's result, terminal state and observed launch underneath.
-//
-// A non-nil controller error decides the run status on its own, the way the
-// CLI maps the same error to its exit code, because a run whose controller
-// failed is recorded by how it failed, and it decides the outcome word too:
-// the controller's own outcome value is never kept, because the controller
-// fills none. Without a controller error the result answers for itself
-// through run.RunFailure, the function the CLI derives its word and exit code
-// from, so a run whose verification failed or whose writes strayed outside
-// the declared paths persists what a foreground run would have reported
-// rather than its status word alone. Whichever value is used is carried into
-// the stored result copy, which keeps the snapshot's three views of the run
-// consistent.
-//
-// The controller error's text is kept as the snapshot's Error: it is the
-// line a foreground run prints after "pi-worker: ", and the result document
-// has no field that carries it.
-func buildTerminalRunSnapshot(base snapshot.Snapshot, runResult run.Result, launches *supervisorRunObserver, runErr error) (snapshot.Snapshot, error) {
-	status := runResult.Status
-	var runError *contracts.RunError
-	if runErr != nil {
-		status, runError = failedRunStatus(runErr), supervisorRunError(failedRunStatus(runErr), runErr)
-	} else {
-		status, runError = run.RunFailure(runResult)
-	}
-	if len(runResult.Workers) != len(base.Workers) {
-		return snapshot.Snapshot{}, fmt.Errorf("controller returned %d worker results for %d workers", len(runResult.Workers), len(base.Workers))
-	}
-	state, err := terminalRunState(status)
-	if err != nil {
-		return snapshot.Snapshot{}, err
-	}
-	outcome := contracts.RunOutcome(status, runError)
-
-	now := time.Now().UTC()
-	terminal := base
-	workers := make([]snapshot.Worker, len(base.Workers))
-	copy(workers, base.Workers)
-	terminal.Workers = workers
-	terminal.State = state
-	terminal.Terminal = true
-	terminal.UpdatedAt = now
-	result := runResult
-	result.Status = status
-	result.Outcome = outcome
-	// The controller never fills the worktree; the foreground CLI adds it
-	// after the run, and the stored result must carry the same object.
-	if base.Worktree != nil {
-		result.Worktree = &run.Worktree{Path: base.Worktree.Path, Branch: base.Worktree.Branch}
-	}
-	terminal.Status = &status
-	terminal.Outcome = &outcome
-	terminal.Result = &result
-	if runErr != nil {
-		terminal.Error = runErr.Error()
-	}
-
-	for i := range terminal.Workers {
-		worker := &terminal.Workers[i]
-		workerState, err := terminalWorkerState(runResult.Workers[i].Status)
-		if err != nil {
-			return snapshot.Snapshot{}, fmt.Errorf("worker %d: %w", i+1, err)
-		}
-		worker.State = workerState
-		worker.Result = &runResult.Workers[i]
-		// A terminal snapshot records only what the observer witnessed. A
-		// worker nobody saw launch has no start to report and no process to
-		// name: Validate's terminal rule requires finishedAt alone, so both
-		// stay nil rather than taking the moment this function ran or the
-		// supervisor's identity as substitutes.
-		var started *time.Time
-		var observed *snapshot.ProcessIdentity
-		if launch, ok := launches.launch(worker.WorkerID); ok {
-			startedAt := launch.startedAt
-			started = &startedAt
-			observed = launch.process
-		}
-		worker.Process = observed
-		worker.StartedAt = started
-		worker.FinishedAt = &now
-	}
-	return terminal, nil
-}
-
-// reduceTerminalSnapshotForSize returns a copy of terminal whose worker
-// answer texts are dropped so the document fits under the store's write
-// ceiling. Every other field, including each worker's status, changes,
-// writes, verification, git state and leftover processes, is kept. The
-// dropped texts are named in Error, joined to whatever error the run already
-// carried, because the stored snapshot is the only place that says why the
-// answers are missing. When the terminal snapshot's outcome is completed,
-// the run is recorded failed with the internal-error outcome; for any other
-// outcome an earlier problem (a failed verification, an undeclared write, a
-// failed or partial task, a timeout, a cancellation or an internal error)
-// keeps its status, state and outcome, so a caller that stops at the outcome
-// word still sees it. The controller's result is never mutated: both views of
-// each worker's answer are copied before they are cleared.
-func reduceTerminalSnapshotForSize(terminal snapshot.Snapshot, size *snapshot.TooLargeError) snapshot.Snapshot {
-	reduced := terminal
-	message := fmt.Sprintf("result too large to store (%d bytes exceeds %d bytes); worker answer texts were dropped", size.Size, snapshot.MaxSnapshotBytes)
-	if terminal.Error != "" {
-		message = terminal.Error + "; " + message
-	}
-	reduced.Error = message
-	completed := terminal.Outcome != nil && *terminal.Outcome == contracts.OutcomeCompleted
-	if completed {
-		failed := contracts.RunFailed
-		outcome := contracts.OutcomeInternalError
-		reduced.Status = &failed
-		reduced.Outcome = &outcome
-		reduced.State = snapshot.RunFailed
-	}
-
-	if terminal.Result != nil {
-		result := *terminal.Result
-		workers := make([]pi.WorkerResult, len(terminal.Result.Workers))
-		copy(workers, terminal.Result.Workers)
-		for i := range workers {
-			workers[i].Explanation = ""
-			workers[i].PartialExplanation = ""
-		}
-		result.Workers = workers
-		if completed {
-			result.Status = contracts.RunFailed
-			result.Outcome = contracts.OutcomeInternalError
-		}
-		reduced.Result = &result
-	}
-
-	// A WorkerSnapshot may share its result pointee with the controller's
-	// result, so each is replaced by a copy before its answer texts are
-	// cleared: clearing in place would mutate the controller's result.
-	if len(terminal.Workers) > 0 {
-		workers := make([]snapshot.Worker, len(terminal.Workers))
-		copy(workers, terminal.Workers)
-		for i := range workers {
-			if workers[i].Result == nil {
-				continue
-			}
-			workerResult := *workers[i].Result
-			workerResult.Explanation = ""
-			workerResult.PartialExplanation = ""
-			workers[i].Result = &workerResult
-		}
-		reduced.Workers = workers
-	}
-	return reduced
-}
-
 // writeFailedTerminalSnapshot persists a terminal Snapshot for a run whose
 // result could not be carried into one — the controller returned nothing
 // usable, or what it returned cannot name a snapshot. Every worker is
@@ -564,39 +333,7 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	if store == nil {
 		return fmt.Errorf("run accepted run (%s): replace failed terminal snapshot: no store", running.RunID)
 	}
-	status := failedRunStatus(cause)
-	message := "run ended without a controller result"
-	if cause != nil {
-		message = cause.Error()
-	}
-	workers := make([]pi.WorkerResult, len(running.Workers))
-	declaredWrites := false
-	for i := range workers {
-		workers[i] = pi.WorkerResult{
-			Model:  running.Workers[i].Task.Model,
-			Status: string(snapshot.WorkerError),
-			Error:  message,
-		}
-		if running.Workers[i].Task.WritesDeclared {
-			declaredWrites = true
-		}
-	}
-	// A run that ends without a controller result still owes the caller
-	// the two answer fields the contract promises: `changes` always
-	// carries a measurement or a reason, and `writes` answers exactly
-	// when the request declared writes. `git` and `leftoverProcesses`
-	// stay absent: the contract presents them only on a measured state
-	// change or when processes remain.
-	result := run.Result{
-		SchemaVersion: contracts.SchemaVersion,
-		Status:        status,
-		Changes:       run.OmittedMeasurementFailed(),
-		Workers:       workers,
-	}
-	if declaredWrites {
-		result.Writes = run.SkippedManifestUnavailable()
-	}
-	terminal, err := buildTerminalRunSnapshot(running, result, observer, cause)
+	terminal, err := running.Abandoned(cause, observer.launches(), time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("run accepted run (%s): build failed terminal snapshot: %w", running.RunID, err)
 	}
@@ -604,58 +341,4 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 		return fmt.Errorf("run accepted run (%s): replace failed terminal snapshot: %w", running.RunID, err)
 	}
 	return nil
-}
-
-// failedRunStatus maps a controller failure onto the run status the CLI
-// would report for the same error: an expired deadline is a timed-out run, a
-// cancelled one is a cancelled run, and anything else failed.
-func failedRunStatus(runErr error) contracts.RunStatus {
-	switch {
-	case errors.Is(runErr, context.DeadlineExceeded):
-		return contracts.RunTimedOut
-	case errors.Is(runErr, context.Canceled):
-		return contracts.RunCancelled
-	default:
-		return contracts.RunFailed
-	}
-}
-
-// supervisorRunError pairs a derived status with the error kind the CLI
-// would report for it, so the persisted outcome names the same reason the
-// returned error carries.
-func supervisorRunError(status contracts.RunStatus, runErr error) *contracts.RunError {
-	if runErr == nil {
-		return nil
-	}
-	kind := contracts.ErrorInternal
-	switch status {
-	case contracts.RunTimedOut:
-		kind = contracts.ErrorTimeout
-	case contracts.RunCancelled:
-		kind = contracts.ErrorCancellation
-	}
-	return &contracts.RunError{Kind: kind, Message: runErr.Error()}
-}
-
-// terminalRunState maps a run status onto the terminal RunState. The two
-// share their string values, but an unmapped value would persist a snapshot
-// no reader can validate, so it is refused here instead.
-func terminalRunState(status contracts.RunStatus) (snapshot.RunState, error) {
-	switch state := snapshot.RunState(string(status)); state {
-	case snapshot.RunCompleted, snapshot.RunPartial, snapshot.RunFailed, snapshot.RunTimedOut, snapshot.RunCancelled:
-		return state, nil
-	default:
-		return "", fmt.Errorf("unexpected run status %q", string(status))
-	}
-}
-
-// terminalWorkerState maps one worker result status onto the terminal
-// WorkerState, refusing anything a snapshot cannot carry.
-func terminalWorkerState(status string) (snapshot.WorkerState, error) {
-	switch state := snapshot.WorkerState(status); state {
-	case snapshot.WorkerCompleted, snapshot.WorkerFailed, snapshot.WorkerTimedOut, snapshot.WorkerCancelled, snapshot.WorkerUnavailable, snapshot.WorkerError:
-		return state, nil
-	default:
-		return "", fmt.Errorf("unexpected worker status %q", status)
-	}
 }

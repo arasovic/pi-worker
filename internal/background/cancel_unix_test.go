@@ -24,15 +24,14 @@ func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
 		t.Fatalf("observe test process: %v", err)
 	}
 
-	snap, err := snapshot.New(
-		makeRunID(fixtureTime),
-		fixtureTime,
-		t.TempDir(),
-		snapshot.ProcessIdentity{PID: os.Getpid(), CreateTime: created},
-		[]run.Task{fixtureTask()},
-		time.Minute,
-		nil,
-	)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        t.TempDir(),
+		Supervisor:       snapshot.ProcessIdentity{PID: os.Getpid(), CreateTime: created},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build snapshot: %v", err)
 	}

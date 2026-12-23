@@ -50,7 +50,7 @@ type supervisorPreparation struct {
 //  4. read the Gate.OwnerIdentity — admission.Open already guarantees
 //     both fields positive, and OwnerIdentity is the stored projection
 //     of the identity Open sampled, so no re-validation is needed;
-//  5. build the accepted Snapshot with NewSnapshot using exactly that
+//  5. build the accepted Snapshot with snapshot.New using exactly that
 //     identity — the only prompt persistence here is the snapshot
 //     projection, raw task material never reaches disk;
 //  6. build worker IDs 1..N and enqueue the whole batch in one atomic
@@ -97,15 +97,15 @@ func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation,
 	owner := gate.OwnerIdentity()
 
 	// Phase 5 — build the accepted snapshot using exactly that identity.
-	snapshot, err := snapshot.New(
-		req.runID,
-		req.acceptedAt,
-		req.workspace,
-		snapshot.ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime},
-		req.tasks,
-		req.executionTimeout,
-		req.worktree,
-	)
+	snapshot, err := snapshot.New(snapshot.Acceptance{
+		RunID:            req.runID,
+		AcceptedAt:       req.acceptedAt,
+		Workspace:        req.workspace,
+		Supervisor:       snapshot.ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime},
+		Tasks:            req.tasks,
+		ExecutionTimeout: req.executionTimeout,
+		Worktree:         req.worktree,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("prepare supervisor start (run %s): build accepted snapshot: %w", req.runID, err)
 	}

@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// closeHookSnapshotFile wraps any snapshotWriteFile and runs one callback
+// closeHookSnapshotFile wraps any writeFile and runs one callback
 // only after the underlying file's Close returns.
 type closeHookSnapshotFile struct {
-	inner   snapshotWriteFile
+	inner   writeFile
 	onClose func()
 }
 
@@ -43,7 +43,7 @@ func noTempFiles(t *testing.T, dir, prefix string) {
 	}
 }
 
-// --- Test 1: renameSnapshot fails → old snapshot preserved, no temp ----------
+// --- Test 1: the rename fails → old snapshot preserved, no temp ----------
 
 func TestStoreReplace_RenameFailsPreservesOriginalNoTemp(t *testing.T) {
 	root := t.TempDir()
@@ -60,9 +60,8 @@ func TestStoreReplace_RenameFailsPreservesOriginalNoTemp(t *testing.T) {
 	runDir := filepath.Join(root, orig.RunID)
 	snapPath := filepath.Join(runDir, "snapshot.json")
 
-	restoreSeamsForCreate(t)
 	renameFail := errors.New("rename fail")
-	renameSnapshot = func(src, dst string) error {
+	store.rename = func(src, dst string) error {
 		return renameFail
 	}
 
@@ -113,7 +112,6 @@ func TestStoreReplace_ReplaceSyncRunDirFailsReturnsErrorNewSnapshotComplete(t *t
 	runDir := filepath.Join(root, orig.RunID)
 
 	dirSyncFail := errors.New("parent sync fail")
-	restoreSeamsForCreate(t)
 	realSync := store.syncDir
 	callCount := 0
 	store.syncDir = func(path string) error {
@@ -172,21 +170,18 @@ func TestStoreReplace_RejectsSymlinkDestination(t *testing.T) {
 		t.Fatalf("write symlink target: %v", err)
 	}
 
-	// Capture original createSnapshotTemp so we can compose with it.
-	restoreSeamsForCreate(t)
-
 	var symlinkErr error
-	origCreateTemp := createSnapshotTemp
+	origCreateTemp := store.createTemp
 
-	// Override createSnapshotTemp: return a close-hook wrapper whose
+	// Override the temp file creation: return a close-hook wrapper whose
 	// callback replaces snapshot.json with a symlink pointing at the
 	// outside target. If symlinks are not supported (e.g. on CI tmpfs),
 	// skip the test gracefully.
 	callCount := 0
-	createSnapshotTemp = func(dir, pattern string) (snapshotWriteFile, error) {
+	store.createTemp = func(dir, pattern string) (writeFile, error) {
 		// The real temp creator should only be called once per Replace.
 		if callCount > 0 {
-			return nil, errors.New("unexpected second call to createSnapshotTemp")
+			return nil, errors.New("unexpected second temp file creation")
 		}
 		callCount++
 

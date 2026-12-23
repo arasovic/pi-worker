@@ -24,9 +24,17 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 	timeout := 2 * time.Minute
 	prepared := worktree.Prepared{Name: "test-wt", Path: "/tmp/wt", Branch: "run/test-wt", Head: "abc123"}
 
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/workspace", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, timeout, &prepared)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/workspace",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            tasks,
+		ExecutionTimeout: timeout,
+		Worktree:         &prepared,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 
 	if snap.SchemaVersion != SchemaVersion {
@@ -88,9 +96,16 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 }
 
 func TestNewSnapshot_NilWorktree_RemainsNil(t *testing.T) {
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	if snap.Worktree != nil {
 		t.Errorf("worktree = %+v; want nil when prepared=nil", snap.Worktree)
@@ -99,9 +114,17 @@ func TestNewSnapshot_NilWorktree_RemainsNil(t *testing.T) {
 
 func TestNewSnapshot_PreparedIsCopied(t *testing.T) {
 	raw := worktree.Prepared{Name: "orig", Path: "/old", Branch: "run/orig", Head: "aaa"}
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, &raw)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+		Worktree:         &raw,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	if snap.Worktree == nil {
 		t.Fatal("expected non-nil worktree copy")
@@ -133,9 +156,16 @@ func TestNewSnapshot_TaskProjection(t *testing.T) {
 			{Path: "data.bin", Content: []byte{0x01, 0x02, 0x03}},
 		},
 	}
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{task},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	w := snap.Workers[0]
 
@@ -185,9 +215,16 @@ func TestNewSnapshot_RawDataAbsentFromJSON(t *testing.T) {
 		Prompt: "prompt", Model: "test/model", ThinkingLevel: pi.ThinkingLevel(""),
 		Data: []run.DataFile{{Path: "f.txt", Content: []byte("SENSITIVE_CONTENT")}},
 	}
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{task},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	b, err := json.Marshal(&snap)
 	if err != nil {
@@ -285,7 +322,15 @@ func TestNewSnapshot_ValidationGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			args := base()
 			tt.adjust(&args)
-			_, err := New(args.RunID, args.AcceptedAt, args.Workspace, args.Supervisor, args.Tasks, args.ExecutionTimeout, args.Prepared)
+			_, err := New(Acceptance{
+				RunID:            args.RunID,
+				AcceptedAt:       args.AcceptedAt,
+				Workspace:        args.Workspace,
+				Supervisor:       args.Supervisor,
+				Tasks:            args.Tasks,
+				ExecutionTimeout: args.ExecutionTimeout,
+				Worktree:         args.Prepared,
+			})
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -314,8 +359,14 @@ func TestValidate_RegressionCases(t *testing.T) {
 	makeValid := func() Snapshot {
 		t.Helper()
 		tasks := []run.Task{{Prompt: "do", Model: "test/model"}}
-		snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-			ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
+		snap, err := New(Acceptance{
+			RunID:            makeRunID(fixtureTime),
+			AcceptedAt:       fixtureTime,
+			Workspace:        "/ws",
+			Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+			Tasks:            tasks,
+			ExecutionTimeout: time.Minute,
+		})
 		if err != nil {
 			t.Fatalf("build base snapshot: %v", err)
 		}
@@ -483,7 +534,14 @@ func TestValidate_RegressionCases(t *testing.T) {
 func TestValidateBoundsDeclaredPathCount(t *testing.T) {
 	tasks := []run.Task{fixtureTask(), fixtureTask()}
 	tasks[1].Writes = run.WriteDeclaration{Declared: true, Paths: []string{"b.txt"}}
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            tasks,
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build base snapshot: %v", err)
 	}
@@ -514,7 +572,14 @@ func TestValidateBoundsDeclaredPathCount(t *testing.T) {
 func TestValidateBoundsOverlapErrors(t *testing.T) {
 	tasks := []run.Task{fixtureTask(), fixtureTask()}
 	tasks[1].Writes = run.WriteDeclaration{Declared: true, Paths: []string{"b.txt"}}
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            tasks,
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build base snapshot: %v", err)
 	}

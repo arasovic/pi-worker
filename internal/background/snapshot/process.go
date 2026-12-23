@@ -6,6 +6,12 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
+// ProcessIdentity names a process across pid reuse.
+type ProcessIdentity struct {
+	PID        int   `json:"pid"`
+	CreateTime int64 `json:"createTime"` // milliseconds, as the process table reports it
+}
+
 // IdentifyProcess reads the identity of a live process. It fails rather than
 // invent a creation time the process table did not answer.
 func IdentifyProcess(pid int) (ProcessIdentity, error) {

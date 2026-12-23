@@ -27,9 +27,14 @@ func writeRunDir(t *testing.T, parent, runID string) string {
 	if err != nil {
 		t.Fatalf("ParseRunID: %v", err)
 	}
-	snap, err := snapshot.New(runID, acceptedAt, "/ws-dir",
-		snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
-		[]run.Task{{Prompt: "go", Model: "acme/m-1"}}, time.Minute, nil)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            runID,
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/ws-dir",
+		Supervisor:       snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
+		Tasks:            []run.Task{{Prompt: "go", Model: "acme/m-1"}},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}

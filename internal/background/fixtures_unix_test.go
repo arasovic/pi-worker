@@ -108,9 +108,16 @@ func startAndStopProcess(t *testing.T) (int, int64) {
 // supervisor is the given identity and returns its run id.
 func storeLiveSnapshot(t *testing.T, root string, supervisor snapshot.ProcessIdentity) string {
 	t.Helper()
-	snap, err := snapshot.New(makeRunID(fixtureTime), fixtureTime, "/test-workspace", supervisor, []run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/test-workspace",
+		Supervisor:       supervisor,
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := snapshot.NewStore(root)
 	if err != nil {

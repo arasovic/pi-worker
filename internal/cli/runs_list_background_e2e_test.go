@@ -24,9 +24,14 @@ func TestRunsListIncludesRunDirectories(t *testing.T) {
 	withRunlogDir(t, dir)
 	acceptedAt := time.Date(2026, 8, 30, 10, 20, 0, 0, time.UTC)
 	dirRunID := "20260830T102000Z-2"
-	snap, err := snapshot.New(dirRunID, acceptedAt, "/ws-dir",
-		snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
-		[]run.Task{{Prompt: "go", Model: "acme/m-1"}}, time.Minute, nil)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            dirRunID,
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/ws-dir",
+		Supervisor:       snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
+		Tasks:            []run.Task{{Prompt: "go", Model: "acme/m-1"}},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}

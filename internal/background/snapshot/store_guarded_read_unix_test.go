@@ -19,7 +19,7 @@ import (
 // return it successfully.
 func validSnapshotBytes(t *testing.T) []byte {
 	t.Helper()
-	data, err := encodeSnapshot(buildValidSnapshot(t))
+	data, err := encode(buildValidSnapshot(t))
 	if err != nil {
 		t.Fatalf("encode valid snapshot: %v", err)
 	}
@@ -27,7 +27,7 @@ func validSnapshotBytes(t *testing.T) []byte {
 }
 
 // TestLoadRefusesOversizedSnapshot pins the read ceiling: a snapshot grown
-// past maxSnapshotBytes is refused before it is read, and the refusal
+// past maxBytes is refused before it is read, and the refusal
 // leaves the file on disk untouched.
 func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	root := t.TempDir()
@@ -38,7 +38,7 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	}
 
 	snapPath := snapshotPath(root, runID)
-	if err := os.Truncate(snapPath, MaxSnapshotBytes+1); err != nil {
+	if err := os.Truncate(snapPath, maxBytes+1); err != nil {
 		t.Fatalf("truncate snapshot: %v", err)
 	}
 
@@ -49,7 +49,7 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	if !strings.Contains(err.Error(), "too large") {
 		t.Errorf("want 'too large' refusal, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), strconv.FormatInt(MaxSnapshotBytes+1, 10)) {
+	if !strings.Contains(err.Error(), strconv.FormatInt(maxBytes+1, 10)) {
 		t.Errorf("want refusal to name the size, got: %v", err)
 	}
 
@@ -57,8 +57,8 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	if statErr != nil {
 		t.Fatalf("stat snapshot after refused Load: %v", statErr)
 	}
-	if fi.Size() != MaxSnapshotBytes+1 {
-		t.Errorf("snapshot size = %d; want unchanged %d", fi.Size(), MaxSnapshotBytes+1)
+	if fi.Size() != maxBytes+1 {
+		t.Errorf("snapshot size = %d; want unchanged %d", fi.Size(), maxBytes+1)
 	}
 }
 
@@ -80,12 +80,11 @@ func TestLoadRefusesOversizedSnapshotSwappedInBeforeOpen(t *testing.T) {
 	if err := os.WriteFile(swapPath, validSnapshotBytes(t), 0o600); err != nil {
 		t.Fatalf("write swap file: %v", err)
 	}
-	if err := os.Truncate(swapPath, MaxSnapshotBytes+1); err != nil {
+	if err := os.Truncate(swapPath, maxBytes+1); err != nil {
 		t.Fatalf("truncate swap file: %v", err)
 	}
 
-	t.Cleanup(func() { beforeSnapshotOpen = func() {} })
-	beforeSnapshotOpen = func() {
+	store.beforeOpen = func() {
 		if err := os.Rename(swapPath, snapPath); err != nil {
 			t.Errorf("rename swap over snapshot: %v", err)
 		}
@@ -98,7 +97,7 @@ func TestLoadRefusesOversizedSnapshotSwappedInBeforeOpen(t *testing.T) {
 	if !strings.Contains(err.Error(), "too large") {
 		t.Errorf("want 'too large' refusal, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), strconv.FormatInt(MaxSnapshotBytes+1, 10)) {
+	if !strings.Contains(err.Error(), strconv.FormatInt(maxBytes+1, 10)) {
 		t.Errorf("want refusal to name the size, got: %v", err)
 	}
 }
@@ -122,7 +121,7 @@ func TestLoadReadsSnapshotReplacedBeforeOpen(t *testing.T) {
 	if err := second.Validate(); err != nil {
 		t.Fatalf("validate second snapshot: %v", err)
 	}
-	secondData, err := encodeSnapshot(second)
+	secondData, err := encode(second)
 	if err != nil {
 		t.Fatalf("encode second snapshot: %v", err)
 	}
@@ -133,8 +132,7 @@ func TestLoadReadsSnapshotReplacedBeforeOpen(t *testing.T) {
 		t.Fatalf("write swap file: %v", err)
 	}
 
-	t.Cleanup(func() { beforeSnapshotOpen = func() {} })
-	beforeSnapshotOpen = func() {
+	store.beforeOpen = func() {
 		if err := os.Rename(swapPath, snapPath); err != nil {
 			t.Errorf("rename swap over snapshot: %v", err)
 		}
@@ -175,9 +173,8 @@ func TestLoadRefusesPipeSwappedInBeforeOpen(t *testing.T) {
 		t.Fatalf("mkfifo: %v", err)
 	}
 
-	t.Cleanup(func() { beforeSnapshotOpen = func() {} })
 	var swapErr error
-	beforeSnapshotOpen = func() {
+	store.beforeOpen = func() {
 		swapErr = os.Rename(fifoPath, snapPath)
 	}
 

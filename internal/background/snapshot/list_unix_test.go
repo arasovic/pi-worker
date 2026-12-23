@@ -18,17 +18,16 @@ func TestListRunsNonTerminalDeadSupervisorIsInterrupted(t *testing.T) {
 	root := t.TempDir()
 	pid, createTime := startAndStopProcess(t)
 	acceptedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	snap, err := New(
-		"20260901T120000Z-2",
-		acceptedAt,
-		"/test-workspace",
-		ProcessIdentity{PID: pid, CreateTime: createTime},
-		[]run.Task{{Prompt: "task", Model: "acme/a", ThinkingLevel: pi.ThinkingLow}},
-		time.Minute,
-		nil,
-	)
+	snap, err := New(Acceptance{
+		RunID:            "20260901T120000Z-2",
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/test-workspace",
+		Supervisor:       ProcessIdentity{PID: pid, CreateTime: createTime},
+		Tasks:            []run.Task{{Prompt: "task", Model: "acme/a", ThinkingLevel: pi.ThinkingLow}},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {

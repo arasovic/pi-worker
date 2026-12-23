@@ -14,8 +14,14 @@ import (
 // returning it for further mutation by callers.
 func oneTaskSnapshot(t *testing.T, task run.Task) Snapshot {
 	t.Helper()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{task},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build one-task snapshot: %v", err)
 	}
@@ -50,10 +56,16 @@ func TestNewSnapshot_MultiWorkerMissingDeclaration(t *testing.T) {
 		first.Writes = run.WriteDeclaration{}
 		second.Writes = run.WriteDeclaration{}
 
-		snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{first, second}, time.Minute, nil)
+		snap, err := New(Acceptance{
+			RunID:            makeRunID(fixtureTime),
+			AcceptedAt:       fixtureTime,
+			Workspace:        "/ws",
+			Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+			Tasks:            []run.Task{first, second},
+			ExecutionTimeout: time.Minute,
+		})
 		if err != nil {
-			t.Fatalf("NewSnapshot with no declaration on either worker: %v", err)
+			t.Fatalf("New with no declaration on either worker: %v", err)
 		}
 		if len(snap.Workers) != 2 {
 			t.Fatalf("workers = %d, want 2", len(snap.Workers))
@@ -71,8 +83,14 @@ func TestNewSnapshot_MultiWorkerMissingDeclaration(t *testing.T) {
 		// One declared and one did not: the declaration must be all-or-none.
 		second.Writes = run.WriteDeclaration{}
 
-		_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{first, second}, time.Minute, nil)
+		_, err := New(Acceptance{
+			RunID:            makeRunID(fixtureTime),
+			AcceptedAt:       fixtureTime,
+			Workspace:        "/ws",
+			Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+			Tasks:            []run.Task{first, second},
+			ExecutionTimeout: time.Minute,
+		})
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
@@ -95,8 +113,14 @@ func TestNewSnapshot_InvalidWritePaths(t *testing.T) {
 	for _, wp := range badPaths {
 		task := fixtureTask()
 		task.Writes = run.WriteDeclaration{Declared: true, Paths: []string{wp}}
-		_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+		_, err := New(Acceptance{
+			RunID:            makeRunID(fixtureTime),
+			AcceptedAt:       fixtureTime,
+			Workspace:        "/ws",
+			Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+			Tasks:            []run.Task{task},
+			ExecutionTimeout: time.Minute,
+		})
 		if err == nil {
 			t.Errorf("path %q: expected error, got nil", wp)
 		}
@@ -106,8 +130,14 @@ func TestNewSnapshot_InvalidWritePaths(t *testing.T) {
 		Prompt: "dup", Model: "fake/model",
 		Writes: run.WriteDeclaration{Declared: true, Paths: []string{"x", "x"}},
 	}
-	_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	_, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{task},
+		ExecutionTimeout: time.Minute,
+	})
 	if err == nil {
 		t.Fatal("expected error for duplicate paths, got nil")
 	}
@@ -140,8 +170,14 @@ func TestNewSnapshot_PathOverlap_TwoWorkers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := goodBase(tc.pathsA)
 			b := goodBase(tc.pathsB)
-			_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-				ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{a, b}, time.Minute, nil)
+			_, err := New(Acceptance{
+				RunID:            makeRunID(fixtureTime),
+				AcceptedAt:       fixtureTime,
+				Workspace:        "/ws",
+				Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+				Tasks:            []run.Task{a, b},
+				ExecutionTimeout: time.Minute,
+			})
 			if tc.wantOK {
 				if err != nil {
 					t.Fatalf("expected success, got: %v", err)

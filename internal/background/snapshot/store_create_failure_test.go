@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// === FakeSnapshotFile — scripted snapshotWriteFile =============================
+// === FakeSnapshotFile — scripted writeFile =============================
 
-// FakeSnapshotFile implements snapshotWriteFile with configurable Write, Sync,
+// FakeSnapshotFile implements writeFile with configurable Write, Sync,
 // Close, Chmod, and Name behaviour.  It buffers all bytes internally (no
 // external buffer needed).  On its second Close call it panics, exposing any
 // accidental double-close in the production path.
@@ -56,27 +56,11 @@ func (f *FakeSnapshotFile) WrittenLen() int { return len(f.writeBuf) }
 
 // === helpers ================================================================
 
-// restoreSeamsForCreate captures the current values of every seam used by
-// store.Create and restores them in a t.Cleanup callback.
-func restoreSeamsForCreate(t *testing.T) {
-	t.Helper()
-	origOpenSnapshot := openSnapshotForCreate
-	origCreateTemp := createSnapshotTemp
-	origRename := renameSnapshot
-	origRemove := removeSnapshotForCleanup
-	t.Cleanup(func() {
-		openSnapshotForCreate = origOpenSnapshot
-		createSnapshotTemp = origCreateTemp
-		renameSnapshot = origRename
-		removeSnapshotForCleanup = origRemove
-	})
-}
-
 // mustEncode is a convenience for test construction — panic if encode fails.
 func mustEncode(s Snapshot) []byte {
-	b, err := encodeSnapshot(s)
+	b, err := encode(s)
 	if err != nil {
-		panic("encodeSnapshot failed: " + err.Error())
+		panic("encode failed: " + err.Error())
 	}
 	return b
 }
@@ -96,8 +80,7 @@ func TestStoreCreate_WriteErrorRemovesRunDir(t *testing.T) {
 
 	mock := &FakeSnapshotFile{writeError: errors.New("write boom"), name: "mock"}
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return mock, nil
 	}
 
@@ -127,8 +110,7 @@ func TestStoreCreate_ShortWriteReturnsIoErrAndRemovesRunDir(t *testing.T) {
 	encoded := mustEncode(snap)
 	mock := &FakeSnapshotFile{shortWriteCap: len(encoded) / 2, name: "mock"}
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return mock, nil
 	}
 
@@ -157,8 +139,7 @@ func TestStoreCreate_SyncErrorReturnsSyncMessageAndRemovesRunDir(t *testing.T) {
 
 	mock := &FakeSnapshotFile{syncError: errors.New("sync bomb"), name: "mock"}
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return mock, nil
 	}
 
@@ -187,8 +168,7 @@ func TestStoreCreate_CloseErrorReturnsCloseMessageAndRemovesRunDir(t *testing.T)
 
 	mock := &FakeSnapshotFile{closeError: errors.New("close fail"), name: "mock"}
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return mock, nil
 	}
 
@@ -218,11 +198,10 @@ func TestStoreCreate_InjectedCleanupFailureJoinedWithPrimaryError(t *testing.T) 
 	cleanupFail := errors.New("cleanup boom")
 	removedPaths := make(map[string]bool)
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return &FakeSnapshotFile{syncError: errors.New("sync fail"), name: "mock"}, nil
 	}
-	removeSnapshotForCleanup = func(path string) error {
+	store.remove = func(path string) error {
 		removedPaths[path] = true
 		return cleanupFail
 	}
@@ -265,7 +244,6 @@ func TestStoreCreate_DirSyncAfterCloseFailsRemovesRunDirNoSnapshotRemains(t *tes
 
 	dirSyncFail := errors.New("parent sync fail")
 
-	restoreSeamsForCreate(t)
 	realSync := store.syncDir
 	callCount := 0
 	store.syncDir = func(path string) error {
@@ -310,8 +288,7 @@ func TestStoreCreate_FailureDoesNotRemoveRootOrUnrelatedPaths(t *testing.T) {
 		t.Fatalf("create unrelated dir: %v", err)
 	}
 
-	restoreSeamsForCreate(t)
-	openSnapshotForCreate = func(string) (snapshotWriteFile, error) {
+	store.openNew = func(string) (writeFile, error) {
 		return &FakeSnapshotFile{writeError: errors.New("fail"), name: "mock"}, nil
 	}
 

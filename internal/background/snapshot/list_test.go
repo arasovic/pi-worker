@@ -22,9 +22,16 @@ func createTerminalSnapshot(t *testing.T, root, runID string, acceptedAt time.Ti
 	for i, model := range models {
 		tasks[i] = run.Task{Prompt: "task", Model: model, ThinkingLevel: pi.ThinkingLow}
 	}
-	snap, err := New(runID, acceptedAt, "/test-workspace", ProcessIdentity{PID: 1, CreateTime: 1}, tasks, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            runID,
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/test-workspace",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 1},
+		Tasks:            tasks,
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	snap = completedSnapshot(t, snap)
 	store, err := NewStore(root)

@@ -18,17 +18,15 @@ func TestStoreCreate_TakesTheOwnerLockBeforeTheSnapshot(t *testing.T) {
 	snap := buildValidSnapshot(t)
 	runDir := filepath.Join(root, snap.RunID)
 
-	original := openSnapshotForCreate
-	t.Cleanup(func() { openSnapshotForCreate = original })
-	var atOpen runlog.LockState = -1
-	openSnapshotForCreate = func(path string) (snapshotWriteFile, error) {
-		atOpen = runlog.ProbeOwnerLock(runDir)
-		return original(path)
-	}
-
 	store, err := NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
+	}
+	original := store.openNew
+	var atOpen runlog.LockState = -1
+	store.openNew = func(path string) (writeFile, error) {
+		atOpen = runlog.ProbeOwnerLock(runDir)
+		return original(path)
 	}
 	lock, err := store.Create(snap)
 	if err != nil {

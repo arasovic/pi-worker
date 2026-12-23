@@ -245,8 +245,15 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	original := startSupervisorHandoffFunc
 	startSupervisorHandoffFunc = func(_ context.Context, _ string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
 		acceptedPath = req.workspace
-		snap, err := snapshot.New(req.runID, req.acceptedAt, req.workspace,
-			snapshot.ProcessIdentity{PID: 1, CreateTime: 1}, req.tasks, req.executionTimeout, req.worktree)
+		snap, err := snapshot.New(snapshot.Acceptance{
+			RunID:            req.runID,
+			AcceptedAt:       req.acceptedAt,
+			Workspace:        req.workspace,
+			Supervisor:       snapshot.ProcessIdentity{PID: 1, CreateTime: 1},
+			Tasks:            req.tasks,
+			ExecutionTimeout: req.executionTimeout,
+			Worktree:         req.worktree,
+		})
 		if err != nil {
 			t.Fatalf("build accepted snapshot: %v", err)
 		}
@@ -308,17 +315,16 @@ func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want snaps
 	root = t.TempDir()
 	pid, createTime := startAndStopProcess(t)
 	acceptedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	snap, err := snapshot.New(
-		"20260901T120000Z-2",
-		acceptedAt,
-		"/test-workspace",
-		snapshot.ProcessIdentity{PID: pid, CreateTime: createTime},
-		[]run.Task{{Prompt: "task", Model: "acme/m-1"}},
-		time.Minute,
-		nil,
-	)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            "20260901T120000Z-2",
+		AcceptedAt:       acceptedAt,
+		Workspace:        "/test-workspace",
+		Supervisor:       snapshot.ProcessIdentity{PID: pid, CreateTime: createTime},
+		Tasks:            []run.Task{{Prompt: "task", Model: "acme/m-1"}},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := snapshot.NewStore(root)
 	if err != nil {

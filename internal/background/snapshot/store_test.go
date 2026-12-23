@@ -90,11 +90,16 @@ func TestLegacyRoot_EqualsUserDirBackground(t *testing.T) {
 // Create → Load round-trips via reflect.DeepEqual.
 func TestLifecycle_CreateAndLoad(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/workspace",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/workspace",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -118,11 +123,16 @@ func TestLifecycle_CreateAndLoad(t *testing.T) {
 // baseline; subsequent Load matches the replacement verbatim.
 func TestLifecycle_Replace(t *testing.T) {
 	root := t.TempDir()
-	base, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	base, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -148,16 +158,21 @@ func TestLifecycle_Replace(t *testing.T) {
 
 // TestReplace_RefusesSnapshotAboveCeiling requires that a snapshot whose
 // encoded form exceeds the store's ceiling is refused with a
-// *SnapshotTooLargeError naming the real encoded size, and that the previous
+// *TooLargeError naming the real encoded size, and that the previous
 // file is left byte-identical: the ceiling is measured on the encoded bytes,
 // not guessed before them.
 func TestReplace_RefusesSnapshotAboveCeiling(t *testing.T) {
 	root := t.TempDir()
-	base, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	base, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -173,14 +188,14 @@ func TestReplace_RefusesSnapshotAboveCeiling(t *testing.T) {
 	}
 
 	overSize := base
-	overSize.Workspace = strings.Repeat("x", int(MaxSnapshotBytes)+1)
+	overSize.Workspace = strings.Repeat("x", int(maxBytes)+1)
 	err = store.Replace(overSize)
 	var sizeErr *TooLargeError
 	if !errors.As(err, &sizeErr) {
-		t.Fatalf("Replace error = %v, want *SnapshotTooLargeError", err)
+		t.Fatalf("Replace error = %v, want *TooLargeError", err)
 	}
-	if sizeErr.Size <= MaxSnapshotBytes {
-		t.Fatalf("SnapshotTooLargeError.Size = %d, want > %d", sizeErr.Size, MaxSnapshotBytes)
+	if sizeErr.Size <= maxBytes {
+		t.Fatalf("TooLargeError.Size = %d, want > %d", sizeErr.Size, maxBytes)
 	}
 	after, err := os.ReadFile(snapPath)
 	if err != nil {
@@ -196,11 +211,16 @@ func TestReplace_RefusesSnapshotAboveCeiling(t *testing.T) {
 // directory nor its snapshot file is created.
 func TestCreate_RefusesSnapshotAboveCeiling(t *testing.T) {
 	root := t.TempDir()
-	base, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	base, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -208,17 +228,17 @@ func TestCreate_RefusesSnapshotAboveCeiling(t *testing.T) {
 	}
 
 	overSize := base
-	overSize.Workspace = strings.Repeat("x", int(MaxSnapshotBytes)+1)
+	overSize.Workspace = strings.Repeat("x", int(maxBytes)+1)
 	lock, err := store.Create(overSize)
 	if lock != nil {
 		t.Fatal("Create returned a lock for a refused snapshot")
 	}
 	var sizeErr *TooLargeError
 	if !errors.As(err, &sizeErr) {
-		t.Fatalf("Create error = %v, want *SnapshotTooLargeError", err)
+		t.Fatalf("Create error = %v, want *TooLargeError", err)
 	}
-	if sizeErr.Size <= MaxSnapshotBytes {
-		t.Fatalf("SnapshotTooLargeError.Size = %d, want > %d", sizeErr.Size, MaxSnapshotBytes)
+	if sizeErr.Size <= maxBytes {
+		t.Fatalf("TooLargeError.Size = %d, want > %d", sizeErr.Size, maxBytes)
 	}
 	if _, statErr := os.Stat(filepath.Join(root, base.RunID)); !os.IsNotExist(statErr) {
 		t.Fatalf("run directory exists after a refused Create (%v)", statErr)
@@ -228,11 +248,16 @@ func TestCreate_RefusesSnapshotAboveCeiling(t *testing.T) {
 // Remove deletes the run directory; follow-up Load preserves fs.ErrNotExist.
 func TestLifecycle_Remove(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -264,11 +289,16 @@ func TestLifecycle_Remove(t *testing.T) {
 // at <root>/<runId>/snapshot.json, with strict permissions.
 func TestCreate_ProducesExactlyOneJSONDocumentWithPermissions(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -325,11 +355,16 @@ func TestCreate_ProducesExactlyOneJSONDocumentWithPermissions(t *testing.T) {
 // A second Create for the same run ID fails without mutating the original bytes.
 func TestCreate_DuplicateRunIDPreservesOriginal(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -365,11 +400,16 @@ func TestCreate_DuplicateRunIDPreservesOriginal(t *testing.T) {
 // leaving both files untouched.
 func TestRemove_RefusesWithExtraEntry(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {
@@ -424,11 +464,16 @@ func TestRemove_RefusesWithExtraEntry(t *testing.T) {
 // error; the surviving Load equals the original Snapshot.
 func TestConcurrentCreate_Collision(t *testing.T) {
 	root := t.TempDir()
-	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 
 	storeA, err := NewStore(root)
@@ -484,11 +529,16 @@ func TestConcurrentCreate_Collision(t *testing.T) {
 // and either accepted or running state; no decode or partial error is allowed.
 func TestConcurrentReplaceAndLoad(t *testing.T) {
 	root := t.TempDir()
-	base, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil)
+	base, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
-		t.Fatalf("NewSnapshot: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	store, err := NewStore(root)
 	if err != nil {

@@ -19,12 +19,14 @@ import (
 // buildValidSnapshot returns a valid baseline Snapshot at fixtureTime.
 func buildValidSnapshot(t *testing.T) Snapshot {
 	t.Helper()
-	snap, err := New(
-		makeRunID(fixtureTime),
-		fixtureTime, "/ws",
-		ProcessIdentity{PID: 1, CreateTime: 100},
-		[]run.Task{fixtureTask()}, time.Minute, nil,
-	)
+	snap, err := New(Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        "/ws",
+		Supervisor:       ProcessIdentity{PID: 1, CreateTime: 100},
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build valid snapshot: %v", err)
 	}

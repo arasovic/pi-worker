@@ -1225,12 +1225,19 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *test
 // PID: an all-matching snapshot binds cleanly, while every single-field
 // deviation — and a supervisor PID deviation — is reported as a protocol
 // failure. The accepted-time comparison tolerates exactly the whole-second
-// UTC normalization NewSnapshot applies.
+// UTC normalization snapshot.New applies.
 func TestBindSupervisorStartAccepted(t *testing.T) {
 	const supervisorPID = 4242
 	req := validStartRequest()
-	base, err := snapshot.New(req.runID, req.acceptedAt, req.workspace,
-		snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, req.tasks, req.executionTimeout, req.worktree)
+	base, err := snapshot.New(snapshot.Acceptance{
+		RunID:            req.runID,
+		AcceptedAt:       req.acceptedAt,
+		Workspace:        req.workspace,
+		Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
+		Tasks:            req.tasks,
+		ExecutionTimeout: req.executionTimeout,
+		Worktree:         req.worktree,
+	})
 	if err != nil {
 		t.Fatalf("build baseline snapshot: %v", err)
 	}
@@ -1280,13 +1287,20 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 	})
 
 	t.Run("sub-second acceptedAt normalizes", func(t *testing.T) {
-		// NewSnapshot truncates acceptedAt to whole seconds in UTC; the
+		// snapshot.New truncates acceptedAt to whole seconds in UTC; the
 		// binding compares the same normalized instant, so a request whose
 		// acceptedAt carries sub-second precision still binds.
 		sub := validStartRequest()
 		sub.acceptedAt = time.Date(2025, 1, 2, 10, 11, 12, 500_000_000, time.UTC)
-		snap, err := snapshot.New(sub.runID, sub.acceptedAt, sub.workspace,
-			snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, sub.tasks, sub.executionTimeout, sub.worktree)
+		snap, err := snapshot.New(snapshot.Acceptance{
+			RunID:            sub.runID,
+			AcceptedAt:       sub.acceptedAt,
+			Workspace:        sub.workspace,
+			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
+			Tasks:            sub.tasks,
+			ExecutionTimeout: sub.executionTimeout,
+			Worktree:         sub.worktree,
+		})
 		if err != nil {
 			t.Fatalf("build sub-second snapshot: %v", err)
 		}
@@ -1297,8 +1311,14 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 
 	t.Run("request without worktree", func(t *testing.T) {
 		plain := minimalStartRequest()
-		snap, err := snapshot.New(plain.runID, plain.acceptedAt, plain.workspace,
-			snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, plain.tasks, plain.executionTimeout, nil)
+		snap, err := snapshot.New(snapshot.Acceptance{
+			RunID:            plain.runID,
+			AcceptedAt:       plain.acceptedAt,
+			Workspace:        plain.workspace,
+			Supervisor:       snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7},
+			Tasks:            plain.tasks,
+			ExecutionTimeout: plain.executionTimeout,
+		})
 		if err != nil {
 			t.Fatalf("build worktree-less snapshot: %v", err)
 		}
