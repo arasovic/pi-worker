@@ -250,8 +250,8 @@ func TestRunBackgroundPrintsThePreRunWarnings(t *testing.T) {
 	leftoverPath := filepath.Join(logDir, "20260830T100000Z-2.jsonl")
 	originalDir, originalLeftovers, originalProbe := runlogDir, runlogLeftovers, runVersionProbe
 	runlogDir = func() (string, error) { return logDir, nil }
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T100000Z-2", Path: leftoverPath, PIDs: []int{4111}}}, nil
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T100000Z-2", Path: leftoverPath, PIDs: []int{4111}}}, nil
 	}
 	runVersionProbe = func(context.Context) (string, error) { return "", errors.New("pi unavailable") }
 	t.Cleanup(func() { runlogDir, runlogLeftovers, runVersionProbe = originalDir, originalLeftovers, originalProbe })

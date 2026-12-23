@@ -1,15 +1,12 @@
 package runlog
 
 import (
-	"os"
-	"path/filepath"
+	"errors"
+	"io/fs"
 	"sort"
-	"strings"
 )
 
-// Run is the listed shape of one run record: the start line's display
-// fields, the outcome, and the record's path. It is an inventory
-// entry, not the record itself.
+// Run is one run as a listing shows it.
 type Run struct {
 	RunID     string   `json:"runId"`
 	StartedAt string   `json:"startedAt"`
@@ -20,101 +17,59 @@ type Run struct {
 	Path      string   `json:"path"`
 }
 
-// List returns one entry per run record in dir, newest first — run ids
-// begin with a fixed-width UTC timestamp, so sorting the ids as plain
-// strings descending is chronological; no time is parsed to sort.
-//
-// The outcome is decided by the same facts and the same liveness seam
-// Interrupted uses, never a second answer to the same question:
-//
-//   - the run's own outcome, verbatim, when the finish line carries a
-//     result;
-//   - "error" when the finish line carries the error arm instead — the
-//     writer guarantees exactly one of the two;
-//   - "running" when there is no finish line and the start line's
-//     process — its pid paired with the line's creation time, when
-//     one is recorded — is still alive, a doubtful lookup counting
-//     as alive, the same fail-safe direction as the interrupted-run
-//     warning;
-//   - "interrupted" when there is no finish line and that process is
-//     no longer alive;
-//   - "unknown" when the record has no start line that parses — the
-//     record is still listed, with empty display fields, because this
-//     is an inventory and hiding an entry it cannot read would be
-//     worse than showing it with what the file name tells.
-//
-// A missing records directory is not an error: there are no records to
-// list. Only *.jsonl files are records: reported.json, its .tmp-*
-// stages, and any other file are skipped silently, exactly as the
-// interrupted-run scan skips them. List never writes anything: it does
-// not touch reported.json, does not advance any watermark, and prints
-// no interrupted-run warning.
-func List(dir string) ([]Run, error) {
-	entries, err := os.ReadDir(dir)
+// The values of Run.Outcome that only a listing reports. A finished run that has
+// a result keeps the outcome of that result.
+const (
+	OutcomeRunning     = "running"     // not finished, and its owner is alive
+	OutcomeInterrupted = "interrupted" // not finished, and its owner is gone
+	OutcomeError       = "error"       // the run returned an error, not a result
+	OutcomeUnknown     = "unknown"     // the record cannot be read
+)
+
+// List returns the flat records, newest first. It does not list run directories.
+// A record that cannot be read is listed with its id and path only, because an
+// inventory must not hide it. A missing records directory holds no runs.
+func (r Reader) List() ([]Run, error) {
+	entries, err := r.entries()
+	if errors.Is(err, fs.ErrNotExist) {
+		return []Run{}, nil
+	}
 	if err != nil {
-		// A missing records directory is not an error: there are no
-		// records, hence no runs to list.
-		if os.IsNotExist(err) {
-			return []Run{}, nil
-		}
 		return nil, err
 	}
 	runs := make([]Run, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		// Only *.jsonl files are records; the marker file itself is
-		// excluded by the same filter and must stay excluded.
-		if entry.IsDir() || !strings.HasSuffix(name, ".jsonl") {
-			continue
+	for _, e := range entries {
+		if !e.file.IsDir() {
+			runs = append(runs, r.describe(e))
 		}
-		path := filepath.Join(dir, name)
-		runID := strings.TrimSuffix(name, ".jsonl")
-		rec, err := parseRecord(path)
-		if err != nil {
-			// An unknown record is still listed, carrying what the file
-			// name alone tells: the run id and the path. The models
-			// field is never null: an unreadable record names no model,
-			// so it carries the empty slice.
-			runs = append(runs, Run{RunID: runID, Models: []string{}, Outcome: "unknown", Path: path})
-			continue
-		}
-		run := Run{
-			RunID:     runID,
-			StartedAt: rec.startedAt,
-			Workspace: rec.workspace,
-			Tasks:     rec.tasks,
-			Models:    rec.models,
-			Path:      path,
-		}
-		switch {
-		case rec.finished && rec.hasResult:
-			// The finish line carries the run's own result: its outcome
-			// is copied verbatim, never mapped or renamed.
-			run.Outcome = rec.resultOutcome
-		case rec.finished:
-			// A finish line without a result is the error arm: the run
-			// returned an error instead of a result, the two being
-			// mutually exclusive in the record format.
-			run.Outcome = "error"
-		default:
-			// No finish line: the run is either still in progress or was
-			// interrupted, decided by the same liveness question the
-			// interrupted-run scan and the leftover reader ask, answered
-			// by the shared recordProcessAlive helper. A doubtful case
-			// counts as alive — a liveness error, a creation-time lookup
-			// error, a record without a creation time — so doubtful
-			// cases resolve toward a live run, never toward a wrong
-			// accusation of interruption.
-			if recordProcessAlive(rec.pid, rec.createTime) {
-				run.Outcome = "running"
-			} else {
-				run.Outcome = "interrupted"
-			}
-		}
-		runs = append(runs, run)
 	}
-	// Newest first: the fixed-width timestamp at the start of every run
-	// id makes plain string order chronological.
+	// A run id starts with a fixed-width UTC time, so string order is time order.
 	sort.Slice(runs, func(i, j int) bool { return runs[i].RunID > runs[j].RunID })
 	return runs, nil
+}
+
+func (r Reader) describe(e entry) Run {
+	rec, err := r.readRecord(e.path)
+	if err != nil {
+		return Run{RunID: e.id, Models: []string{}, Outcome: OutcomeUnknown, Path: e.path}
+	}
+	listed := Run{
+		RunID:     e.id,
+		StartedAt: rec.startedAt,
+		Workspace: rec.workspace,
+		Tasks:     rec.tasks,
+		Models:    rec.models,
+		Path:      e.path,
+	}
+	switch {
+	case rec.result != nil:
+		listed.Outcome = string(rec.result.Outcome)
+	case rec.finished:
+		listed.Outcome = OutcomeError
+	case r.state(e, false, rec.pid, rec.createTime) == runRunning:
+		listed.Outcome = OutcomeRunning
+	default:
+		listed.Outcome = OutcomeInterrupted
+	}
+	return listed
 }

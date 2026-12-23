@@ -440,8 +440,8 @@ func TestRunWarnsAboutLeftoverProcessesEndToEnd(t *testing.T) {
 	t.Cleanup(func() { runlogDir = originalDir })
 	recordPath := filepath.Join(logDir, "20260830T101500Z-1.jsonl")
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: []int{4111, 4112}}}, nil
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: []int{4111, 4112}}}, nil
 	}
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
@@ -469,16 +469,16 @@ func TestRunWarnsFiveLeftoverRunsPlusCountEndToEnd(t *testing.T) {
 	originalDir := runlogDir
 	runlogDir = func() (string, error) { return logDir, nil }
 	t.Cleanup(func() { runlogDir = originalDir })
-	leftovers := make([]runlog.Leftover, 0, 6)
+	leftovers := make([]runlog.RunSurvivors, 0, 6)
 	for i := 0; i < 6; i++ {
-		leftovers = append(leftovers, runlog.Leftover{
+		leftovers = append(leftovers, runlog.RunSurvivors{
 			RunID: fmt.Sprintf("20260830T10%02d00Z-%d", i+10, i),
 			Path:  filepath.Join(logDir, fmt.Sprintf("20260830T10%02d00Z-%d.jsonl", i+10, i)),
 			PIDs:  []int{4100 + i},
 		})
 	}
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return leftovers, nil }
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) { return leftovers, nil }
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
 	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
@@ -512,8 +512,8 @@ func TestRunWarnsCapsLeftoverPidsAtTenEndToEnd(t *testing.T) {
 		pids[i] = i + 1
 	}
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: pids}}, nil
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: pids}}, nil
 	}
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
@@ -540,7 +540,7 @@ func TestRunLeftoverCheckFailureWarnsAndContinues(t *testing.T) {
 	runlogDir = func() (string, error) { return logDir, nil }
 	t.Cleanup(func() { runlogDir = originalDir })
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return nil, errors.New("process table unreadable") }
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) { return nil, errors.New("process table unreadable") }
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
 	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
@@ -566,7 +566,7 @@ func TestRunSilentWithNoLeftoversEndToEnd(t *testing.T) {
 	runlogDir = func() (string, error) { return logDir, nil }
 	t.Cleanup(func() { runlogDir = originalDir })
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) { return nil, nil }
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) { return nil, nil }
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 
 	code, _, stderr := runCLI(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
@@ -591,8 +591,8 @@ func TestRunSilentAboutLeftoverWithNoPidsEndToEnd(t *testing.T) {
 	runlogDir = func() (string, error) { return logDir, nil }
 	t.Cleanup(func() { runlogDir = originalDir })
 	originalLeftovers := runlogLeftovers
-	runlogLeftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: filepath.Join(logDir, "20260830T101500Z-1.jsonl")}}, nil
+	runlogLeftovers = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: filepath.Join(logDir, "20260830T101500Z-1.jsonl")}}, nil
 	}
 	t.Cleanup(func() { runlogLeftovers = originalLeftovers })
 

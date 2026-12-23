@@ -65,13 +65,13 @@ var newCatalog = func() pi.ModelCatalog { return pi.NewCatalog("pi") }
 // failures; the production values read records in the user's config
 // directory.
 var runlogDir = runlog.Dir
-var runlogInterrupted = runlog.Interrupted
-var runlogLeftovers = runlog.Leftovers
+var runlogInterrupted = func(dir string) ([]string, error) { return runlog.NewReader(dir).Interrupted() }
+var runlogLeftovers = func(dir string) ([]runlog.RunSurvivors, error) { return runlog.NewReader(dir).Survivors() }
 
 // runlogList is the private dependency-injection seam for the read-only
 // runs list command. Tests replace it with a scripted failure; the
 // production value reads the records newest first.
-var runlogList = runlog.List
+var runlogList = func(dir string) ([]runlog.Run, error) { return runlog.NewReader(dir).List() }
 
 // backgroundRoot and backgroundListRuns are the private dependency-injection
 // seams for the directory older versions kept background snapshots in and
@@ -832,7 +832,7 @@ func warnInterruptedRuns(paths []string, dir string, stderr io.Writer) {
 // support. It is reported on every run for as long as a leftover
 // process is running, and never once: a leftover is a condition that
 // is still true, not an event that happened.
-func warnLeftoverProcesses(leftovers []runlog.Leftover, dir string, stderr io.Writer) {
+func warnLeftoverProcesses(leftovers []runlog.RunSurvivors, dir string, stderr io.Writer) {
 	total, shown := 0, 0
 	for _, leftover := range leftovers {
 		// The reader never returns a run with no pids — it omits

@@ -402,7 +402,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 // errors: a record problem must not fail the run, and a supervisor's stderr
 // reaches nobody, so there is no one to warn.
 func startRunRecord(req supervisorStartRequest) *runlog.Recorder {
-	recorder, err := runlog.StartAt(filepath.Join(req.backgroundRoot, req.runID), req.runID, req.acceptedAt, req.workspace, req.tasks)
+	recorder, err := runlog.Start(filepath.Join(req.backgroundRoot, req.runID), req.runID, req.acceptedAt, req.workspace, req.tasks)
 	if err != nil {
 		return nil
 	}

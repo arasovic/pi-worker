@@ -20,13 +20,12 @@ import (
 // guard for the descendant sweeper: a real worker spawns a real
 // descendant in its own session, the recorder records that descendant
 // while the run is alive, and after the worker is SIGKILLed the record
-// still names the survivor, so Leftovers reports it. Without the sweeper
+// still names the survivor, so Survivors reports it. Without the sweeper
 // the descendant survives but the record never names it, and the final
 // assertion is where the guard fails.
 func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
-	oldInterval := descendantSweepInterval
-	descendantSweepInterval = 20 * time.Millisecond
-	t.Cleanup(func() { descendantSweepInterval = oldInterval })
+	machine := newScriptedMachine()
+	machine.sweepEvery = 20 * time.Millisecond
 
 	binDir := t.TempDir()
 	bin := filepath.Join(binDir, "fakepi")
@@ -56,7 +55,7 @@ func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
 	}
 	recorder, err := startIn(runDir, startedAt, "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("StartAt: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	recorder.WorkerProcess(time.Now(), 1, cmd.Process.Pid)
 
@@ -67,7 +66,7 @@ func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
 
 	// Poll the record for the descendant line. Do not fail inside the
 	// poll: the SIGKILL below is what the guard needs to reach, and the
-	// single failure point is the Leftovers assertion after Finish.
+	// single failure point is the Survivors assertion after Finish.
 	deadline := time.Now().Add(5 * time.Second)
 	found := false
 	for time.Now().Before(deadline) {
@@ -92,9 +91,9 @@ func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
 		t.Fatalf("Finish: %v", err)
 	}
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 1 {
 		t.Fatalf("leftovers = %+v, want exactly one entry", leftovers)

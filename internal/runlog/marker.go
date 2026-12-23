@@ -4,63 +4,99 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
+	"time"
 
 	"github.com/arasovic/pi-worker/internal/durable"
 )
 
-// markerSchemaVersion is the reported-marker document version. Every
-// document in this package versions itself independently — the record
-// keeps its own schemaVersion — and the marker does the same.
+// markerSchemaVersion is the version of the marker document.
 const markerSchemaVersion = 1
 
-// markerFileName is the one small file the interrupted-run reader keeps
-// inside the records directory: how far it has already looked, so an
-// interrupted run is warned about exactly once across runs. It is
-// deliberately not a record: only *.jsonl files are records, so a
-// reported.json can never collide with one.
+// markerFileName is the marker of Interrupted in the records directory. It does
+// not end in .jsonl, so it is never taken for a record.
 const markerFileName = "reported.json"
 
-// marker is the one-shot marker document. Watermark holds a run id —
-// the record file name without .jsonl; ids sort chronologically as
-// plain strings because a run id starts with a fixed-width UTC
-// timestamp — and is how far the reader has already looked. Reported
-// holds the run ids the reader reported although the watermark could
-// not pass them, because an older run still in flight holds it back.
+// marker is the document that makes Interrupted return a run only once.
 type marker struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	Watermark     string   `json:"watermark"`
-	Reported      []string `json:"reported,omitempty"`
+	SchemaVersion int `json:"schemaVersion"`
+	// Watermark is the run id up to which no run is looked at again.
+	Watermark string `json:"watermark"`
+	// Reported lists the returned runs above the watermark, which an older or
+	// newer unsettled run keeps from moving.
+	Reported []string `json:"reported,omitempty"`
 }
 
-// loadMarker reads the marker document through the same guarded open
-// as the records: readRecordFile refuses anything that is not a
-// regular file and anything above the size ceiling without blocking
-// on a named pipe. A missing file, an unreadable one, and a document
-// whose schemaVersion is not markerSchemaVersion all report absent:
-// the caller scans everything.
-func loadMarker(dir string) (marker, bool) {
-	data, err := readRecordFile(filepath.Join(dir, markerFileName))
+// ledger is the marker while one scan updates it. The scan visits runs in id
+// order.
+type ledger struct {
+	watermark string
+	reported  map[string]bool
+	held      bool // an unsettled run keeps the watermark where it is
+	now       time.Time
+}
+
+// hold stops the watermark before an unsettled run.
+func (l *ledger) hold() { l.held = true }
+
+// pass moves the watermark to a run that needs no second look. It reports false
+// when the watermark has to stay.
+func (l *ledger) pass(id string) bool {
+	if l.held || startedRecently(id, l.now) {
+		return false
+	}
+	l.watermark = id
+	return true
+}
+
+// report remembers a returned run, by the watermark where it can move.
+func (l *ledger) report(id string) {
+	if !l.pass(id) {
+		l.reported[id] = true
+	}
+}
+
+// startedRecently reports whether the time in a run id is within
+// interruptedRecentWindow of now. A flat record may have any name.
+func startedRecently(id string, now time.Time) bool {
+	started, err := ParseRunID(id)
+	return err == nil && now.Sub(started) < interruptedRecentWindow
+}
+
+// loadLedger reads the marker. A marker that is missing, unreadable or of
+// another version counts as empty, so the scan starts at the beginning.
+func (r Reader) loadLedger() *ledger {
+	l := &ledger{reported: map[string]bool{}, now: r.now()}
+	data, err := r.readFile(filepath.Join(r.dir, markerFileName))
 	if err != nil {
-		return marker{}, false
+		return l
 	}
 	var m marker
 	if err := json.Unmarshal(data, &m); err != nil || m.SchemaVersion != markerSchemaVersion {
-		return marker{}, false
+		return l
 	}
-	return m, true
+	l.watermark = m.Watermark
+	for _, id := range m.Reported {
+		l.reported[id] = true
+	}
+	return l
 }
 
-// writeMarker replaces the marker document in dir. A reader in flight never
-// sees a half-written marker, so a lost concurrent write costs at most one
-// duplicate warning. The directory is not synced: a marker lost to a power
-// failure also costs only a repeated warning.
-func writeMarker(dir string, m marker) error {
+// saveLedger replaces the marker. The directory is not synced: a marker lost to
+// a power failure only repeats a warning.
+func (r Reader) saveLedger(l *ledger) error {
+	m := marker{SchemaVersion: markerSchemaVersion, Watermark: l.watermark}
+	for id := range l.reported {
+		if id > l.watermark {
+			m.Reported = append(m.Reported, id)
+		}
+	}
+	slices.Sort(m.Reported)
 	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
-	data = append(data, '\n')
-	if err := durable.ReplaceFile(filepath.Join(dir, markerFileName), data); err != nil {
+	if err := durable.ReplaceFile(filepath.Join(r.dir, markerFileName), append(data, '\n')); err != nil {
 		// The warning states the cause alone, without the step.
 		return errors.Unwrap(err)
 	}

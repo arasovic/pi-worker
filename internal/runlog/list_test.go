@@ -85,7 +85,7 @@ func TestListClassifiesFinishedRecordsFromTheFinishLine(t *testing.T) {
 	// no result, the minimal shape the interrupted-run tests use.
 	errorPath := writeRecord(t, dir, "20260830T103000Z-3", 4242, true)
 
-	runs, err := List(dir)
+	runs, err := NewReader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -106,7 +106,8 @@ func TestListClassifiesFinishedRecordsFromTheFinishLine(t *testing.T) {
 // as finished, and an unfinished record whose writer is gone lists as
 // interrupted.
 func TestListClassifiesRecordWithDescendantLines(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	dir := t.TempDir()
 	write := func(t *testing.T, runID string, pid int, finished bool) string {
 		t.Helper()
@@ -166,7 +167,7 @@ func TestListClassifiesRecordWithDescendantLines(t *testing.T) {
 	finishedPath := write(t, "20260830T101500Z-1", 4242, true)
 	interruptedPath := write(t, "20260830T102000Z-2", 4243, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -181,18 +182,19 @@ func TestListClassifiesRecordWithDescendantLines(t *testing.T) {
 
 // TestListClassifiesRunningAndInterruptedThroughTheLivenessSeam
 // asserts the unfinished arm: no finish line, and the start line's
-// process — scripted through the same pidAlive seam the
+// process — scripted through the same Exists seam the
 // interrupted-run scan uses — decides running from interrupted. This
 // is the guard the liveness seam protects: were the classifier to stop
 // consulting it, every unfinished record would read as one of the two
 // without evidence.
 func TestListClassifiesRunningAndInterruptedThroughTheLivenessSeam(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	dir := t.TempDir()
 	runningPath := writeListRecord(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:00Z", "/workspace-a", 1, false, "", "")
 	interruptedPath := writeListRecord(t, dir, "20260830T102000Z-2", 4243, "2026-08-30T10:20:00Z", "/workspace-b", 3, false, "", "")
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -210,16 +212,17 @@ func TestListClassifiesRunningAndInterruptedThroughTheLivenessSeam(t *testing.T)
 // doubtful cases resolve toward a live run, never toward a wrong
 // accusation of interruption.
 func TestListLivenessErrorMeansRunning(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) {
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) {
 		if pid == 4242 {
 			return false, errors.New("liveness unavailable")
 		}
 		return false, nil
-	})
+	}
 	dir := t.TempDir()
 	path := writeListRecord(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:00Z", "/workspace", 0, false, "", "")
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -234,6 +237,7 @@ func TestListLivenessErrorMeansRunning(t *testing.T) {
 // no finish line, so the liveness seam decides, and a live run never
 // looks interrupted because its record ends mid-line.
 func TestListTornLastLineClassifiedByStartLine(t *testing.T) {
+	machine := newScriptedMachine()
 	writeTorn := func(t *testing.T, dir, runID string, pid int) string {
 		t.Helper()
 		start := "{\"schemaVersion\":1,\"event\":\"start\",\"runId\":\"" + runID + "\",\"startedAt\":\"2026-08-30T10:15:00Z\",\"workspace\":\"/workspace\",\"pid\":" + strconv.Itoa(pid) + ",\"tasks\":[]}\n"
@@ -247,11 +251,11 @@ func TestListTornLastLineClassifiedByStartLine(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	livePath := writeTorn(t, dir, "20260830T101500Z-1", 4242)
 	deadPath := writeTorn(t, dir, "20260830T102000Z-2", 4243)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -284,7 +288,7 @@ func TestListUnknownRecordsStillListed(t *testing.T) {
 		}
 	}
 
-	runs, err := List(dir)
+	runs, err := NewReader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -309,7 +313,8 @@ func TestListUnknownRecordsStillListed(t *testing.T) {
 // halves of the rule. A start line with no task array yields the
 // empty, non-null slice, so the field is never null in JSON.
 func TestListCollectsTaskModelsInOrderWithoutRepeats(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return true, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return true, nil }
 	dir := t.TempDir()
 	writeRecordLines := func(t *testing.T, name string, lines ...map[string]any) string {
 		t.Helper()
@@ -354,7 +359,7 @@ func TestListCollectsTaskModelsInOrderWithoutRepeats(t *testing.T) {
 		"pid":           4242,
 	})
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -377,13 +382,14 @@ func TestListCollectsTaskModelsInOrderWithoutRepeats(t *testing.T) {
 // run id begins with a fixed-width UTC timestamp — never by a parsed
 // time.
 func TestListNewestFirst(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	dir := t.TempDir()
 	oldPath := writeListRecord(t, dir, "20260830T101500Z-1", 4243, "2026-08-30T10:15:00Z", "/workspace-a", 0, false, "", "")
 	newestPath := writeListRecord(t, dir, "20260830T103000Z-3", 4243, "2026-08-30T10:30:00Z", "/workspace-b", 0, false, "", "")
 	middlePath := writeListRecord(t, dir, "20260830T102000Z-2", 4243, "2026-08-30T10:20:00Z", "/workspace-c", 0, false, "", "")
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -404,10 +410,10 @@ func TestListNewestFirst(t *testing.T) {
 // error, and that the empty result is a non-nil slice so a JSON
 // document renders it as [] and never null.
 func TestListMissingAndEmptyRecordsDirAreNotErrors(t *testing.T) {
-	if runs, err := List(filepath.Join(t.TempDir(), "missing")); err != nil || runs == nil || len(runs) != 0 {
+	if runs, err := NewReader(filepath.Join(t.TempDir(), "missing")).List(); err != nil || runs == nil || len(runs) != 0 {
 		t.Fatalf("List(missing) = (%#v, %v), want ([], nil)", runs, err)
 	}
-	if runs, err := List(t.TempDir()); err != nil || runs == nil || len(runs) != 0 {
+	if runs, err := NewReader(t.TempDir()).List(); err != nil || runs == nil || len(runs) != 0 {
 		t.Fatalf("List(empty) = (%#v, %v), want ([], nil)", runs, err)
 	}
 }
@@ -438,7 +444,7 @@ func TestListIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
 	}
 	recordPath := writeListRecord(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:00Z", "/workspace", 1, false, "", "")
 
-	result, err := List(dir)
+	result, err := NewReader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -462,14 +468,14 @@ func TestListIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
 }
 
 // TestParseRecordCarriesTheFinishInstant asserts the finish line's
-// finishedAt is carried into recordFacts as milliseconds since the
+// finishedAt is carried into record as milliseconds since the
 // Unix epoch — the leftover reader's ceiling — and that the three
 // uncertain shapes leave it zero rather than guessing: no finish
 // line at all, a finish line whose finishedAt is absent, and one
 // whose finishedAt is present but unparseable. Zero is the sentinel
 // for "no instant", so these cases keep the ceiling off. This is the
 // guard the parse protects: dropping the field, or erroring on a
-// damaged one, would change what Leftovers can decide.
+// damaged one, would change what Survivors can decide.
 func TestParseRecordCarriesTheFinishInstant(t *testing.T) {
 	write := func(t *testing.T, name string, lines ...map[string]any) string {
 		t.Helper()
@@ -520,7 +526,7 @@ func TestParseRecordCarriesTheFinishInstant(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rec, err := parseRecord(tc.path)
+			rec, err := loadRecord(tc.path)
 			if err != nil {
 				t.Fatalf("parseRecord: %v", err)
 			}
@@ -541,7 +547,7 @@ func TestListUnreadableRecordsDirReturnsError(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	runs, err := List(dir)
+	runs, err := NewReader(dir).List()
 	if err == nil || len(runs) != 0 {
 		t.Fatalf("List(unreadable dir) = (%#v, %v), want (nil, error)", runs, err)
 	}
@@ -556,14 +562,15 @@ func TestListUnreadableRecordsDirReturnsError(t *testing.T) {
 // never disagree about a record because one of them decoded more of
 // it.
 func TestListDisplayDamageDoesNotChangeClassification(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return true, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return true, nil }
 	dir := t.TempDir()
 	path := filepath.Join(dir, "20260830T101500Z-1.jsonl")
 	if err := os.WriteFile(path, []byte("{\"schemaVersion\":1,\"event\":\"start\",\"runId\":\"20260830T101500Z-1\",\"startedAt\":42,\"workspace\":\"/workspace\",\"pid\":4242,\"tasks\":[1,2]}\n"), 0o600); err != nil {
 		t.Fatalf("write record: %v", err)
 	}
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -573,10 +580,8 @@ func TestListDisplayDamageDoesNotChangeClassification(t *testing.T) {
 	}
 }
 
-// TestParseRecordCountsTornLine asserts a line that is not JSON is
-// skipped and counted, not fatal: the start line still classifies the
-// record, and badLines is exactly one.
-func TestParseRecordCountsTornLine(t *testing.T) {
+// A torn last line is skipped. The lines before it still classify the record.
+func TestParseRecordSkipsTornLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "20260830T101500Z-1.jsonl")
 	record := `{"schemaVersion":1,"event":"start","runId":"20260830T101500Z-1","pid":4242,"tasks":[]}` + "\n" +
 		`{"schemaVersion":1,"event":"worker","pid":5001,"createTime":1000}` + "\n" +
@@ -584,11 +589,11 @@ func TestParseRecordCountsTornLine(t *testing.T) {
 	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
 		t.Fatalf("write record: %v", err)
 	}
-	rec, err := parseRecord(path)
+	rec, err := loadRecord(path)
 	if err != nil {
 		t.Fatalf("parseRecord: %v", err)
 	}
-	if rec.badLines != 1 || rec.pid != 4242 || rec.finished {
-		t.Fatalf("record = badLines %d, pid %d, finished %v; want 1, 4242, false", rec.badLines, rec.pid, rec.finished)
+	if rec.pid != 4242 || rec.finished || len(rec.workers) != 1 {
+		t.Fatalf("record = pid %d, finished %v, %d workers; want 4242, false, 1", rec.pid, rec.finished, len(rec.workers))
 	}
 }

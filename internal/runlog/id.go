@@ -3,21 +3,26 @@ package runlog
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 )
 
 const runIDTimestampFormat = "20060102T150405Z" // 16 bytes
 
-// ParseRunID parses a run ID produced by RunID into its constituent parts.
-// The only accepted shape is YYYYMMDDTHHMMSSZ-<positive canonical decimal pid>,
-// for example 20260830T041530Z-12345. It rejects signs (+/-), leading-zero
-// PIDs, zero or negative PIDs, trailing non-pid text, and timestamps with
-// invalid calendar values. Trailing text after the PID is also rejected.
-func ParseRunID(runID string) (time.Time, error) {
-	const prefixLen = len(runIDTimestampFormat) // 16
+// RunID returns the id of a run of this process that started at startedAt: the
+// UTC time and the process id, which separates runs of the same second. The id
+// names the run directory.
+func RunID(startedAt time.Time) string {
+	return startedAt.UTC().Format(runIDTimestampFormat) + "-" + strconv.Itoa(os.Getpid())
+}
 
-	// Minimum valid id: 16-byte prefix + '-' + one digit suffix = 18.
+// ParseRunID returns the time in a run id. It accepts exactly the shape RunID
+// makes, YYYYMMDDTHHMMSSZ-<pid>, with a real calendar time and a positive pid
+// written without a sign or a leading zero.
+func ParseRunID(runID string) (time.Time, error) {
+	const prefixLen = len(runIDTimestampFormat)
+
 	if len(runID) < prefixLen+2 {
 		return time.Time{}, errors.New("runId: too short")
 	}
@@ -28,13 +33,11 @@ func ParseRunID(runID string) (time.Time, error) {
 	}
 	pidPart := runID[prefixLen+1:]
 
-	// Parse the timestamp portion strictly.
 	t, err := time.Parse(runIDTimestampFormat, tsPart)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("runId: timestamp %q invalid: %w", tsPart, err)
 	}
 
-	// Parse and validate the PID suffix.
 	pid, err := strconv.Atoi(pidPart)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("runId: pid %q is not a valid integer: %v", pidPart, err)
@@ -49,10 +52,8 @@ func ParseRunID(runID string) (time.Time, error) {
 	return t, nil
 }
 
-// ValidateRunID validates that runID matches the identity contract: it must
-// parse structurally (see ParseRunID) and its embedded timestamp must equal
-// startedAt truncated to whole seconds in UTC — the same check StartAt
-// performs before writing the record.
+// ValidateRunID reports whether runID parses and carries the time startedAt, to
+// the second, in UTC.
 func ValidateRunID(runID string, startedAt time.Time) error {
 	parsed, err := ParseRunID(runID)
 	if err != nil {

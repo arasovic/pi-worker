@@ -21,15 +21,15 @@ import (
 func TestParseRecordRefusesSymlinkToRecord(t *testing.T) {
 	dir := t.TempDir()
 	target := writeListRecord(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:00Z", "/workspace", 1, false, "", "")
-	if _, err := parseRecord(target); err != nil {
-		t.Fatalf("parseRecord(target) = error %v, want the target to parse", err)
+	if _, err := loadRecord(target); err != nil {
+		t.Fatalf("loadRecord(target) = error %v, want the target to parse", err)
 	}
 	link := filepath.Join(dir, "20260830T103000Z-9.jsonl")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if _, err := parseRecord(link); err == nil || err.Error() != "record is not a regular file" {
-		t.Fatalf("parseRecord(symlink) = %v, want error %q", err, "record is not a regular file")
+	if _, err := loadRecord(link); err == nil || err.Error() != "record is not a regular file" {
+		t.Fatalf("loadRecord(symlink) = %v, want error %q", err, "record is not a regular file")
 	}
 }
 
@@ -46,8 +46,8 @@ func TestParseRecordRefusesSymlinkToDirectory(t *testing.T) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if _, err := parseRecord(link); err == nil || err.Error() != "record is not a regular file" {
-		t.Fatalf("parseRecord(symlink-to-dir) = %v, want error %q", err, "record is not a regular file")
+	if _, err := loadRecord(link); err == nil || err.Error() != "record is not a regular file" {
+		t.Fatalf("loadRecord(symlink-to-dir) = %v, want error %q", err, "record is not a regular file")
 	}
 }
 
@@ -66,16 +66,16 @@ func TestParseRecordRefusesOversizedRecord(t *testing.T) {
 	if err := os.Truncate(path, oversized); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	if _, err := parseRecord(path); err == nil || err.Error() != "record is too large" {
-		t.Fatalf("parseRecord(oversized) = %v, want error %q", err, "record is too large")
+	if _, err := loadRecord(path); err == nil || err.Error() != "record is too large" {
+		t.Fatalf("loadRecord(oversized) = %v, want error %q", err, "record is too large")
 	}
 }
 
 // TestParseRecordRefusesSwappedRecord pins the re-check that
-// readRecordFile performs on the file it opened: a record whose name
+// readFile performs on the file it opened: a record whose name
 // is replaced between the check and the open is refused even though
 // the replacement is a regular file of the same size. The seam
-// beforeRecordOpen performs the replacement where it is called,
+// beforeOpen performs the replacement where it is called,
 // between the check and the open, so the open always meets the
 // decoy on every run. The decoy has the record's exact bytes and
 // size, so the pre-open regular-file and size arms stay silent, and
@@ -98,15 +98,15 @@ func TestParseRecordRefusesSwappedRecord(t *testing.T) {
 		t.Fatalf("write decoy: %v", err)
 	}
 
-	beforeRecordOpen = func() {
+	reader := NewReader(dir)
+	reader.beforeOpen = func() {
 		if err := os.Rename(decoy, path); err != nil {
 			t.Errorf("swap the decoy over the record name: %v", err)
 		}
 	}
-	t.Cleanup(func() { beforeRecordOpen = func() {} })
 
-	if _, err := parseRecord(path); err == nil || err.Error() != "record changed before reading" {
-		t.Fatalf("parseRecord(swapped) = %v, want error %q", err, "record changed before reading")
+	if _, err := reader.readRecord(path); err == nil || err.Error() != "record changed before reading" {
+		t.Fatalf("loadRecord(swapped) = %v, want error %q", err, "record changed before reading")
 	}
 }
 
@@ -118,7 +118,7 @@ func TestParseRecordRefusesSwappedRecord(t *testing.T) {
 // blocking forever — and the re-check must refuse the pipe with the
 // existing error: a pipe is not a regular file. On the platforms
 // whose open carries no non-blocking flag, the open of a planted
-// pipe hangs by the design readRecordFile documents, so there is
+// pipe hangs by the design readFile documents, so there is
 // nothing to assert and the test skips.
 func TestParseRecordRefusesNamedPipeInsteadOfBlocking(t *testing.T) {
 	if openNonBlock == 0 {
@@ -131,23 +131,23 @@ func TestParseRecordRefusesNamedPipeInsteadOfBlocking(t *testing.T) {
 		t.Skipf("cannot create a named pipe on %s: %v", runtime.GOOS, err)
 	}
 
-	beforeRecordOpen = func() {
+	reader := NewReader(dir)
+	reader.beforeOpen = func() {
 		if err := os.Rename(pipe, path); err != nil {
 			t.Errorf("plant the pipe over the record name: %v", err)
 		}
 	}
-	t.Cleanup(func() { beforeRecordOpen = func() {} })
 
 	// The open of a planted writerless pipe cannot be interrupted, so
 	// the read runs in a goroutine and a deadline turns a blocked
 	// open into the named failure below instead of a hung suite.
 	type outcome struct {
-		facts recordFacts
+		facts record
 		err   error
 	}
 	read := make(chan outcome, 1)
 	go func() {
-		facts, err := parseRecord(path)
+		facts, err := reader.readRecord(path)
 		read <- outcome{facts, err}
 	}()
 	var got outcome
@@ -157,11 +157,11 @@ func TestParseRecordRefusesNamedPipeInsteadOfBlocking(t *testing.T) {
 		t.Fatalf("parseRecord blocked in the open of a planted named pipe")
 	}
 	if got.err == nil || got.err.Error() != "record changed before reading" {
-		t.Fatalf("parseRecord(pipe) = %v, want error %q", got.err, "record changed before reading")
+		t.Fatalf("loadRecord(pipe) = %v, want error %q", got.err, "record changed before reading")
 	}
 }
 
-// TestLeftoversSkipsWorkerWithNegativeCreateTime asserts a worker
+// TestSurvivorsSkipsWorkerWithNegativeCreateTime asserts a worker
 // line whose creation time is negative is never reportable, even when
 // the scripted process table holds a live process in that group: a
 // negative number is not a creation time, and a creation time that is
@@ -171,23 +171,24 @@ func TestParseRecordRefusesNamedPipeInsteadOfBlocking(t *testing.T) {
 // negative number was dangerous: with the old `!= 0` filter it passes
 // the candidate gate, and then every live process in the group
 // qualifies at the age comparison. This is the guard the mutation
-// proof protects: reverting leftover.go to `w.createTime != 0` makes
+// proof protects: reverting survivors.go to `w.createTime != 0` makes
 // this test fail.
-func TestLeftoversSkipsWorkerWithNegativeCreateTime(t *testing.T) {
-	calls := withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsWorkerWithNegativeCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
+	calls := machine.rows([]liveProcess{
 		{pid: 5011, pgid: 5001, createTime: 100},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: -1})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 	if *calls != 0 {
-		t.Fatalf("liveProcesses called %d times, want 0", *calls)
+		t.Fatalf("Snapshot called %d times, want 0", *calls)
 	}
 }

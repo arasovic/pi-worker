@@ -107,18 +107,6 @@ func writeLeftoverRecordAt(t *testing.T, dir, runID string, startPID int, finish
 // to a call counter so a test can assert the sweep stayed untouched.
 // Scripted like the other seams in this repo and restored with
 // t.Cleanup.
-func withLiveProcesses(t *testing.T, rows []liveProcess, err error) *int {
-	t.Helper()
-	calls := 0
-	original := liveProcesses
-	liveProcesses = func() ([]liveProcess, error) {
-		calls++
-		return rows, err
-	}
-	t.Cleanup(func() { liveProcesses = original })
-	return &calls
-}
-
 // snapshotDir returns every file's path and bytes under dir, the
 // before-and-after shape a reader that must write nothing is compared
 // against.
@@ -145,82 +133,85 @@ func snapshotDir(t *testing.T, dir string) map[string][]byte {
 	return snapshot
 }
 
-// TestLeftoversReportsSettledRunsWorkerGroupMembers asserts a settled
+// TestSurvivorsReportsSettledRunsWorkerGroupMembers asserts a settled
 // run — here by its finish line, so the liveness seam is never
 // consulted — whose worker group holds two live members reports both,
 // sorted ascending with the scripted duplicate removed, under the
 // run's id and path. This is the guard the process-table seam
-// protects: with liveProcesses answering nothing, the report below
+// protects: with Snapshot answering nothing, the report below
 // must be empty.
-func TestLeftoversReportsSettledRunsWorkerGroupMembers(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsSettledRunsWorkerGroupMembers(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5011, pgid: 5001, createTime: 1200},
 		{pid: 5010, pgid: 5001, createTime: 1500},
 		{pid: 5010, pgid: 5001, createTime: 1500},
 	}, nil)
-	withPidAlive(t, func(pid int32) (bool, error) {
-		t.Fatalf("pidAlive consulted for pid %d of a finished record", pid)
+	machine.onExists = func(pid int) (bool, error) {
+		t.Fatalf("Exists consulted for pid %d of a finished record", pid)
 		return false, nil
-	})
+	}
 	dir := t.TempDir()
 	path := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010, 5011}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010, 5011}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsTheLiveWorkerItself asserts the positive arm of
+// TestSurvivorsReportsTheLiveWorkerItself asserts the positive arm of
 // the identity check: when the recorded pid is still alive with the
 // recorded creation time, it is still the worker, its group is
 // genuinely the worker's, and the worker itself — a live process
 // carrying its own number as its group — is reported like any other
 // group member.
-func TestLeftoversReportsTheLiveWorkerItself(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsTheLiveWorkerItself(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5001, pgid: 5001, createTime: 1000},
 		{pid: 5011, pgid: 5001, createTime: 1500},
 	}, nil)
 	dir := t.TempDir()
 	path := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5001, 5011}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5001, 5011}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversSkipsWorkerWhoseRowCannotBeRead asserts an unreadable
+// TestSurvivorsSkipsWorkerWhoseRowCannotBeRead asserts an unreadable
 // process-table row does not establish the recorded worker's identity.
 // Another row in that group must not be reported while that identity is
 // unconfirmed.
-func TestLeftoversSkipsWorkerWhoseRowCannotBeRead(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsWorkerWhoseRowCannotBeRead(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5001, pgid: 5001, createTime: 1000, unreadable: true},
 		{pid: 5010, pgid: 5001, createTime: 1100},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversOneUnreadableWorkerDoesNotSkipTheOtherWorkers asserts
+// TestSurvivorsOneUnreadableWorkerDoesNotSkipTheOtherWorkers asserts
 // one unreadable process-table row skips only the worker whose row it
 // is, not every worker of the same run: a worker's identity is
 // unconfirmed and its group is not the run's to claim, but a second
@@ -228,8 +219,9 @@ func TestLeftoversSkipsWorkerWhoseRowCannotBeRead(t *testing.T) {
 // be reported. This is the guard the per-worker skip protects: were
 // the skip applied to the whole record, the other worker's genuine
 // survivor below would never be reported.
-func TestLeftoversOneUnreadableWorkerDoesNotSkipTheOtherWorkers(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsOneUnreadableWorkerDoesNotSkipTheOtherWorkers(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		// The first worker's row cannot be read: that worker is
 		// skipped, and its group's member must not be reported.
 		{pid: 5001, pgid: 5001, createTime: 1000, unreadable: true},
@@ -244,17 +236,17 @@ func TestLeftoversOneUnreadableWorkerDoesNotSkipTheOtherWorkers(t *testing.T) {
 		workerSpec{pid: 5002, createTime: 2000},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5020}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5020}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversSkipsWorkerWhoseRowCreateTimeIsUnusable asserts an
+// TestSurvivorsSkipsWorkerWhoseRowCreateTimeIsUnusable asserts an
 // entry whose creation time was read but is unusable — here a
 // sub-second epoch value — does not establish the recorded worker's
 // identity, exactly like an entry that could not be read at all:
@@ -263,24 +255,25 @@ func TestLeftoversOneUnreadableWorkerDoesNotSkipTheOtherWorkers(t *testing.T) {
 // worker would look absent, the identity comparison would pass
 // vacuously, and 5010 would be reported on the strength of a row
 // that proved nothing about who 5001 is.
-func TestLeftoversSkipsWorkerWhoseRowCreateTimeIsUnusable(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsWorkerWhoseRowCreateTimeIsUnusable(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5001, pgid: 5001, createTime: 0},
 		{pid: 5010, pgid: 5001, createTime: 1100},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversIndexesProcessCreatedDuringTheTableRead asserts the
+// TestSurvivorsIndexesProcessCreatedDuringTheTableRead asserts the
 // "not in the future" instant is taken after the process table has
 // been read, never before it: the scripted read takes measurable
 // time and returns a row whose creation time is sampled inside the
@@ -292,47 +285,47 @@ func TestLeftoversSkipsWorkerWhoseRowCreateTimeIsUnusable(t *testing.T) {
 // record's finish line is set far enough ahead that the new ceiling
 // does not also exclude the row: this test is about the "now"
 // instant, not the finish instant.
-func TestLeftoversIndexesProcessCreatedDuringTheTableRead(t *testing.T) {
-	original := liveProcesses
-	liveProcesses = func() ([]liveProcess, error) {
+func TestSurvivorsIndexesProcessCreatedDuringTheTableRead(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.onSnapshot = func() ([]liveProcess, error) {
 		// The process-table read takes real time; the row's creation
 		// time is sampled at the end of it.
 		time.Sleep(100 * time.Millisecond)
 		return []liveProcess{{pid: 5010, pgid: 5001, createTime: time.Now().UnixMilli()}}, nil
 	}
-	t.Cleanup(func() { liveProcesses = original })
 
 	dir := t.TempDir()
 	path := writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "2026-12-31T23:59:59Z", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-func TestLeftoversSweepsWhenWorkerIsAbsent(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSweepsWhenWorkerIsAbsent(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1100},
 	}, nil)
 	dir := t.TempDir()
 	path := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess
+// TestSurvivorsReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess
 // asserts the balanced reuse behavior: when the recorded worker pid is
 // now held by an unrelated process that does not lead the recorded
 // group — its pgid differs from its pid — the number's own group is
@@ -340,8 +333,9 @@ func TestLeftoversSweepsWhenWorkerIsAbsent(t *testing.T) {
 // genuine survivor and is reported under the existing age floor. The
 // holder being a non-leader is the fact that says it cannot own the
 // recorded group.
-func TestLeftoversReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		// The recorded pid 5001 now belongs to an unrelated process
 		// whose own group is 5099 — its pgid is neither its own pid nor
 		// the recorded group's number, so it does not lead group 5001
@@ -352,17 +346,17 @@ func TestLeftoversReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess(t *testin
 	dir := t.TempDir()
 	path := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversSkipsReuseWhereHolderLeadsOwnGroup asserts the other
+// TestSurvivorsSkipsReuseWhereHolderLeadsOwnGroup asserts the other
 // reuse shape: when the recorded worker pid is now held by an
 // unrelated process that leads its own process group — its pgid is
 // its own pid, the recorded number — the old group number is now the
@@ -370,8 +364,9 @@ func TestLeftoversReportsSurvivorWhenRecordedPidHeldByUnrelatedProcess(t *testin
 // descendants rather than the run's, so nothing is reported even when
 // a member sits under that number. This is the skip that keeps a
 // fresh unrelated group from reading as the run's leftovers.
-func TestLeftoversSkipsReuseWhereHolderLeadsOwnGroup(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsReuseWhereHolderLeadsOwnGroup(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		// The recorded pid 5001 now leads a fresh group of its own,
 		// and a member sits under it.
 		{pid: 5001, pgid: 5001, createTime: 9999},
@@ -380,16 +375,16 @@ func TestLeftoversSkipsReuseWhereHolderLeadsOwnGroup(t *testing.T) {
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversSkipsWorkerWithoutCreateTime asserts a worker line
+// TestSurvivorsSkipsWorkerWithoutCreateTime asserts a worker line
 // without a creation time is never reportable, not even when live
 // processes carry its group number: the identity pair is incomplete,
 // so the number alone cannot name a group. The scripted group would
@@ -398,62 +393,65 @@ func TestLeftoversSkipsReuseWhereHolderLeadsOwnGroup(t *testing.T) {
 // the §5.2 skip protects: the two records already on this machine are
 // exactly this class, and a guard with no test has shipped once
 // already.
-func TestLeftoversSkipsWorkerWithoutCreateTime(t *testing.T) {
-	calls := withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsWorkerWithoutCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
+	calls := machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1100},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 	if *calls != 0 {
-		t.Fatalf("liveProcesses called %d times, want 0", *calls)
+		t.Fatalf("Snapshot called %d times, want 0", *calls)
 	}
 }
 
-// TestLeftoversSkipsRunStillInFlight asserts a run that is still
+// TestSurvivorsSkipsRunStillInFlight asserts a run that is still
 // going has not left anything behind: no finish line and its own pid
 // still alive — decided through the same liveness seam the
 // interrupted-run reader uses — means the record is skipped even
 // though its worker groups are fully alive in the scripted table.
 // This is the guard the settled test protects: were the settled check
 // dropped, the live run below would be reported and this test fails.
-func TestLeftoversSkipsRunStillInFlight(t *testing.T) {
-	calls := withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsRunStillInFlight(t *testing.T) {
+	machine := newScriptedMachine()
+	calls := machine.rows([]liveProcess{
 		{pid: 5001, pgid: 5001, createTime: 1000},
 		{pid: 5011, pgid: 5001, createTime: 1500},
 	}, nil)
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, false, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 	if *calls != 0 {
-		t.Fatalf("liveProcesses called %d times, want 0", *calls)
+		t.Fatalf("Snapshot called %d times, want 0", *calls)
 	}
 }
 
-// TestLeftoversFindsOnlyTheSecondWorkersGroup asserts every worker
+// TestSurvivorsFindsOnlyTheSecondWorkersGroup asserts every worker
 // line is collected, not only the first and the last: the only
 // leftover sits in the middle worker's group, and the run is reported
 // once, under its own id, with pids ascending in spite of the
 // scripted table order. This is the guard the every-worker-line
 // collection protects: a parse that kept only the first and last
 // worker lines would never see the middle group and this test fails.
-func TestLeftoversFindsOnlyTheSecondWorkersGroup(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsFindsOnlyTheSecondWorkersGroup(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		// The second worker's group, scripted out of order so the
 		// report must sort.
 		{pid: 5021, pgid: 5002, createTime: 2100},
@@ -469,83 +467,87 @@ func TestLeftoversFindsOnlyTheSecondWorkersGroup(t *testing.T) {
 		workerSpec{pid: 5003, createTime: 3000},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5020, 5021}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5020, 5021}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversSkipsWorkerWithUnusableCreateTime asserts a positive
+// TestSurvivorsSkipsWorkerWithUnusableCreateTime asserts a positive
 // value from the Unix epoch's sub-second interval is not used as worker
 // identity evidence, even when the group contains a current row.
-func TestLeftoversSkipsWorkerWithUnusableCreateTime(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsWorkerWithUnusableCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: time.Now().UnixMilli()},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversSkipsFutureGroupMember asserts a process-table row
+// TestSurvivorsSkipsFutureGroupMember asserts a process-table row
 // whose creation time is in the future is not reported.
-func TestLeftoversSkipsFutureGroupMember(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsFutureGroupMember(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: time.Now().Add(time.Hour).UnixMilli()},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversExcludesGroupMembersOlderThanWorker asserts the age
+// TestSurvivorsExcludesGroupMembersOlderThanWorker asserts the age
 // floor: a group member whose creation time is older than the
 // worker's already existed before the worker started and was not
 // started by it, while a member created at exactly the worker's time
 // still counts. This is the guard the age filter protects: without
 // it, the older member below would be reported and this test fails.
-func TestLeftoversExcludesGroupMembersOlderThanWorker(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsExcludesGroupMembersOlderThanWorker(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 900},
 		{pid: 5011, pgid: 5001, createTime: 1000},
 	}, nil)
 	dir := t.TempDir()
 	path := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5011}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5011}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversOrdersRunsOldestFirst asserts runs appear in the
+// TestSurvivorsOrdersRunsOldestFirst asserts runs appear in the
 // report by run id ascending — oldest first, like the interrupted-run
 // reader — because the run id begins with a fixed-width UTC timestamp
 // and ReadDir yields names in sorted order.
-func TestLeftoversOrdersRunsOldestFirst(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsOrdersRunsOldestFirst(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 6010, pgid: 6001, createTime: 2500},
 		{pid: 5010, pgid: 5001, createTime: 1500},
 	}, nil)
@@ -553,11 +555,11 @@ func TestLeftoversOrdersRunsOldestFirst(t *testing.T) {
 	olderPath := writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 	newerPath := writeLeftoverRecord(t, dir, "20260830T102000Z-2", 4243, true, workerSpec{pid: 6001, createTime: 2000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{
+	want := []RunSurvivors{
 		{RunID: "20260830T101500Z-1", Path: olderPath, PIDs: []int{5010}},
 		{RunID: "20260830T102000Z-2", Path: newerPath, PIDs: []int{6010}},
 	}
@@ -566,65 +568,68 @@ func TestLeftoversOrdersRunsOldestFirst(t *testing.T) {
 	}
 }
 
-// TestLeftoversNeverSweepsWithoutSettledCandidates asserts the sweep
+// TestSurvivorsNeverSweepsWithoutSettledCandidates asserts the sweep
 // stays untouched when no settled record carries a reportable worker:
 // a finished record with no worker lines and a record still in flight
 // both drop out before the process table is ever consulted.
-func TestLeftoversNeverSweepsWithoutSettledCandidates(t *testing.T) {
-	calls := withLiveProcesses(t, nil, nil)
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+func TestSurvivorsNeverSweepsWithoutSettledCandidates(t *testing.T) {
+	machine := newScriptedMachine()
+	calls := machine.rows(nil, nil)
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true)
 	writeLeftoverRecord(t, dir, "20260830T102000Z-2", 4242, false)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 	if *calls != 0 {
-		t.Fatalf("liveProcesses called %d times, want 0", *calls)
+		t.Fatalf("Snapshot called %d times, want 0", *calls)
 	}
 }
 
-// TestLeftoversSweepFailureIsSilent asserts a process table that
+// TestSurvivorsSweepFailureIsSilent asserts a process table that
 // cannot be read yields no leftovers and no error: only a records
 // directory that cannot be read is an error worth returning, and
 // doubtful cases resolve toward silence.
-func TestLeftoversSweepFailureIsSilent(t *testing.T) {
-	withLiveProcesses(t, nil, errors.New("process table unavailable"))
+func TestSurvivorsSweepFailureIsSilent(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows(nil, errors.New("process table unavailable"))
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers = %v, want no error", err)
+		t.Fatalf("Survivors = %v, want no error", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversMissingRecordsDirIsSilent asserts a records directory
+// TestSurvivorsMissingRecordsDirIsSilent asserts a records directory
 // that does not exist produces no leftovers and no error: there are
 // no records, hence no runs and nothing to report.
-func TestLeftoversMissingRecordsDirIsSilent(t *testing.T) {
+func TestSurvivorsMissingRecordsDirIsSilent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
-	leftovers, err := Leftovers(dir)
+	leftovers, err := NewReader(dir).Survivors()
 	if err != nil || leftovers != nil {
-		t.Fatalf("Leftovers(missing dir) = (%#v, %v), want (nil, nil)", leftovers, err)
+		t.Fatalf("Survivors(missing dir) = (%#v, %v), want (nil, nil)", leftovers, err)
 	}
 }
 
-// TestLeftoversIgnoresNonRecordFilesAndWritesNothing asserts only
+// TestSurvivorsIgnoresNonRecordFilesAndWritesNothing asserts only
 // *.jsonl files at the top level are records — reported.json, plain
 // files, and records inside subdirectories are all ignored — and that
 // the records directory is byte-identical afterwards: this reader
 // answers the question fresh and never writes a marker of its own.
-func TestLeftoversIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1500},
 		{pid: 6010, pgid: 6001, createTime: 2500},
 	}, nil)
@@ -646,11 +651,11 @@ func TestLeftoversIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
 	writeLeftoverRecord(t, sub, "20260830T103000Z-3", 4245, true, workerSpec{pid: 6001, createTime: 2000})
 	before := snapshotDir(t, dir)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
@@ -668,54 +673,56 @@ func TestLeftoversIgnoresNonRecordFilesAndWritesNothing(t *testing.T) {
 // scripted table, the shape issue #305 measured: no live holder is
 // left to reveal a reused number.
 
-// TestLeftoversSkipsMemberCreatedAfterTheRecordedFinish asserts the
+// TestSurvivorsSkipsMemberCreatedAfterTheRecordedFinish asserts the
 // ceiling itself: a settled run whose worker is gone, with a live row
 // in the worker's group created after the run's recorded finish, did
 // not start that row — an unrelated process was given the recorded
 // worker's number, led a group under it, and outlived nothing of the
 // run — so nothing is reported. This is the guard the ceiling
-// protects: delete the upper comparison in leftover.go and the
+// protects: delete the upper comparison in survivors.go and the
 // six-day-late row below is reported again, reproducing issue #305.
-func TestLeftoversSkipsMemberCreatedAfterTheRecordedFinish(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsMemberCreatedAfterTheRecordedFinish(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1788084931000},
 	}, nil)
 	dir := t.TempDir()
 	writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:30Z", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversReportsMemberCreatedBeforeTheRecordedFinish asserts the
+// TestSurvivorsReportsMemberCreatedBeforeTheRecordedFinish asserts the
 // ceiling is not applied backwards: a live row in the worker's group
 // created before the run's recorded finish was started by the run and
 // must still be reported. This is the guard against an inverted
 // comparison, which would reject exactly the survivors the reader
 // exists to find.
-func TestLeftoversReportsMemberCreatedBeforeTheRecordedFinish(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsMemberCreatedBeforeTheRecordedFinish(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1788084929500},
 	}, nil)
 	dir := t.TempDir()
 	path := writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:30Z", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsMemberInsideTheRecordedFinishSecond asserts the
+// TestSurvivorsReportsMemberInsideTheRecordedFinishSecond asserts the
 // finish line's one-second resolution is handled: finishedAt is
 // written to whole seconds, so a run that truly ended at
 // 10:15:30.900 records 10:15:30, and a genuine survivor created at
@@ -724,24 +731,25 @@ func TestLeftoversReportsMemberCreatedBeforeTheRecordedFinish(t *testing.T) {
 // recorded second, to its last millisecond. This is the guard the
 // whole-second allowance protects: take the ceiling literally and
 // this member is dropped.
-func TestLeftoversReportsMemberInsideTheRecordedFinishSecond(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsMemberInsideTheRecordedFinishSecond(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1788084930500},
 	}, nil)
 	dir := t.TempDir()
 	path := writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "2026-08-30T10:15:30Z", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsMemberNewerThanWorkerWithoutFinishLine asserts a
+// TestSurvivorsReportsMemberNewerThanWorkerWithoutFinishLine asserts a
 // record settled because its writer is gone — no finish line at all —
 // offers no instant and keeps exactly today's behaviour: the member,
 // newer than the worker and far later than any plausible run, is
@@ -749,25 +757,26 @@ func TestLeftoversReportsMemberInsideTheRecordedFinishSecond(t *testing.T) {
 // from the file's modification time. This is the guard constraint 2
 // protects: route an absent finish line through any ceiling and this
 // member is dropped.
-func TestLeftoversReportsMemberNewerThanWorkerWithoutFinishLine(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsMemberNewerThanWorkerWithoutFinishLine(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1788084931000},
 	}, nil)
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	path := writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsMemberWhenFinishedAtIsUnparseable asserts the
+// TestSurvivorsReportsMemberWhenFinishedAtIsUnparseable asserts the
 // other half of constraint 2: a record that does carry a finish line
 // but whose finishedAt cannot be parsed is in the same class as one
 // with no finish line at all — no ceiling, floor only — never a
@@ -775,33 +784,35 @@ func TestLeftoversReportsMemberNewerThanWorkerWithoutFinishLine(t *testing.T) {
 // later than any instant the damaged field could have named, and it
 // is still reported. Every uncertainty about the ceiling resolves
 // toward silence about the ceiling, never toward dropping a member.
-func TestLeftoversReportsMemberWhenFinishedAtIsUnparseable(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsMemberWhenFinishedAtIsUnparseable(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 5010, pgid: 5001, createTime: 1788084931000},
 	}, nil)
 	dir := t.TempDir()
 	// A finish line whose finishedAt is present but not RFC3339.
 	path := writeLeftoverRecordAt(t, dir, "20260830T101500Z-1", 4242, "30 Aug 2026 10:15:30", workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversReportsLiveRecordedDescendant asserts the descendant
+// TestSurvivorsReportsLiveRecordedDescendant asserts the descendant
 // rule: a descendant line names one process directly by the pid and
 // creation-time pair recorded while the run was alive, and a live
 // process carrying that exact pair is reported on the identity alone.
 // The process sits in its own group, outside the worker's, so the
 // worker/group sweep would never see it — this is the guard the whole
 // issue hangs on.
-func TestLeftoversReportsLiveRecordedDescendant(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsLiveRecordedDescendant(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 200, pgid: 200, createTime: 1500},
 	}, nil)
 	dir := t.TempDir()
@@ -810,22 +821,23 @@ func TestLeftoversReportsLiveRecordedDescendant(t *testing.T) {
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{200}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{200}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversSkipsDescendantWithOtherCreateTime asserts the pair is
+// TestSurvivorsSkipsDescendantWithOtherCreateTime asserts the pair is
 // an exact identity: a live process holding the recorded pid but a
 // different creation time is a reused number, not the recorded
 // descendant, and is not reported.
-func TestLeftoversSkipsDescendantWithOtherCreateTime(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsDescendantWithOtherCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 200, pgid: 200, createTime: 1501},
 	}, nil)
 	dir := t.TempDir()
@@ -834,21 +846,22 @@ func TestLeftoversSkipsDescendantWithOtherCreateTime(t *testing.T) {
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversSkipsUnreadableDescendant asserts a process-table row
+// TestSurvivorsSkipsUnreadableDescendant asserts a process-table row
 // that cannot be read confirms no identity, so the recorded descendant
 // is not reported: the reader resolves toward silence, never toward a
 // pid whose identity it could not confirm.
-func TestLeftoversSkipsUnreadableDescendant(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsSkipsUnreadableDescendant(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 200, pgid: 200, createTime: 1500, unreadable: true},
 	}, nil)
 	dir := t.TempDir()
@@ -857,42 +870,44 @@ func TestLeftoversSkipsUnreadableDescendant(t *testing.T) {
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversSkipsAbsentDescendant asserts a recorded descendant
+// TestSurvivorsSkipsAbsentDescendant asserts a recorded descendant
 // whose pid is absent from the process table has exited and is not
 // reported.
-func TestLeftoversSkipsAbsentDescendant(t *testing.T) {
-	withLiveProcesses(t, nil, nil)
+func TestSurvivorsSkipsAbsentDescendant(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows(nil, nil)
 	dir := t.TempDir()
 	writeLeftoverRecord(t, dir, "20260830T101500Z-1", 4242, true,
 		workerSpec{pid: 100, createTime: 1000},
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
 	if len(leftovers) != 0 {
 		t.Fatalf("leftovers = %#v, want none", leftovers)
 	}
 }
 
-// TestLeftoversReportsDescendantWhenWorkerHasNoCreateTime asserts the
+// TestSurvivorsReportsDescendantWhenWorkerHasNoCreateTime asserts the
 // descendant rule does not depend on any worker line being reportable:
 // the worker line without a creation time drops out, but the candidate
 // survives on its descendant line alone and the live descendant is
 // still reported.
-func TestLeftoversReportsDescendantWhenWorkerHasNoCreateTime(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsDescendantWhenWorkerHasNoCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 200, pgid: 200, createTime: 1500},
 	}, nil)
 	dir := t.TempDir()
@@ -901,22 +916,23 @@ func TestLeftoversReportsDescendantWhenWorkerHasNoCreateTime(t *testing.T) {
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{200}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{200}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
 }
 
-// TestLeftoversListsDescendantInWorkerGroupOnce asserts the same live
+// TestSurvivorsListsDescendantInWorkerGroupOnce asserts the same live
 // process is reported once even when the worker's group sweep already
 // found it and the descendant line names it too: the shared seen map
 // deduplicates across the two rules.
-func TestLeftoversListsDescendantInWorkerGroupOnce(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsListsDescendantInWorkerGroupOnce(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		{pid: 100, pgid: 100, createTime: 1000},
 		{pid: 200, pgid: 100, createTime: 1500},
 	}, nil)
@@ -926,11 +942,11 @@ func TestLeftoversListsDescendantInWorkerGroupOnce(t *testing.T) {
 		workerSpec{pid: 200, createTime: 1500, descendant: true},
 	)
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{100, 200}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{100, 200}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}
