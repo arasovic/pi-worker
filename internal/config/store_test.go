@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -735,13 +734,12 @@ func TestSaveAbortsBeforeReplacingConfigWhenDirectoryChmodFails(t *testing.T) {
 		t.Fatalf("WriteFile(%q): %v", path, err)
 	}
 	want := errors.New("chmod denied")
-	original := chmodConfigDirectory
-	chmodConfigDirectory = func(string, os.FileMode) error { return want }
-	t.Cleanup(func() { chmodConfigDirectory = original })
+	failing := newSaver()
+	failing.chmodDir = func(string, os.FileMode) error { return want }
 
-	err := Save(path, Config{SchemaVersion: 2, DefaultModel: "provider/new", MaxModelWorkers: 3})
+	err := failing.save(path, Config{SchemaVersion: 2, DefaultModel: "provider/new", MaxModelWorkers: 3})
 	if !errors.Is(err, want) {
-		t.Fatalf("Save() error = %v, want wrapped %v", err, want)
+		t.Fatalf("save() error = %v, want wrapped %v", err, want)
 	}
 	after, err := os.ReadFile(path)
 	if err != nil {
@@ -753,90 +751,18 @@ func TestSaveAbortsBeforeReplacingConfigWhenDirectoryChmodFails(t *testing.T) {
 	assertNoTempFiles(t, dir)
 }
 
-type fakeDirectorySyncHandle struct {
-	syncErr  error
-	closeErr error
-}
+func TestSaveReturnsDirectorySyncError(t *testing.T) {
+	want := errors.New("directory sync failed")
+	failing := newSaver()
+	failing.syncDir = func(string) error { return want }
 
-func (f *fakeDirectorySyncHandle) Sync() error  { return f.syncErr }
-func (f *fakeDirectorySyncHandle) Close() error { return f.closeErr }
-
-func TestSaveReturnsDirectorySyncIOErrors(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		openErr  error
-		syncErr  error
-		closeErr error
-	}{
-		{name: "open", openErr: errors.New("directory open failed")},
-		{name: "sync", syncErr: errors.New("directory sync failed")},
-		{name: "close", closeErr: errors.New("directory close failed")},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			original := openDirectoryForSync
-			openDirectoryForSync = func(string) (directorySyncHandle, error) {
-				if test.openErr != nil {
-					return nil, test.openErr
-				}
-				return &fakeDirectorySyncHandle{syncErr: test.syncErr, closeErr: test.closeErr}, nil
-			}
-			t.Cleanup(func() { openDirectoryForSync = original })
-
-			err := Save(filepath.Join(t.TempDir(), "config.json"), Empty())
-			want := test.openErr
-			if want == nil {
-				want = test.syncErr
-			}
-			if want == nil {
-				want = test.closeErr
-			}
-			if !errors.Is(err, want) {
-				t.Fatalf("Save() error = %v, want wrapped %v", err, want)
-			}
-		})
+	path := filepath.Join(t.TempDir(), "config.json")
+	err := failing.save(path, Empty())
+	if !errors.Is(err, want) {
+		t.Fatalf("save() error = %v, want wrapped %v", err, want)
 	}
-}
-
-func TestSaveToleratesOnlyUnsupportedDirectorySync(t *testing.T) {
-	original := openDirectoryForSync
-	openDirectoryForSync = func(string) (directorySyncHandle, error) {
-		return &fakeDirectorySyncHandle{syncErr: syscall.EINVAL}, nil
-	}
-	t.Cleanup(func() { openDirectoryForSync = original })
-
-	if err := Save(filepath.Join(t.TempDir(), "config.json"), Empty()); err != nil {
-		t.Fatalf("Save() unsupported directory sync error: %v", err)
-	}
-}
-
-func TestSaveReturnsUnsupportedCodesOutsideDirectorySync(t *testing.T) {
-	for _, test := range []struct {
-		name     string
-		openErr  error
-		closeErr error
-	}{
-		{name: "open", openErr: syscall.EINVAL},
-		{name: "close", closeErr: syscall.EINVAL},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			original := openDirectoryForSync
-			openDirectoryForSync = func(string) (directorySyncHandle, error) {
-				if test.openErr != nil {
-					return nil, test.openErr
-				}
-				return &fakeDirectorySyncHandle{closeErr: test.closeErr}, nil
-			}
-			t.Cleanup(func() { openDirectoryForSync = original })
-
-			err := Save(filepath.Join(t.TempDir(), "config.json"), Empty())
-			want := test.openErr
-			if want == nil {
-				want = test.closeErr
-			}
-			if !errors.Is(err, want) {
-				t.Fatalf("Save() error = %v, want wrapped %v", err, want)
-			}
-		})
+	if got := "save config " + path + ": sync parent directory: " + want.Error(); err.Error() != got {
+		t.Fatalf("save() error = %q, want %q", err, got)
 	}
 }
 

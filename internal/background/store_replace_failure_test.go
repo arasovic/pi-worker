@@ -114,14 +114,14 @@ func TestStoreReplace_ReplaceSyncRunDirFailsReturnsErrorNewSnapshotComplete(t *t
 
 	dirSyncFail := errors.New("parent sync fail")
 	restoreSeamsForCreate(t)
-	origOpenDir := openDirectoryForSync
+	realSync := store.syncDir
 	callCount := 0
-	openDirectoryForSync = func(path string) (directorySyncHandle, error) {
+	store.syncDir = func(path string) error {
 		if path == runDir && callCount == 0 {
 			callCount++
-			return &fakeDirectorySyncHandle{syncErr: dirSyncFail}, nil
+			return dirSyncFail
 		}
-		return origOpenDir(path)
+		return realSync(path)
 	}
 
 	err = store.Replace(running)

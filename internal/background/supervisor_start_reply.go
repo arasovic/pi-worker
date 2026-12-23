@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 // supervisorStartReplySchemaVersion is the only wire schema version
@@ -110,17 +111,8 @@ func decodeSupervisorStartReply(data []byte) (supervisorStartReply, error) {
 	if !utf8.Valid(data) {
 		return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: input is not valid UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var wire supervisorStartReplyDecodeJSON
-	if err := dec.Decode(&wire); err != nil {
-		return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: trailing data after document")
-		}
+	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
 		return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: %w", err)
 	}
 	if wire.SchemaVersion != supervisorStartReplySchemaVersion {
@@ -135,10 +127,8 @@ func decodeSupervisorStartReply(data []byte) (supervisorStartReply, error) {
 		if isJSONNull(wire.Accepted) {
 			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: accepted must not be null")
 		}
-		payloadDec := json.NewDecoder(bytes.NewReader(wire.Accepted))
-		payloadDec.DisallowUnknownFields()
 		var snap Snapshot
-		if err := payloadDec.Decode(&snap); err != nil {
+		if err := durable.DecodeStrict(bytes.NewReader(wire.Accepted), &snap); err != nil {
 			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: accepted: %w", err)
 		}
 		if err := snap.Validate(); err != nil {

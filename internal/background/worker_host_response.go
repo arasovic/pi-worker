@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -151,17 +151,8 @@ func decodeWorkerHostResponse(data []byte) (workerHostResponse, error) {
 	if !utf8.Valid(data) {
 		return workerHostResponse{}, fmt.Errorf("decode worker host response: input is not valid UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var wire workerHostResponseJSON
-	if err := dec.Decode(&wire); err != nil {
-		return workerHostResponse{}, fmt.Errorf("decode worker host response: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: trailing data after document")
-		}
+	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
 		return workerHostResponse{}, fmt.Errorf("decode worker host response: %w", err)
 	}
 	if wire.SchemaVersion != workerHostResponseSchemaVersion {
@@ -198,17 +189,8 @@ func decodeWorkerHostResponse(data []byte) (workerHostResponse, error) {
 		if len(wire.Activity) == 0 || isJSONNull(wire.Activity) {
 			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity frame requires an activity payload")
 		}
-		payloadDec := json.NewDecoder(bytes.NewReader(wire.Activity))
-		payloadDec.DisallowUnknownFields()
 		var activity pi.Activity
-		if err := payloadDec.Decode(&activity); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity: %w", err)
-		}
-		var activityExtra any
-		if err := payloadDec.Decode(&activityExtra); err != io.EOF {
-			if err == nil {
-				return workerHostResponse{}, fmt.Errorf("decode worker host response: activity: trailing data after document")
-			}
+		if err := durable.DecodeStrict(bytes.NewReader(wire.Activity), &activity); err != nil {
 			return workerHostResponse{}, fmt.Errorf("decode worker host response: activity: %w", err)
 		}
 		if err := validateWorkerHostActivity(*wire.WorkerID, activity); err != nil {
@@ -225,17 +207,8 @@ func decodeWorkerHostResponse(data []byte) (workerHostResponse, error) {
 		if len(wire.Result) == 0 || isJSONNull(wire.Result) {
 			return workerHostResponse{}, fmt.Errorf("decode worker host response: result frame requires a result payload")
 		}
-		payloadDec := json.NewDecoder(bytes.NewReader(wire.Result))
-		payloadDec.DisallowUnknownFields()
 		var result pi.WorkerResult
-		if err := payloadDec.Decode(&result); err != nil {
-			return workerHostResponse{}, fmt.Errorf("decode worker host response: result: %w", err)
-		}
-		var resultExtra any
-		if err := payloadDec.Decode(&resultExtra); err != io.EOF {
-			if err == nil {
-				return workerHostResponse{}, fmt.Errorf("decode worker host response: result: trailing data after document")
-			}
+		if err := durable.DecodeStrict(bytes.NewReader(wire.Result), &result); err != nil {
 			return workerHostResponse{}, fmt.Errorf("decode worker host response: result: %w", err)
 		}
 		if err := validateWorkerHostTerminalResult(result); err != nil {

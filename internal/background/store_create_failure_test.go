@@ -64,13 +64,11 @@ func restoreSeamsForCreate(t *testing.T) {
 	origCreateTemp := createSnapshotTemp
 	origRename := renameSnapshot
 	origRemove := removeSnapshotForCleanup
-	origOpenDir := openDirectoryForSync
 	t.Cleanup(func() {
 		openSnapshotForCreate = origOpenSnapshot
 		createSnapshotTemp = origCreateTemp
 		renameSnapshot = origRename
 		removeSnapshotForCleanup = origRemove
-		openDirectoryForSync = origOpenDir
 	})
 }
 
@@ -253,15 +251,6 @@ func TestStoreCreate_InjectedCleanupFailureJoinedWithPrimaryError(t *testing.T) 
 	}
 }
 
-// === fakeDirectorySyncHandle — scripted directorySyncHandle ==================
-
-type fakeDirectorySyncHandle struct {
-	syncErr error
-}
-
-func (f *fakeDirectorySyncHandle) Sync() error  { return f.syncErr }
-func (f *fakeDirectorySyncHandle) Close() error { return nil }
-
 // ---- injected directory-sync failure after file close ------------------------
 
 func TestStoreCreate_DirSyncAfterCloseFailsRemovesRunDirNoSnapshotRemains(t *testing.T) {
@@ -277,15 +266,15 @@ func TestStoreCreate_DirSyncAfterCloseFailsRemovesRunDirNoSnapshotRemains(t *tes
 	dirSyncFail := errors.New("parent sync fail")
 
 	restoreSeamsForCreate(t)
-	origOpenDir := openDirectoryForSync
+	realSync := store.syncDir
 	callCount := 0
-	openDirectoryForSync = func(path string) (directorySyncHandle, error) {
+	store.syncDir = func(path string) error {
 		if path == runDir && callCount == 0 {
 			callCount++
-			return &fakeDirectorySyncHandle{syncErr: dirSyncFail}, nil
+			return dirSyncFail
 		}
 		callCount++
-		return origOpenDir(path)
+		return realSync(path)
 	}
 
 	_, err = store.Create(snap)

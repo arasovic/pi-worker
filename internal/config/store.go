@@ -9,9 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-)
 
-var chmodConfigDirectory = os.Chmod
+	"github.com/arasovic/pi-worker/internal/durable"
+)
 
 // errDanglingConfigLink marks the one not-exist answer a configuration read
 // must not treat as a missing file: the final config.json entry itself is a
@@ -91,17 +91,8 @@ type wireConfig struct {
 // caller has already opened the file and reports its own open errors, so
 // decode and validation failures are the only errors that surface here.
 func loadFile(path string, r io.Reader) (Config, error) {
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
 	var wire wireConfig
-	if err := dec.Decode(&wire); err != nil {
-		return Config{}, fmt.Errorf("load config %s: %v", path, err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return Config{}, fmt.Errorf("load config %s: trailing data after document", path)
-		}
+	if err := durable.DecodeStrict(r, &wire); err != nil {
 		return Config{}, fmt.Errorf("load config %s: %v", path, err)
 	}
 
@@ -183,6 +174,20 @@ func parsePositiveInt(raw json.RawMessage) (int, error) {
 // a rename over the destination name, never a follow, so a save can replace a
 // link but never write through one into its target.
 func Save(path string, cfg Config) error {
+	return newSaver().save(path, cfg)
+}
+
+// saver holds the directory operations of Save, so a test can make one fail.
+type saver struct {
+	chmodDir func(string, os.FileMode) error
+	syncDir  func(string) error
+}
+
+func newSaver() saver {
+	return saver{chmodDir: os.Chmod, syncDir: durable.SyncDir}
+}
+
+func (s saver) save(path string, cfg Config) error {
 	if err := Validate(cfg); err != nil {
 		return err
 	}
@@ -212,7 +217,7 @@ func Save(path string, cfg Config) error {
 	}
 	userPath, err := UserPath()
 	if err == nil && filepath.Clean(path) == filepath.Clean(userPath) {
-		if err := chmodConfigDirectory(dir, 0o700); err != nil {
+		if err := s.chmodDir(dir, 0o700); err != nil {
 			return fmt.Errorf("save config %s: set directory permissions: %w", path, err)
 		}
 	}
@@ -222,38 +227,10 @@ func Save(path string, cfg Config) error {
 	}
 	data = append(data, '\n')
 
-	base := filepath.Base(path)
-	tmp, err := os.CreateTemp(dir, "."+base+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("save config %s: create temporary file: %w", path, err)
+	if err := durable.ReplaceFile(path, data); err != nil {
+		return fmt.Errorf("save config %s: %w", path, err)
 	}
-	tmpName := tmp.Name()
-	remove := func() {
-		tmp.Close()
-		os.Remove(tmpName)
-	}
-	// The temporary file must be owner-only.
-	if err := tmp.Chmod(0o600); err != nil {
-		remove()
-		return fmt.Errorf("save config %s: set permissions: %w", path, err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		remove()
-		return fmt.Errorf("save config %s: write: %w", path, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		remove()
-		return fmt.Errorf("save config %s: sync: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("save config %s: close: %w", path, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("save config %s: replace: %w", path, err)
-	}
-	if err := syncParentDirectory(dir); err != nil {
+	if err := s.syncDir(dir); err != nil {
 		return fmt.Errorf("save config %s: sync parent directory: %w", path, err)
 	}
 	return nil

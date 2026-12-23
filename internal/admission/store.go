@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/arasovic/pi-worker/internal/durable"
 )
 
 // statePath returns root/state.json for the given root directory.
@@ -93,18 +95,8 @@ func loadState(root string) (state, error) {
 		return state{}, fmt.Errorf("load admission state %s: state is too large (%d bytes exceeds %d bytes)", path, opened.Size(), maxStateBytes)
 	}
 
-	dec := json.NewDecoder(io.LimitReader(f, maxStateBytes))
-	dec.DisallowUnknownFields()
 	var s state
-	if err := dec.Decode(&s); err != nil {
-		return state{}, fmt.Errorf("load admission state %s: %v", path, err)
-	}
-	// Reject trailing data after the JSON document.
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return state{}, fmt.Errorf("load admission state %s: trailing data after document", path)
-		}
+	if err := durable.DecodeStrict(io.LimitReader(f, maxStateBytes), &s); err != nil {
 		return state{}, fmt.Errorf("load admission state %s: %v", path, err)
 	}
 
@@ -152,37 +144,10 @@ func saveState(root string, s state) error {
 	}
 	data = append(data, '\n')
 
-	base := filepath.Base(path)
-	tmp, err := os.CreateTemp(dir, "."+base+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("save admission state %s: create temporary file: %w", path, err)
+	if err := durable.ReplaceFile(path, data); err != nil {
+		return fmt.Errorf("save admission state %s: %w", path, err)
 	}
-	tmpName := tmp.Name()
-	remove := func() {
-		tmp.Close()
-		os.Remove(tmpName)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		remove()
-		return fmt.Errorf("save admission state %s: set permissions: %w", path, err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		remove()
-		return fmt.Errorf("save admission state %s: write: %w", path, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		remove()
-		return fmt.Errorf("save admission state %s: sync: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("save admission state %s: close: %w", path, err)
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return fmt.Errorf("save admission state %s: replace: %w", path, err)
-	}
-	if err := syncParentDirectory(dir); err != nil {
+	if err := durable.SyncDir(dir); err != nil {
 		return fmt.Errorf("save admission state %s: sync parent directory: %w", path, err)
 	}
 	return nil

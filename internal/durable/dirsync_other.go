@@ -1,5 +1,5 @@
 //go:build !darwin && !linux
 
-package admission
+package durable
 
 func isUnsupportedDirectorySync(error) bool { return false }

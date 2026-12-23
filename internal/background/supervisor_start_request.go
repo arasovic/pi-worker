@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -110,17 +110,8 @@ func decodeSupervisorStartRequest(data []byte) (supervisorStartRequest, error) {
 	if !utf8.Valid(data) {
 		return supervisorStartRequest{}, fmt.Errorf("decode supervisor start request: input is not valid UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var wire supervisorStartRequestJSON
-	if err := dec.Decode(&wire); err != nil {
-		return supervisorStartRequest{}, fmt.Errorf("decode supervisor start request: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return supervisorStartRequest{}, fmt.Errorf("decode supervisor start request: trailing data after document")
-		}
+	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
 		return supervisorStartRequest{}, fmt.Errorf("decode supervisor start request: %w", err)
 	}
 	if wire.SchemaVersion != supervisorStartSchemaVersion {

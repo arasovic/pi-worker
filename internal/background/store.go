@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -68,7 +69,8 @@ func workerTranscriptDir(runDir string, workerID int) string {
 // Store provides snapshot read and write access through a per-run directory
 // layout: <root>/<runId>/snapshot.json.
 type Store struct {
-	root string
+	root    string
+	syncDir func(string) error
 }
 
 // DefaultRoot returns the directory every run's own directory lives in:
@@ -95,7 +97,7 @@ func NewStore(root string) (*Store, error) {
 	if root == "" {
 		return nil, fmt.Errorf("background: root must not be empty")
 	}
-	return &Store{root: root}, nil
+	return &Store{root: root, syncDir: durable.SyncDir}, nil
 }
 
 // maxSnapshotBytes is the ceiling on the snapshot file's size, in bytes.
@@ -217,17 +219,13 @@ func (s *Store) Load(runID string) (Snapshot, error) {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is too large (%d bytes exceeds %d bytes)", runID, path, opened.Size(), maxSnapshotBytes)
 	}
 
+	// Unknown fields are accepted here.
 	dec := json.NewDecoder(io.LimitReader(f, maxSnapshotBytes))
 	var snap Snapshot
 	if err := dec.Decode(&snap); err != nil {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): decode: %w", runID, err)
 	}
-	// Reject trailing data after the JSON document.
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return Snapshot{}, fmt.Errorf("load snapshot (%s): trailing data after document", runID)
-		}
+	if err := durable.RequireEnd(dec); err != nil {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): %w", runID, err)
 	}
 
@@ -305,12 +303,9 @@ func (s *Store) Create(snapshot Snapshot) (*os.File, error) {
 		}
 		return nil, fmt.Errorf("create snapshot (%s): mkdir run dir %s: %w", runID, runDir, err)
 	}
-	// Mark that we created the run directory for bounded cleanup.
-	runDirCreated := true
-
 	// Harden run directory permissions.
 	if err := os.Chmod(runDir, 0700); err != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, nil, nil)
+		cErr := s.doCleanup(snapPath, runDir, root, nil, nil)
 		return nil, errors.Join(fmt.Errorf("create snapshot (%s): chmod run dir %s: %w", runID, runDir, err), cErr)
 	}
 
@@ -318,14 +313,14 @@ func (s *Store) Create(snapshot Snapshot) (*os.File, error) {
 	// readable while its lock is free.
 	lock, err := runlog.AcquireOwnerLock(runDir)
 	if err != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, nil, err)
+		cErr := s.doCleanup(snapPath, runDir, root, nil, err)
 		return nil, fmt.Errorf("create snapshot (%s): %w", runID, cErr)
 	}
 
 	// Write snapshot.json with O_CREATE|O_EXCL|O_WRONLY for exclusive creation.
 	f, err := openSnapshotForCreate(snapPath)
 	if err != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, err)
+		cErr := s.doCleanup(snapPath, runDir, root, lock, err)
 		return nil, fmt.Errorf("create snapshot (%s): open snapshot %s: %w", runID, snapPath, cErr)
 	}
 
@@ -345,7 +340,7 @@ func (s *Store) Create(snapshot Snapshot) (*os.File, error) {
 			cerr = closeErr
 		}
 		cerr = errors.Join(cerr, wErr)
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, cerr)
+		cErr := s.doCleanup(snapPath, runDir, root, lock, cerr)
 		return nil, fmt.Errorf("create snapshot (%s): write snapshot %s: %w", runID, snapPath, cErr)
 	}
 
@@ -357,25 +352,25 @@ func (s *Store) Create(snapshot Snapshot) (*os.File, error) {
 			cerr = closeErr
 		}
 		cerr = errors.Join(cerr, sErr)
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, cerr)
+		cErr := s.doCleanup(snapPath, runDir, root, lock, cerr)
 		return nil, fmt.Errorf("create snapshot (%s): sync snapshot %s: %w", runID, snapPath, cErr)
 	}
 
 	// Close. On close failure, run cleanup.
 	if closeErr := f.Close(); closeErr != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, closeErr)
+		cErr := s.doCleanup(snapPath, runDir, root, lock, closeErr)
 		return nil, fmt.Errorf("create snapshot (%s): close snapshot %s: %w", runID, snapPath, cErr)
 	}
 
 	// Sync the run directory.
-	if err := syncParentDirectory(runDir); err != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, err)
+	if err := s.syncDir(runDir); err != nil {
+		cErr := s.doCleanup(snapPath, runDir, root, lock, err)
 		return nil, fmt.Errorf("create snapshot (%s): sync run dir %s: %w", runID, runDir, cErr)
 	}
 
 	// Sync the root directory.
-	if err := syncParentDirectory(root); err != nil {
-		cErr := doCleanup(snapPath, runDir, root, runDirCreated, lock, err)
+	if err := s.syncDir(root); err != nil {
+		cErr := s.doCleanup(snapPath, runDir, root, lock, err)
 		return nil, fmt.Errorf("create snapshot (%s): sync root %s: %w", runID, root, cErr)
 	}
 
@@ -384,12 +379,12 @@ func (s *Store) Create(snapshot Snapshot) (*os.File, error) {
 
 // doCleanup performs a bounded cleanup of exactly the entries that [Create]
 // added.  It removes the snapshot file, the owner lock file while it is
-// still held (when lock is non-nil), the run directory (if we created it),
-// syncs root afterward, and only then releases the lock.
+// still held (when lock is non-nil) and the run directory, syncs root
+// afterward, and only then releases the lock.
 // Only fs.ErrNotExist is silently ignored during removal.  The returned
 // error joins primaryErr (the reason for cleanup) with any cleanup-side
 // errors, or nil when everything cleared cleanly.
-func doCleanup(snapPath, runDir, root string, didCreateRunDir bool, lock *os.File, primaryErr error) error {
+func (s *Store) doCleanup(snapPath, runDir, root string, lock *os.File, primaryErr error) error {
 	var errs []error
 
 	// Remove the exact snapshot file (ignore only fs.ErrNotExist).
@@ -405,15 +400,12 @@ func doCleanup(snapPath, runDir, root string, didCreateRunDir bool, lock *os.Fil
 		}
 	}
 
-	// Remove the exact run directory only if we created it.
-	if didCreateRunDir {
-		if rErr := removeSnapshotForCleanup(runDir); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
-			errs = append(errs, rErr)
-		}
-		// Sync root after removing the run directory.
-		if sErr := syncParentDirectory(root); sErr != nil {
-			errs = append(errs, sErr)
-		}
+	// Remove the run directory this call created, then sync root.
+	if rErr := removeSnapshotForCleanup(runDir); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
+		errs = append(errs, rErr)
+	}
+	if sErr := s.syncDir(root); sErr != nil {
+		errs = append(errs, sErr)
 	}
 
 	if primaryErr != nil {
@@ -584,7 +576,7 @@ func (s *Store) Replace(snapshot Snapshot) error {
 	}
 
 	// Sync the run directory after the atomic rename.
-	if err := syncParentDirectory(runDir); err != nil {
+	if err := s.syncDir(runDir); err != nil {
 		return fmt.Errorf("replace snapshot (%s): sync run dir %s: %w", runID, runDir, err)
 	}
 
@@ -672,7 +664,7 @@ func (s *Store) Remove(runID string) error {
 	}
 
 	// Sync the run directory after removing its entries.
-	if err := syncParentDirectory(runDir); err != nil {
+	if err := s.syncDir(runDir); err != nil {
 		return fmt.Errorf("remove snapshot (%s): sync run dir %s: %w", runID, runDir, err)
 	}
 
@@ -682,7 +674,7 @@ func (s *Store) Remove(runID string) error {
 	}
 
 	// Sync root after removing the run directory.
-	if err := syncParentDirectory(root); err != nil {
+	if err := s.syncDir(root); err != nil {
 		return fmt.Errorf("remove snapshot (%s): sync root %s: %w", runID, root, err)
 	}
 

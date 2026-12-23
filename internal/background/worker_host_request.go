@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -92,17 +92,8 @@ func decodeWorkerHostRequest(data []byte) (workerHostRequest, error) {
 	if !utf8.Valid(data) {
 		return workerHostRequest{}, fmt.Errorf("decode worker host request: input is not valid UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var wire workerHostRequestJSON
-	if err := dec.Decode(&wire); err != nil {
-		return workerHostRequest{}, fmt.Errorf("decode worker host request: %w", err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return workerHostRequest{}, fmt.Errorf("decode worker host request: trailing data after document")
-		}
+	if err := durable.DecodeStrict(bytes.NewReader(data), &wire); err != nil {
 		return workerHostRequest{}, fmt.Errorf("decode worker host request: %w", err)
 	}
 	if wire.SchemaVersion != workerHostSchemaVersion {

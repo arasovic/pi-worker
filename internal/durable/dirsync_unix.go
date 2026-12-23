@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package durable
 
 import (
 	"errors"

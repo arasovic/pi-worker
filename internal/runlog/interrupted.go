@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/shirou/gopsutil/v4/process"
 )
 
@@ -377,49 +378,19 @@ func loadMarker(dir string) (marker, bool) {
 	return m, true
 }
 
-// writeMarker writes the marker document into dir with the atomic
-// pattern the config store uses: a temporary file in the same
-// directory, owner-only permissions, write, sync, close, rename over
-// the destination. A reader in flight can never see a half-written
-// marker, which is what makes a concurrent last-write-wins loss cost
-// at most one duplicate warning.
+// writeMarker replaces the marker document in dir. A reader in flight never
+// sees a half-written marker, so a lost concurrent write costs at most one
+// duplicate warning. The directory is not synced: a marker lost to a power
+// failure also costs only a repeated warning.
 func writeMarker(dir string, m marker) error {
 	data, err := json.Marshal(m)
 	if err != nil {
 		return err
 	}
 	data = append(data, '\n')
-
-	path := filepath.Join(dir, markerFileName)
-	tmp, err := os.CreateTemp(dir, "."+markerFileName+".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	remove := func() {
-		tmp.Close()
-		os.Remove(tmpName)
-	}
-	// The temporary file must be owner-only, like the config file.
-	if err := tmp.Chmod(0o600); err != nil {
-		remove()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		remove()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		remove()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, path); err != nil {
-		os.Remove(tmpName)
-		return err
+	if err := durable.ReplaceFile(filepath.Join(dir, markerFileName), data); err != nil {
+		// The warning states the cause alone, without the step.
+		return errors.Unwrap(err)
 	}
 	return nil
 }
