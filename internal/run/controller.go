@@ -53,7 +53,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	// Every process the run starts inherits the marker, which is how the
 	// leftover scan recognizes it. The children's cmd.Env stays nil.
-	if err := os.Setenv(RunMarkerEnv, c.admission.RunID); err != nil {
+	if err := os.Setenv(runMarkerEnv, c.admission.RunID); err != nil {
 		return Result{}, err
 	}
 	baseline := gitchange.Capture(ctx, req.Workspace, declaredWrites(req.Tasks))

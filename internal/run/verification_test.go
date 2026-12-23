@@ -391,7 +391,7 @@ func TestDefaultVerifierBoundsContextExpiryWithChildHoldingPipe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	verification, err := (&DefaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(ctx, t.TempDir(), []string{"sh", "-c", "sleep 10 & sleep 10"})
+	verification, err := (&defaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(ctx, t.TempDir(), []string{"sh", "-c", "sleep 10 & sleep 10"})
 	if elapsed := time.Since(start); elapsed >= 3*time.Second {
 		t.Fatalf("Verify took %s, want under 3s", elapsed)
 	}
@@ -405,7 +405,7 @@ func TestDefaultVerifierBoundsContextExpiryWithChildHoldingPipe(t *testing.T) {
 
 func TestDefaultVerifierPassesCheckThatLeavesChildHoldingPipe(t *testing.T) {
 	start := time.Now()
-	verification, err := (&DefaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(context.Background(), t.TempDir(), []string{"sh", "-c", "sleep 10 & exit 0"})
+	verification, err := (&defaultVerifier{waitDelay: 200 * time.Millisecond}).Verify(context.Background(), t.TempDir(), []string{"sh", "-c", "sleep 10 & exit 0"})
 	if elapsed := time.Since(start); elapsed >= 3*time.Second {
 		t.Fatalf("Verify took %s, want under 3s", elapsed)
 	}

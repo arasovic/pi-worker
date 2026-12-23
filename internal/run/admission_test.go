@@ -51,7 +51,7 @@ func prepareOne(gate *admission.Gate, req admission.Request) (*admission.QueueTi
 }
 
 func TestControllerPreparedAdmissionStartsExecutionClockAfterLease(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	gate, err := admission.Open(t.TempDir(), 1)
 	if err != nil {
 		t.Fatalf("open gate: %v", err)
@@ -124,7 +124,7 @@ func TestControllerPreparedAdmissionStartsExecutionClockAfterLease(t *testing.T)
 // controller's admitted tasks have completed and released their leases.
 // With maxLive=1 the sequence is: blocker → task-1 → task-2 → outsider.
 func TestControllerPreparedAdmissionKeepsLaterRunBehindAllTasks(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	type outsiderResult struct {
 		lease *admission.Lease
 		err   error
@@ -332,7 +332,7 @@ func TestControllerPreparedAdmissionKeepsLaterRunBehindAllTasks(t *testing.T) {
 }
 
 func TestControllerPreparedAdmissionQueueTimeoutAggregation(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	boundedProbe := func(t *testing.T, gate *admission.Gate) {
 		t.Helper()
 		tk, err := prepareOne(gate, admission.Request{RunID: "probe", WorkerID: 1})
@@ -444,7 +444,7 @@ func TestControllerPreparedAdmissionQueueTimeoutAggregation(t *testing.T) {
 // worker is never called, and a bounded probe afterwards proves both queued
 // tickets were removed.
 func TestControllerPreparedAdmissionParentCancelCleansQueuedTickets(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	parentCtx, parentCancel := context.WithCancel(context.Background())
 
 	// Step 1: gate with capacity 1.
@@ -558,7 +558,7 @@ func TestControllerPreparedAdmissionParentCancelCleansQueuedTickets(t *testing.T
 // — fails after the worker has settled. The root is test-scoped, so the
 // intentionally corrupt ticket state is removed by t.TempDir cleanup.
 func TestControllerPreparedAdmissionSurfacesReleaseFailure(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	// A real gate rooted at a test-scoped temp dir, with capacity one.
 	root := t.TempDir()
 	gate, err := admission.Open(root, 1)
@@ -608,7 +608,7 @@ func TestControllerPreparedAdmissionSurfacesReleaseFailure(t *testing.T) {
 // verification gets a full execution timeout of its own, counted from after the
 // workers settled.
 func TestControllerPreparedAdmissionStartsFreshVerificationClock(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	gate, err := admission.Open(t.TempDir(), 1)
 	if err != nil {
 		t.Fatalf("open gate: %v", err)

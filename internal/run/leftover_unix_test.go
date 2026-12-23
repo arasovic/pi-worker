@@ -58,8 +58,8 @@ func startLeftoverHelperArgs(t *testing.T, argv0 string, env []string) *exec.Cmd
 func TestFindRunProcessesReportsOnlyTheMarkedProcess(t *testing.T) {
 	id := "leftover-test-" + strconv.Itoa(os.Getpid())
 	since := time.Now()
-	first := startLeftoverHelper(t, RunMarkerEnv+"="+id)
-	startLeftoverHelper(t, RunMarkerEnv+"="+id+"x")
+	first := startLeftoverHelper(t, runMarkerEnv+"="+id)
+	startLeftoverHelper(t, runMarkerEnv+"="+id+"x")
 	startLeftoverHelper(t, "")
 
 	var found []LeftoverProcess
@@ -81,7 +81,7 @@ func TestFindRunProcessesReportsOnlyTheMarkedProcess(t *testing.T) {
 func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
 	id := "leftover-skip-" + strconv.Itoa(os.Getpid())
 	since := time.Now()
-	startLeftoverHelper(t, RunMarkerEnv+"="+id)
+	startLeftoverHelper(t, runMarkerEnv+"="+id)
 
 	deadline := time.Now().Add(5 * time.Second)
 	found := false
@@ -117,10 +117,10 @@ func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
 // first environment entry, so a mis-parse hides it.
 func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
 	id := "leftover-argv0-" + strconv.Itoa(os.Getpid())
-	marker := RunMarkerEnv + "=" + id
+	marker := runMarkerEnv + "=" + id
 	env := []string{marker}
 	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, RunMarkerEnv+"=") {
+		if strings.HasPrefix(entry, runMarkerEnv+"=") {
 			continue
 		}
 		env = append(env, entry)

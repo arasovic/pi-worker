@@ -18,7 +18,7 @@ import (
 func TestControllerSetsRunMarkerBeforeWorkersStart(t *testing.T) {
 	var seen string
 	worker := &funcWorker{fn: func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
-		seen = os.Getenv(RunMarkerEnv)
+		seen = os.Getenv(runMarkerEnv)
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusCompleted}
 	}}
 	accepted := admitted(t, 1)

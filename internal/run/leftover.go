@@ -10,9 +10,9 @@ import (
 	"github.com/shirou/gopsutil/v4/process"
 )
 
-// RunMarkerEnv is set in pi-worker's own environment before any worker starts.
+// runMarkerEnv is set in pi-worker's own environment before any worker starts.
 // A process that still carries it after the run belongs to the run.
-const RunMarkerEnv = "PI_WORKER_RUN"
+const runMarkerEnv = "PI_WORKER_RUN"
 
 // LeftoverProcess is such a process. It is reported and never ended. Name is the
 // program file's base name, never its arguments.
@@ -35,7 +35,7 @@ func leftoverName(exe string, exeErr error, name string, nameErr error) string {
 
 // hasRunMarker matches the whole entry, so a longer run id does not count.
 func hasRunMarker(env []string, runID string) bool {
-	want := RunMarkerEnv + "=" + runID
+	want := runMarkerEnv + "=" + runID
 	for _, entry := range env {
 		if entry == want {
 			return true

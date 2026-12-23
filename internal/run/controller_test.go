@@ -260,7 +260,7 @@ func validRequest(prompts ...string) Request {
 // that no task waits for another.
 func admitted(t *testing.T, tasks int) Admission {
 	t.Helper()
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	if tasks == 0 {
 		return Admission{}
 	}
@@ -916,7 +916,7 @@ func TestControllerLabelsDebugLinesWithWorkerIdentity(t *testing.T) {
 // b.txt and overwrites a.txt, which only A declared.
 func runSettledInterferenceScenario(t *testing.T, bOverwriteA []byte) (Result, string, []byte) {
 	t.Helper()
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	dir := newGitRepo(t)
 	origA := []byte("original A\n")
 	origB := []byte("original B\n")
@@ -1197,7 +1197,7 @@ func (f *funcWorker) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerRes
 // execution budget, ordered accepted <= started <= finished per worker. The
 // worker process never supplies these facts; the controller records them.
 func TestControllerReportsWorkerTimeline(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
+	t.Setenv(runMarkerEnv, "")
 	gate, err := admission.Open(t.TempDir(), MaxTasks)
 	if errors.Is(err, admission.ErrUnsupported) {
 		t.Skipf("admission is unsupported on this platform: %v", err)

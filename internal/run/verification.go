@@ -39,15 +39,15 @@ type Verifier interface {
 	Verify(ctx context.Context, dir string, argv []string) (Verification, error)
 }
 
-// DefaultVerifier executes commands directly with os/exec: no shell and
+// defaultVerifier executes commands directly with os/exec: no shell and
 // no assembled command strings.
-type DefaultVerifier struct {
+type defaultVerifier struct {
 	waitDelay time.Duration // zero means defaultVerifyWaitDelay
 }
 
 // NewDefaultVerifier returns the os/exec-backed verifier.
 func NewDefaultVerifier() Verifier {
-	return &DefaultVerifier{}
+	return &defaultVerifier{}
 }
 
 // Verify runs argv in dir, without a shell, and collects stdout and stderr in
@@ -55,7 +55,7 @@ func NewDefaultVerifier() Verifier {
 // it runs, wrapped so that the caller can tell an interrupted run from a failing
 // check. A long failing output is shortened and written whole to a
 // pi-worker-verify-*.log file, which is left to the OS to clean up.
-func (v *DefaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
+func (v *defaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
 	if len(argv) == 0 {
 		return Verification{}, fmt.Errorf("verification command is empty")
 	}
