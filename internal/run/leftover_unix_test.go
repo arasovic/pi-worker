@@ -5,6 +5,7 @@ package run
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,7 +61,8 @@ func waitFor(t *testing.T, what string, done func() bool) {
 }
 
 func TestFindRunProcesses(t *testing.T) {
-	id := "leftover-" + t.Name()
+	// Unique, so that a second run of this test on the machine is not found.
+	id := fmt.Sprintf("leftover-%s-%d", t.Name(), os.Getpid())
 	since := time.Now()
 	marked := startHelper(t, os.Args[0], runMarkerEnv+"="+id)
 	startHelper(t, os.Args[0], runMarkerEnv+"="+id+"x")
