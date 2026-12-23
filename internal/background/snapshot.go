@@ -48,10 +48,6 @@ const (
 	WorkerError       WorkerState = "error"
 )
 
-// queueDuration is the fixed budget between acceptance and the moment a
-// worker may begin executing a task.
-const queueDuration = 15 * time.Minute
-
 // ProcessIdentity is the creator-supervised process observed at launch.
 type ProcessIdentity struct {
 	PID        int   `json:"pid"`
@@ -335,7 +331,7 @@ func (s Snapshot) Validate() error {
 					}
 					for _, pA := range pathsA {
 						for _, pB := range pathsB {
-							if !pathsOverlap(pA, pB) {
+							if !run.PathsOverlap(filepath.Clean(pA), filepath.Clean(pB)) {
 								continue
 							}
 							if overlaps == maxOverlapErrors {
@@ -393,7 +389,7 @@ func validateWorker(w WorkerSnapshot, snapAccepted, snapUpdated time.Time) []str
 	if w.AcceptedAt.Location() != time.UTC {
 		errs = append(errs, fmt.Sprintf("worker[%d]: acceptedAt must be in UTC", w.WorkerID))
 	}
-	deadline := snapAccepted.Add(queueDuration)
+	deadline := snapAccepted.Add(run.QueueBudget)
 	if !w.QueueDeadline.Equal(deadline) {
 		errs = append(errs, fmt.Sprintf("worker[%d]: queueDeadline must be acceptedAt + 15m", w.WorkerID))
 	}
@@ -526,16 +522,15 @@ func validateTaskProjection(t run.TaskProjection, workerID int) []string {
 		}
 	}
 
-	// Prompt: valid UTF-8 and <= promptCap bytes.
+	// Prompt: valid UTF-8 and <= run.PromptCap bytes.
 	if !utf8.ValidString(t.Prompt) {
 		errs = append(errs, fmt.Sprintf("worker[%d]: prompt is not valid UTF-8", workerID))
 	}
-	const maxPromptBytes = 4096
-	if len(t.Prompt) > maxPromptBytes {
-		errs = append(errs, fmt.Sprintf("worker[%d]: prompt exceeds %d bytes (%d)", workerID, maxPromptBytes, len(t.Prompt)))
+	if len(t.Prompt) > run.PromptCap {
+		errs = append(errs, fmt.Sprintf("worker[%d]: prompt exceeds %d bytes (%d)", workerID, run.PromptCap, len(t.Prompt)))
 	}
 	// promptTruncated should not permit over-limit bytes.
-	if t.PromptTruncated && len(t.Prompt) > maxPromptBytes {
+	if t.PromptTruncated && len(t.Prompt) > run.PromptCap {
 		errs = append(errs, fmt.Sprintf("worker[%d]: truncated prompt still exceeds limit", workerID))
 	}
 
@@ -615,28 +610,6 @@ func hasDotDot(p string) bool {
 	return false
 }
 
-// pathsOverlap reports whether a and b overlap as path sets on
-// a path-segment boundary. "src/a" and "src/ab" are non-overlapping,
-// but "src/a" overlaps with "src/a/b" or "src/a/file.txt".
-func pathsOverlap(a, b string) bool {
-	segsA := strings.Split(filepath.Clean(a), "/")
-	segsB := strings.Split(filepath.Clean(b), "/")
-	minLen := len(segsA)
-	if len(segsB) < minLen {
-		minLen = len(segsB)
-	}
-	for i := 0; i < minLen; i++ {
-		if segsA[i] != segsB[i] {
-			return false
-		}
-	}
-	if len(segsA) == len(segsB) {
-		return true // identical paths
-	}
-	// One is a strict ancestor prefix at segment boundary.
-	return true
-}
-
 // NewSnapshot builds an accepted, non-terminal Snapshot ready for
 // serialization and transport.
 func NewSnapshot(
@@ -685,7 +658,7 @@ func NewSnapshot(
 	}
 
 	projected := run.ProjectTasks(tasks)
-	deadline := acceptedAt.Add(queueDuration)
+	deadline := acceptedAt.Add(run.QueueBudget)
 
 	workers := make([]WorkerSnapshot, len(projected))
 	for i, proj := range projected {

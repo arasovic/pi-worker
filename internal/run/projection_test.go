@@ -11,12 +11,12 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// TestProjectExact4096Bytes asserts a prompt at exactly promptCap bytes
+// TestProjectExact4096Bytes asserts a prompt at exactly PromptCap bytes
 // lands verbatim on the projection with truncated false.
 func TestProjectExact4096Bytes(t *testing.T) {
-	prompt := strings.Repeat("A", promptCap)
-	if len(prompt) != promptCap {
-		t.Fatalf("prompt length = %d, want %d", len(prompt), promptCap)
+	prompt := strings.Repeat("A", PromptCap)
+	if len(prompt) != PromptCap {
+		t.Fatalf("prompt length = %d, want %d", len(prompt), PromptCap)
 	}
 	tasks := []Task{{Prompt: prompt, Model: "acme/m-1"}}
 	out := ProjectTasks(tasks)
@@ -32,13 +32,13 @@ func TestProjectExact4096Bytes(t *testing.T) {
 	}
 }
 
-// TestProjectOverLimitASCII asserts a prompt longer than promptCap is
-// cut to promptCap bytes, marked truncated, and the original content
-// bytes never appear past position promptCap in the marshaled JSON.
+// TestProjectOverLimitASCII asserts a prompt longer than PromptCap is
+// cut to PromptCap bytes, marked truncated, and the original content
+// bytes never appear past position PromptCap in the marshaled JSON.
 func TestProjectOverLimitASCII(t *testing.T) {
 	// Use two distinct byte sequences so a contains-check on the
 	// whole JSON cannot confuse the truncated prefix with the tail.
-	head := strings.Repeat("X", promptCap)
+	head := strings.Repeat("X", PromptCap)
 	tail := strings.Repeat("Y", 100)
 	prompt := head + tail
 	tasks := []Task{{Prompt: prompt, Model: "acme/m-1"}}
@@ -47,8 +47,8 @@ func TestProjectOverLimitASCII(t *testing.T) {
 		t.Fatalf("output length = %d, want 1", len(out))
 	}
 	got := out[0]
-	if len(got.Prompt) != promptCap {
-		t.Fatalf("prompt length = %d, want %d", len(got.Prompt), promptCap)
+	if len(got.Prompt) != PromptCap {
+		t.Fatalf("prompt length = %d, want %d", len(got.Prompt), PromptCap)
 	}
 	if got.Prompt != head {
 		t.Fatalf("projected prompt lost its prefix")
@@ -56,7 +56,7 @@ func TestProjectOverLimitASCII(t *testing.T) {
 	if !got.PromptTruncated {
 		t.Fatal("promptTruncated should be true for over-limit input")
 	}
-	// The projection carries only the first promptCap bytes of the
+	// The projection carries only the first PromptCap bytes of the
 	// original; the tail of Y's must not appear in the JSON at all.
 	blob, err := json.Marshal(out)
 	if err != nil {
@@ -68,9 +68,9 @@ func TestProjectOverLimitASCII(t *testing.T) {
 }
 
 // TestProjectUTF8CutThroughMultiByte asserts that when a prompt longer
-// than promptCap cuts through a multi-byte UTF-8 character, trailing
+// than PromptCap cuts through a multi-byte UTF-8 character, trailing
 // incomplete bytes are dropped so the result is valid UTF-8 and its
-// length stays at most promptCap.
+// length stays at most PromptCap.
 func TestProjectUTF8CutThroughMultiByte(t *testing.T) {
 	// \U0001D11E is 4 bytes in UTF-8. 1250 repetitions = 5000 bytes.
 	prompt := strings.Repeat("\U0001D11E", 1250)
@@ -83,8 +83,8 @@ func TestProjectUTF8CutThroughMultiByte(t *testing.T) {
 		t.Fatalf("output length = %d, want 1", len(out))
 	}
 	got := out[0]
-	if len(got.Prompt) > promptCap {
-		t.Fatalf("prompt length = %d, want at most %d", len(got.Prompt), promptCap)
+	if len(got.Prompt) > PromptCap {
+		t.Fatalf("prompt length = %d, want at most %d", len(got.Prompt), PromptCap)
 	}
 	if !utf8.ValidString(got.Prompt) {
 		t.Fatalf("recorded prompt is not valid UTF-8")

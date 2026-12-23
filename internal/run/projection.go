@@ -11,11 +11,10 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// promptCap is the largest prompt the start line records verbatim, in
-// bytes. A longer prompt is cut to this many bytes and marked truncated
-// in the record; the run itself is unaffected — the worker always
-// receives the full prompt. The cap bounds the record, not the run.
-const promptCap = 4096
+// PromptCap is the largest prompt a run record keeps, in bytes. A longer
+// prompt is cut and marked truncated there. The worker always receives the
+// full prompt.
+const PromptCap = 4096
 
 // TaskProjection is one task's read-only slice through the run log. It
 // carries model, thinking level, and the bounded prompt projection persisted for the run,
@@ -64,11 +63,11 @@ func ProjectTasks(tasks []Task) []TaskProjection {
 	return projected
 }
 
-// capPrompt bounds a recorded prompt to promptCap bytes and reports whether it
+// capPrompt bounds a recorded prompt to PromptCap bytes and reports whether it
 // cut anything.
 func capPrompt(prompt string) (string, bool) {
-	if len(prompt) <= promptCap {
+	if len(prompt) <= PromptCap {
 		return prompt, false
 	}
-	return pi.TruncateUTF8(prompt, promptCap), true
+	return pi.TruncateUTF8(prompt, PromptCap), true
 }

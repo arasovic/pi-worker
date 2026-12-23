@@ -85,7 +85,7 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 		if w.State != WorkerQueued {
 			t.Errorf("worker[%d].state = %q; want %q", i, w.State, WorkerQueued)
 		}
-		expectedDeadline := fixtureTime.Add(queueDuration)
+		expectedDeadline := fixtureTime.Add(run.QueueBudget)
 		if w.QueueDeadline != expectedDeadline {
 			t.Errorf("worker[%d].queueDeadline = %v; want %v", i, w.QueueDeadline, expectedDeadline)
 		}

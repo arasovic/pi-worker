@@ -23,8 +23,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// queueTimeout is the fixed per-task queue budget.
-const queueTimeout = 15 * time.Minute
+// QueueBudget is how long after acceptance a task may wait for its queue
+// ticket.
+const QueueBudget = 15 * time.Minute
 
 // MaxTasks is the absolute cap on accepted tasks per run.
 const MaxTasks = 3
@@ -451,7 +452,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 			// Admission path: wait for the queue ticket, then run under
 			// an execution-timeout context that outlives the lease so the
 			// lease is always released after the worker settles.
-			queueCtx, queueCancel := c.queueContext(ctx, index+1, c.acceptedAt.Add(queueTimeout))
+			queueCtx, queueCancel := c.queueContext(ctx, index+1, c.acceptedAt.Add(QueueBudget))
 			lease, waitErr := tickets[index].Wait(queueCtx)
 			queueCancel()
 			if waitErr != nil {
@@ -809,7 +810,7 @@ func ValidateWrites(tasks []Task) error {
 		for j := i + 1; j < len(normalized); j++ {
 			for _, a := range normalized[i] {
 				for _, b := range normalized[j] {
-					if pathsOverlap(a, b) {
+					if PathsOverlap(a, b) {
 						return fmt.Errorf("task %d and task %d declare overlapping write paths %q and %q", i+1, j+1, a, b)
 					}
 				}
@@ -840,11 +841,11 @@ func validateWritePath(value string) (string, error) {
 	return clean, nil
 }
 
-// pathsOverlap reports whether two cleaned workspace-relative paths
+// PathsOverlap reports whether two cleaned workspace-relative paths
 // overlap: equal, or one is a path prefix of the other on a segment
 // boundary. Comparison uses segment splitting, so "src/a" and "src/ab"
 // do not overlap while "src/a" and "src/a/b.go" do.
-func pathsOverlap(a, b string) bool {
+func PathsOverlap(a, b string) bool {
 	if a == b {
 		return true
 	}

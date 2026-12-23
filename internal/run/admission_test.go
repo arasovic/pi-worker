@@ -100,7 +100,7 @@ func TestControllerPreparedAdmissionStartsExecutionClockAfterLease(t *testing.T)
 	// Step 7: receive the queue deadline and assert exact equality.
 	select {
 	case got := <-queueDeadlineCh:
-		want := acceptedAt.Add(queueTimeout)
+		want := acceptedAt.Add(QueueBudget)
 		if got != want {
 			t.Fatalf("queue deadline = %v, want %v", got, want)
 		}
