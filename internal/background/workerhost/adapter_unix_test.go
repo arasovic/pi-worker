@@ -459,15 +459,9 @@ func TestWorkerHostAdapterCancelDuringBlockedSendIsBounded(t *testing.T) {
 	bgtest.WaitProcessGone(t, stuckPID)
 }
 
-// TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal runs
-// a real spawned host that answers one request with one malformed frame
-// (an unknown kind) followed by one strictly valid completed terminal
-// result frame, then exits on its own. The malformed frame starts the
-// protocol-failure drain, and the later completed terminal must not
-// override it: the adapter returns the non-success protocol failure
-// after the host's own cleanup, with the exact child reaped (no
-// force-kill, no leaks). Before the fix the completed terminal frame
-// overrode the protocol failure and the adapter reported success.
+// TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal runs a host
+// that sends a malformed frame and then a completed result. The adapter must
+// report the protocol failure, without killing the host.
 func TestWorkerHostAdapterProtocolFailureNotOverriddenByLaterTerminal(t *testing.T) {
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()

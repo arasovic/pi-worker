@@ -11,14 +11,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// TestWorkerHostAdapterRunsProductionRoleBinary runs one task through
-// the adapter with the built production binary as its role executable and
-// the built fake Pi helper as the Pi executable, and requires the
-// terminal result. No test-only child mode is in play: the spawned child
-// reaches the real worker-host exchange only through the dispatch the
-// users' own binary carries, so this is the one place where the child
-// half is proven against the binary that ships rather than against the
-// test binary.
+// TestWorkerHostAdapterRunsProductionRoleBinary runs one task with the shipped
+// binary as role executable and the fake Pi. It is the one test of the child
+// side in the binary users get.
 func TestWorkerHostAdapterRunsProductionRoleBinary(t *testing.T) {
 	fdsBefore := bgtest.CountFDs()
 	gosBefore := runtime.NumGoroutine()

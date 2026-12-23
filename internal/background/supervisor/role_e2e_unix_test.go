@@ -21,15 +21,9 @@ import (
 // binaries' worth of process startup plus one full worker round trip.
 const e2eTerminalDeadline = 90 * time.Second
 
-// TestSupervisorRoleRunsAcceptedRunEndToEnd is the one test that proves the
-// whole background path against the binary that ships: the parent hands one
-// accepted run to a fresh process of the production binary, that process
-// dispatches the supervisor role on its own, runs the task through the
-// production private worker host against the fake Pi, and writes the
-// terminal snapshot after the parent has already returned. Nothing here is
-// injected — no test-only child mode, no seam worker — so a break anywhere
-// between the role dispatch, the run controller and the terminal snapshot
-// shows up as a run that never reaches terminal.
+// TestSupervisorRoleRunsAcceptedRunEndToEnd runs one accepted run with the
+// shipped binary and the fake Pi, with nothing injected, and requires a
+// terminal snapshot after the parent has returned.
 func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath("end-to-end answer"))
 

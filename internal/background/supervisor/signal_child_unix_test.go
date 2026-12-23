@@ -12,17 +12,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// runSupervisorDispatchSignalChild is the opt-in TestMain child mode that
-// proves a SIGTERM delivered during the supervisor start exchange does not
-// kill the child. It replaces server.receive with a seam that
-// SIGTERMs this very process, sleeps 200ms so the signal is certainly
-// delivered while the exchange is still in flight, and then returns an
-// unaccepted result with no preparation. Serve must reach
-// its ordinary rejection exit instead of dying by the signal's default
-// disposition. The function never returns: it exits with the dispatch
-// code. TestMain enters this mode before opening any wrapper for the
-// inherited role descriptors, because the production dispatch opens its own
-// wrappers for those same fds.
+// runSupervisorDispatchSignalChild is the TestMain mode behind
+// supervisorDispatchSignalChildEnv. It runs before TestMain wraps the role
+// descriptors, because Serve opens them itself. It does not return.
 func runSupervisorDispatchSignalChild() {
 	server := newServer(os.Stderr)
 	server.receive = func(*roleproc.Child) (startResult, error) {

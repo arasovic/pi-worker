@@ -28,16 +28,10 @@ import (
 // five seconds is generous headroom that still fails fast on a regression.
 const startExchangeTimeout = 5 * time.Second
 
-// startExchangeFixture is one real-pipe supervisor start exchange viewed
-// from the starter side. pipes carries the child-side transport ends that
-// receiveStart takes ownership of — the request reader on fd 3
-// and the response writer on fd 4; there is no ownership reader (fd 5)
-// because the supervisor role never receives one. requestWriter and
-// responseReader are the parent-side ends of the same two pipes and are
-// exactly the handles a starter holds across the handshake: the exchange
-// must never touch them, and the starter closes its request writer only
-// after the reply arrives. Later exchange tests reuse this fixture; Cleanup
-// closes every end the exchange has not already closed.
+// startExchangeFixture is one start exchange over real pipes, seen from the
+// starter. pipes holds the child's ends, which receiveStart owns.
+// requestWriter and responseReader are the starter's ends, which the exchange
+// must not touch.
 type startExchangeFixture struct {
 	pipes          *roleproc.Child
 	requestWriter  *os.File // starter -> child request pipe write end
@@ -332,15 +326,10 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	}
 }
 
-// TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly
-// verifies the ordering contract of an accepted exchange and the bounded
-// projection. The reply frame is read to completion before the child
-// handshake is awaited: because the frame is written only after the
-// accepted Snapshot and admission tickets are durable, both artifacts must
-// already be observable at that moment. The reply and the persisted
-// Snapshot then carry only the bounded prompt projection and data
-// metadata, never the full prompt or the raw data bytes, while the decoded
-// result request still carries the full material.
+// TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly requires
+// that snapshot and tickets exist once the reply can be read, and that both
+// carry only the bounded prompt and data metadata while the child's request
+// keeps the full input.
 func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *testing.T) {
 	fx := newStartExchangeFixture(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)

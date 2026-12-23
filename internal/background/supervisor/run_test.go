@@ -390,16 +390,10 @@ func waitForRunningSnapshot(t *testing.T, store *snapshot.Store, runID string) s
 	}
 }
 
-// TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess drives a two-task
-// accepted run whose first worker reports the launch of a real child process
-// and whose second worker is never seen launching, and reads the snapshot the
-// observer wrote while both were still in flight: the run is running and
-// non-terminal, worker 1 carries its own observed process rather than the
-// supervisor's identity, and worker 1's launch left worker 2 untouched.
-//
-// The observed launch names the child, not this test process: the snapshot's
-// supervisor identity is the test process itself, so a recorded launch could
-// only be told apart from that identity by a genuinely different process.
+// TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess reads the snapshot
+// while both workers are in flight and only the first has reported a launch.
+// Worker 1 must carry that child's identity, which differs from the
+// supervisor's, and worker 2 must be untouched.
 func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)

@@ -35,14 +35,8 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 {
 		switch os.Args[1] {
 		case string(roleproc.Supervisor):
-			// The dispatch-signal mode runs the production
-			// Serve with the exchange replaced by a
-			// seam that SIGTERMs this child's own process and then
-			// rejects the start with no preparation. It must run before
-			// this branch opens its own wrappers for the role
-			// descriptors, because the production dispatch opens them
-			// itself and a second live wrapper over the same fds would
-			// race the first wrapper's close. It never returns.
+			// This mode comes first: Serve opens the role descriptors itself, and a second
+			// wrapper over them would race its close. It does not return.
 			if os.Getenv(supervisorDispatchSignalChildEnv) != "" {
 				runSupervisorDispatchSignalChild()
 			}
@@ -59,26 +53,14 @@ func TestMain(m *testing.M) {
 				os.Exit(96)
 			}
 
-			// The opt-in flow-test driver mode turns this supervisor
-			// child into the test stand-in for the future production
-			// supervisor dispatch slice: after the real child-side
-			// supervisor start exchange it consumes its own prepared
-			// admission ticket and runs one real worker-host execution.
-			// The environment variables are set by the flow test that
-			// spawns the child. Unset or empty keeps the echo behavior
-			// every earlier role-process test relies on.
+			// The flow test's mode: after the real exchange the child takes its own
+			// admission ticket and runs one real worker host.
 			if outcomePath := os.Getenv(supervisorDriverOutcomeEnv); outcomePath != "" {
 				runSupervisorWorkerDriver(pipes, outcomePath, os.Getenv(supervisorDriverHoldEnv))
 			}
 
-			// The starter-side supervisor start handoff tests set
-			// supervisorHandoffChildEnv, switching this child out of the
-			// echo loop into the real child-side supervisor start
-			// exchange. The variable's value is a Go duration: how long an
-			// accepted child keeps running after the exchange before
-			// exiting, so the tests can observe the detached supervisor as
-			// a live process. Unset or empty keeps the echo behavior every
-			// earlier role-process test relies on.
+			// The handoff tests' mode runs the real start exchange. The value of
+			// supervisorHandoffChildEnv is how long an accepted child stays alive.
 			if hold := os.Getenv(supervisorHandoffChildEnv); hold != "" {
 				result, err := receiveStart(pipes)
 				if err != nil {
@@ -141,15 +123,9 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// supervisorHandoffChildAcceptedSnapshot reads exactly one bounded request
-// frame from the child request pipe, strictly decodes it, and durably
-// prepares the accepted Snapshot for it exactly as receiveStart
-// does: the same preparation function, the same store and admission gate,
-// and the same gate owner identity, which is the exact PID of this child
-// process. Both damaged-reply child modes start from this genuine durable
-// acceptance, so the replies they put on the wire are strictly valid and
-// fully bound to the request and to the exact child PID except for the
-// deliberate wire damage each mode applies.
+// supervisorHandoffChildAcceptedSnapshot reads the request and prepares the run
+// as receiveStart does, so that the damaged replies differ from a real one only
+// in the intended damage.
 func supervisorHandoffChildAcceptedSnapshot(pipes *roleproc.Child) (snapshot.Snapshot, error) {
 	payload, err := roleproc.ReadFrame(pipes.Request, roleproc.FrameLimit)
 	if err != nil {
@@ -166,14 +142,8 @@ func supervisorHandoffChildAcceptedSnapshot(pipes *roleproc.Child) (snapshot.Sna
 	return prep.snapshot, nil
 }
 
-// holdSupervisorHandoffChild keeps a damaged-reply test child alive for
-// the bounded hold duration carried by envVar, then exits 0. The hold is
-// the child's own bound: long enough that the starter's failure Close —
-// which runs right after the damaged reply is consumed — always kills and
-// reaps a still-live child in a passing run, short enough that a child
-// orphaned by a hard-killed test binary still terminates on its own. An
-// unparsable hold is reported and exits 89, matching the exchange-mode
-// child's hold parse failure.
+// holdSupervisorHandoffChild keeps a test child alive for hold and exits 0, so
+// that the starter has a live child to kill and an orphan still ends.
 func holdSupervisorHandoffChild(envVar, hold string) {
 	holdDuration, perr := time.ParseDuration(hold)
 	if perr != nil {
@@ -184,17 +154,8 @@ func holdSupervisorHandoffChild(envVar, hold string) {
 	os.Exit(0)
 }
 
-// runSupervisorHandoffBindMismatchChild is the opt-in bind-mismatch
-// test-child mode for the starter-side bind-failure handoff test. After
-// reading the one request it durably accepts it exactly as the production
-// exchange would, then answers with one complete strictly valid accepted
-// reply for the same request and the exact child PID in which exactly one
-// Snapshot-represented field — Workspace — is deliberately set to
-// supervisorHandoffTamperedWorkspace. The starter's strict decode must
-// succeed and its bind must fail on that single field. This function never
-// returns: after the complete reply is on the wire and both child
-// transport ends are closed, the child stays alive for the bounded hold,
-// so the starter's bind-failure Close kills and reaps a still-live child.
+// runSupervisorHandoffBindMismatchChild accepts the run, replies with a
+// tampered workspace and holds. It does not return.
 func runSupervisorHandoffBindMismatchChild(pipes *roleproc.Child, envVar, hold string) {
 	snap, err := supervisorHandoffChildAcceptedSnapshot(pipes)
 	if err != nil {
@@ -217,17 +178,8 @@ func runSupervisorHandoffBindMismatchChild(pipes *roleproc.Child, envVar, hold s
 	holdSupervisorHandoffChild(envVar, hold)
 }
 
-// runSupervisorHandoffPartialFrameChild is the opt-in partial-frame
-// test-child mode for the starter-side read-failure handoff test. After
-// reading the one request it durably accepts it exactly as the production
-// exchange would, but then puts a damaged frame on the wire: a valid
-// length prefix announcing the full accepted reply, followed by only the
-// leading half of the reply payload, with the response writer closed so
-// the starter reads EOF in the middle of the announced payload — a
-// partial-frame read failure, never a decode failure. This function never
-// returns: after the partial frame and the child transport ends are
-// closed, the child stays alive for the bounded hold, so the starter's
-// read-failure Close kills and reaps a still-live child.
+// runSupervisorHandoffPartialFrameChild accepts the run, sends a length prefix
+// and half of the reply, closes the pipe and holds. It does not return.
 func runSupervisorHandoffPartialFrameChild(pipes *roleproc.Child, envVar, hold string) {
 	snap, err := supervisorHandoffChildAcceptedSnapshot(pipes)
 	if err != nil {

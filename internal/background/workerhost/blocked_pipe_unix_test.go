@@ -67,18 +67,10 @@ func startRawHost(t *testing.T) (cmd *exec.Cmd, request, ownership *os.File) {
 	return cmd, requestWriter, ownershipWriter
 }
 
-// TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace is
-// the real-subprocess regression for the child transport cleanup
-// contract: a spawned host runs through ExtraFiles ->
-// roleproc.OpenChild -> serve while the parent leaves the
-// response reader open and unread, and the run's terminal result is
-// larger than the pipe capacity (but far below the frame limit), so the
-// terminal write blocks. The parent closes only ownership — never
-// draining the response pipe, never killing — and the host must exit on
-// its own within its child-side write grace, configured through the
-// child's TestMain mode rather than the parent's package global. With
-// blocking inherited descriptors whose deadlines are unsupported, the
-// blocked write pinned the host until the parent's fallback kill.
+// TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace requires
+// that a host whose result does not fit the unread pipe exits within its write
+// grace once ownership closes. This needs non-blocking inherited descriptors,
+// because blocking ones take no deadline.
 func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testing.T) {
 	t.Setenv(serveEnv, "1")
 	// The child parses this in TestMain and shortens its own write
@@ -154,17 +146,9 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 	}
 }
 
-// TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits is the
-// real-subprocess regression for the request read: a spawned host runs
-// through ExtraFiles -> roleproc.OpenChild -> serve, the
-// parent sends a frame length prefix announcing a payload far larger
-// than the bytes actually sent, and leaves the request writer open, so
-// the host's request read can never complete on its own. Closing only
-// ownership must cancel the exchange and expire the host's request-read
-// deadline: the pending read returns, the host answers one terminal
-// frame and exits on its own — and no Pi is ever launched. With a
-// blocking inherited request descriptor, owner loss could not interrupt
-// the partial read and pinned the host until a parent kill.
+// TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits requires that
+// closing ownership ends a request read that can never complete: the host
+// answers once, exits and launches no Pi.
 func TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits(t *testing.T) {
 	logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")

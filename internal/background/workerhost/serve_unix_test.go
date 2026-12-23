@@ -377,15 +377,9 @@ func TestWorkerHostChildOwnershipLostBeforeRequestAnswers(t *testing.T) {
 }
 
 // TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup breaks the
-// response transport only after the run is established, then closes
-// ownership: the handler must cancel the run, clean Pi up, and return
-// the transport error instead of pinning cleanup on the broken channel.
-// The barrier is deterministic — the process-start and the run's one
-// activity notification are read on the intact transport, the recorded
-// pid file matches the notified identity, and the process is alive while
-// ownership is still open, so nothing can kill Pi and no further frame
-// can be pending before the transport is broken. No assertion ever races
-// a Pi that may die before it records its own pid.
+// response pipe after the run has started, then closes ownership. The host must
+// still clean up Pi and return the write error. Both progress frames are read
+// first, so no other frame can be pending.
 func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 	pidPath := filepath.Join(t.TempDir(), "fakepi.pid")
 	bgtest.UseFakePi(t, bgtest.StuckPath())

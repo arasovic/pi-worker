@@ -135,15 +135,10 @@ func TestSupervisorStartExchangePrepareNilWithErrorRejectsCleanly(t *testing.T) 
 	}
 }
 
-// TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly
-// injects a prepare stub that returns a real durable preparation together
-// with an error, with the rollback able to complete on its first attempt.
-// The exchange must roll the preparation back exactly once — before the
-// rejection frame — and reject cleanly: the reason on the wire is exactly
-// the injected failure with no cleanup noise, the returned error is nil
-// with accepted=false and no preserved preparation, and every durable
-// artifact (Snapshot, tickets) is already gone by the time the rejection
-// frame is complete.
+// TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly requires
+// that a preparation returned with an error is rolled back once, before the
+// rejection is sent. The rejection then carries only the injected failure and
+// nothing durable is left.
 func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testing.T) {
 	fx := newStartExchangeFixture(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
@@ -215,15 +210,9 @@ func TestSupervisorStartExchangePrepareErrorRollsBackThenRejectsCleanly(t *testi
 }
 
 // TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparation
-// injects a prepare stub that returns a real durable preparation together
-// with an error, while an extra entry in the run directory forces the
-// Snapshot removal inside rollback to fail. The handshake must attempt the
-// rollback exactly once — never looping or retrying — and still send the
-// rejection: accepted stays false, the rejected reply carries the joined
-// history, the returned error preserves the injected cause next to the one
-// removal failure, and the preparation itself is preserved on the result
-// so the caller owns the unfinished cleanup. Once the obstacle is removed,
-// that preserved preparation rolls back to completion.
+// makes the rollback fail with an extra file in the run directory. It must be
+// tried once, the start rejected, and the preparation left on the result so the
+// caller can finish.
 func TestSupervisorStartExchangePrepareErrorRollbackIncompletePreservesPreparation(t *testing.T) {
 	fx := newStartExchangeFixture(t)
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)

@@ -32,17 +32,9 @@ func waitMutexHeld(t *testing.T, mu *sync.Mutex, what string) {
 	t.Fatalf("%s was never held: the blocking call was not entered within the deadline", what)
 }
 
-// TestRoleProcessCloseKillFailureUnblocksIO proves that Close survives a
-// Kill that fails. Close kills the child first so a Send blocked writing
-// to a non-reading child releases sendMu before CloseRequest needs it,
-// and a Receive blocked reading releases receiveMu before closeResponses
-// needs it. That ordering depends on the kill succeeding: if the kill
-// fails, the child stays alive, both I/O goroutines stay blocked holding
-// their mutexes, and the current Close walks straight into CloseRequest
-// and deadlocks forever on sendMu. The stuck child fixture (which reads
-// nothing and lives forever) plus a per-instance failing kill seam make
-// that failure deterministic; this test fails while the deadlock exists
-// and must pass once Close tolerates a failed kill.
+// TestRoleProcessCloseKillFailureUnblocksIO requires that Close returns when
+// the kill fails. The child then lives on and a blocked Send and Receive hold
+// their mutexes, which an orderly close would wait for.
 func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 	// The stuck child mode ignores its request pipe, its response pipe,
 	// and its ownership pipe, and lives forever, so closing the ownership
@@ -139,17 +131,9 @@ func TestRoleProcessCloseKillFailureUnblocksIO(t *testing.T) {
 	// reaping here would be wrong. Cleanup SIGKILLs and reaps it.
 }
 
-// TestRoleProcessKillAfterDetachReturnsReleasedError proves that Kill on
-// a handle released by Detach is not mistaken for the already-done case:
-// Process.Kill on a released handle reports a released process, which is
-// neither nil nor os.ErrProcessDone, so Kill must return that error
-// wrapped and must not call Wait — the wait lifecycle is still open and
-// the released child cannot be reaped through this handle. The child here
-// is the supervisor echo child, which exits on request-pipe EOF, so the
-// short-lived child itself is irrelevant: every assertion is about the
-// parent's handle state after Release. Cleanup kills and reaps the exact
-// recorded PID with raw syscalls, because the released Go handle makes
-// p.Wait() both forbidden and useless.
+// TestRoleProcessKillAfterDetachReturnsReleasedError requires that Kill on a
+// detached handle reports it, instead of taking it for a finished process and
+// waiting. The released handle cannot reap, so cleanup uses raw system calls.
 func TestRoleProcessKillAfterDetachReturnsReleasedError(t *testing.T) {
 	p, err := Start(testExe(t), Supervisor)
 	if err != nil {

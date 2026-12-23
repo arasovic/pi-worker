@@ -23,40 +23,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// supervisorHandoffChildEnv is the environment variable that switches a
-// spawned role-process test child from its echo loop into the real
-// child-side supervisor start exchange (receiveStart). The
-// value is a Go duration: how long an accepted child keeps running after
-// the exchange before exiting, so accepted-handoff tests can observe the
-// detached supervisor as a live process. Unset or empty keeps the echo
-// behavior every earlier role-process test relies on; TestMain reads this
-// variable.
+// supervisorHandoffChildEnv makes a role child run the real start exchange. Its
+// value is how long an accepted child stays alive afterwards.
 const supervisorHandoffChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_EXCHANGE"
 
-// supervisorHandoffBindMismatchChildEnv is the environment variable that
-// switches a spawned role-process test child out of its echo loop into
-// the opt-in bind-mismatch mode: after durably accepting the one start
-// request, the child answers with one complete strictly valid accepted
-// Snapshot for the same request and the exact child PID in which exactly
-// one Snapshot-represented field (workspace) is deliberately mismatched,
-// then stays alive. The value is a Go duration bounding how long the
-// child keeps running after its reply, so the starter's bind-failure
-// Close kills and reaps a still-live child while the mode stays bounded
-// even when the starter never closes it. Unset or empty keeps the echo
-// behavior; TestMain reads this variable.
+// supervisorHandoffBindMismatchChildEnv makes a role child accept the run and
+// then reply with a valid snapshot whose workspace is wrong. Its value is how
+// long the child stays alive.
 const supervisorHandoffBindMismatchChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_BIND_MISMATCH"
 
-// supervisorHandoffPartialFrameChildEnv is the environment variable that
-// switches a spawned role-process test child out of its echo loop into
-// the opt-in partial-frame mode: after durably accepting the one start
-// request, the child writes a valid frame length announcing the full
-// accepted reply, follows it with only part of the reply payload, closes
-// its response writer to produce EOF, and stays alive. The value is a Go
-// duration bounding how long the child keeps running after its damaged
-// frame, so the starter's read-failure Close kills and reaps a still-live
-// child while the mode stays bounded even when the starter never closes
-// it. Unset or empty keeps the echo behavior; TestMain reads this
-// variable.
+// supervisorHandoffPartialFrameChildEnv makes a role child accept the run, send
+// half of the reply frame and close the pipe. Its value is how long the child
+// stays alive.
 const supervisorHandoffPartialFrameChildEnv = "PI_WORKER_BACKGROUND_TEST_SUPERVISOR_HANDOFF_PARTIAL_FRAME"
 
 // handoffResult is what a handshake returned, with the nil snapshot spelled out.
@@ -289,15 +267,10 @@ func failCloseRequest(start startFunc) startFunc {
 	return failChild(start, failingChild{closeRequestErr: err, detachErr: err})
 }
 
-// TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor runs one full
-// accepted handoff against a real spawned supervisor child and proves:
-// the reply is bound to the request and to the exact child PID; the
-// accepted Snapshot and the admission tickets were already durable when
-// the handoff returned; no payload appears in argv, environment, or
-// stdio; the process handle was released and both parent pipe ends are
-// closed; the exact child PID remains alive after the handoff and then
-// exits voluntarily with code 0 (never killed); and no goroutine or file
-// descriptor is left behind.
+// TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor runs one accepted
+// handoff with a real child. The reply must match the request and the child's
+// pid, the child must be detached and exit by itself, nothing of the request
+// may reach argv, environment or stdio, and nothing may leak.
 func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	exe := testExe(t)
@@ -492,21 +465,9 @@ func TestStartSupervisorHandoffMalformedReplyClosesChild(t *testing.T) {
 	requireNoHandoffLeak(t, fdsBefore, gosBefore)
 }
 
-// TestStartSupervisorHandoffBindMismatchClosesChild runs the handoff
-// against the opt-in bind-mismatch test child: after reading the one
-// request the child durably accepts it exactly as the production exchange
-// would, then answers with one complete strictly valid accepted Snapshot
-// for the same request and the exact child PID in which exactly one
-// Snapshot-represented field — workspace — is deliberately mismatched,
-// and stays alive. The strict decode must succeed and the bind must fail
-// on exactly that single field: the handoff reports accepted=false with
-// an error naming the bind mismatch, closes and reaps the still-live
-// child, and rolls the never-accepted snapshot back so no durable run is
-// left behind; the admission tickets stay on disk because their owner is
-// the reaped child and Gate.Reconcile reaps them. The child mode is
-// bounded: its hold expires on its own, and the capture cleanup kills and
-// reaps an orphaned child after a bounded wait even when an assertion
-// fails.
+// TestStartSupervisorHandoffBindMismatchClosesChild requires that a reply that
+// does not match the request fails the start: the child is killed and reaped and
+// the snapshot removed. The tickets stay until the gate reaps their dead owner.
 func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	t.Setenv(supervisorHandoffBindMismatchChildEnv, "30s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
@@ -579,20 +540,9 @@ func TestStartSupervisorHandoffBindMismatchClosesChild(t *testing.T) {
 	requireNoHandoffLeak(t, fdsBefore, gosBefore)
 }
 
-// TestStartSupervisorHandoffPartialFrameClosesChild runs the handoff
-// against the opt-in partial-frame test child: after durably accepting
-// the one request, the child writes a valid frame length announcing the
-// full accepted reply, follows it with only the leading half of the reply
-// payload, and closes its response writer so the starter reads EOF in the
-// middle of the announced payload. The reply read must fail as a
-// partial-frame read — never a decode — and the handoff reports
-// accepted=false with an error naming the partial read, closes and reaps
-// the still-live child, and rolls the never-accepted snapshot back so no
-// durable run is left behind; the admission tickets stay on disk because
-// their owner is the reaped child and Gate.Reconcile reaps them. The child
-// mode is bounded: its hold expires on its own, and the capture cleanup
-// kills and reaps an orphaned child after a bounded wait even when an
-// assertion fails.
+// TestStartSupervisorHandoffPartialFrameClosesChild requires that a reply cut
+// off inside the frame fails as a read error: the child is killed and reaped and
+// the snapshot removed. The tickets stay until the gate reaps their dead owner.
 func TestStartSupervisorHandoffPartialFrameClosesChild(t *testing.T) {
 	t.Setenv(supervisorHandoffPartialFrameChildEnv, "30s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)

@@ -15,14 +15,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
-// TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches fires
-// the handshake cancellation at the before-decode linearization point:
-// the child's complete accepted reply frame has arrived, but strict
-// decoding has not begun. Acceptance wins — the handoff reports
-// accepted=true, keeps the accepted snapshot and its run directory, and
-// never kills the child. The child writes its reply only after its
-// acceptance is durable, so the durable artifacts prove the cancellation
-// landed exactly in that window rather than earlier.
+// TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches cancels once
+// the whole accepted reply has arrived and before it is decoded. Acceptance
+// must win and the child must not be killed.
 func TestStartSupervisorHandoffCancelBeforeDecodeAcceptsAndDetaches(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "1s")
 	req, backgroundRoot, admissionRoot := exchangeStartRequest(t)
@@ -160,15 +155,8 @@ func TestStartSupervisorHandoffCancelAfterBindAcceptsAndDetaches(t *testing.T) {
 }
 
 // TestStartSupervisorHandoffCancellationRaceNeverKillsAcceptedSupervisor
-// sweeps cancellation timings across the whole handshake — before spawn,
-// during the send, during the child's durable preparation, around reply
-// delivery, and long after the handshake would have finished — and checks
-// the invariant by outcome: an accepted trial carries a snapshot bound to
-// the exact child PID and that child exits voluntarily (the cancellation
-// never raced Detach into killing it), while a canceled trial reports the
-// cancellation and leaves the child reaped. Every trial uses fresh state
-// roots; the durable artifacts of killed accepted children stay inside
-// their temporary roots, which the test framework removes.
+// cancels at many points of the handshake. An accepted trial must leave a child
+// that exits by itself. A cancelled one must leave the child reaped.
 func TestStartSupervisorHandoffCancellationRaceNeverKillsAcceptedSupervisor(t *testing.T) {
 	t.Setenv(supervisorHandoffChildEnv, "250ms")
 	exe := testExe(t)

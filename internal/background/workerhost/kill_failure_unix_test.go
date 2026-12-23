@@ -105,17 +105,9 @@ func requireUnkilledHostResult(t *testing.T, result pi.WorkerResult) {
 	}
 }
 
-// TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty mirrors
-// TestWorkerHostAdapterBoundedFallbackKillReportsUncertainty with the
-// fallback kill failing: a stuck host ignores ownership EOF, the drain
-// timer fires at the shortened cleanup bound, and the kill the adapter
-// performs cannot remove the host. The host is then still alive and still
-// holds its response writer open, so the in-flight Receive can only be
-// released by the parent closing its own read end: Run must return within
-// the bound and report that the host could not be killed and may still be
-// running instead of claiming a completed force-kill. Before the fix this
-// branch drained the in-flight receive unconditionally and blocked on a
-// pipe the live host never writes, until the test deadline.
+// TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty requires that Run
+// returns when a draining host cannot be killed. Only closing this side of the
+// pipe releases the pending Receive.
 func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
 	a.cleanupBound = 400 * time.Millisecond
@@ -155,17 +147,10 @@ func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 	}
 }
 
-// TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty runs a host
-// that closes its response writer and then lives forever, so the adapter's
-// first Receive returns EOF at once and execute takes the receive-error
-// path into reap with the child still alive: the cleanup bound
-// expires and the fallback kill fails. reap must report the host
-// as unkilled immediately instead of waiting for an exit only the still
-// running child can produce, so Run returns within the bound and states
-// that the host could not be killed and may still be running. The context
-// is deliberately never cancelled here — a pre-cancelled context would
-// race the phase-1 select between ctx.Done and the completed send, and the
-// drain-timer branch above already covers cancellation.
+// TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty runs a host that
+// closes its response pipe and lives on. When the kill fails, reap must not
+// wait for an exit, and the result says the host may still be running. The
+// context is never cancelled, so that the receive path is the one taken.
 func TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty(t *testing.T) {
 	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
 	a.cleanupBound = 400 * time.Millisecond

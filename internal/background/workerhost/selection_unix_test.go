@@ -14,14 +14,9 @@ import (
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
-// TestWorkerHostChildExecutesSelectedWorkspaceModelThinking runs one
-// handler exchange whose request selects a real workspace, an explicit
-// model, an explicit thinking level, and worker identity 3: the fake Pi
-// must run in exactly that workspace (its recorded cwd), answer the
-// selected model catalog, apply the selected thinking level, and the
-// terminal result must carry the request's model and thinking metadata.
-// Nothing of the request — prompt, model, thinking, or workspace — may
-// appear in the Pi process argv.
+// TestWorkerHostChildExecutesSelectedWorkspaceModelThinking requires that Pi
+// runs in the requested workspace with the requested model and thinking level,
+// and that none of the request shows in its argv.
 func TestWorkerHostChildExecutesSelectedWorkspaceModelThinking(t *testing.T) {
 	cfg := bgtest.HappyPath("selected answer")
 	cfg.TriggerSequences = map[string][][]script.Step{
