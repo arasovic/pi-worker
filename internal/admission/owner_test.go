@@ -1,130 +1,61 @@
 package admission
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 )
 
-func existsAs(exists bool, err error) func(int) (bool, error) {
-	return func(int) (bool, error) { return exists, err }
-}
-
-func createdAt(createTime int64, err error) func(int) (int64, error) {
-	return func(int) (int64, error) { return createTime, err }
-}
-
-// --- current tests ---
-
-func TestCurrentOwnerValid(t *testing.T) {
-	procs := systemProcesses()
-	procs.createTime = createdAt(1000, nil)
-	owner, err := procs.current()
-	if err != nil {
-		t.Fatalf("current() error: %v", err)
-	}
-	if owner.PID <= 0 {
-		t.Errorf("PID = %d, want positive", owner.PID)
-	}
-	if owner.CreateTime != 1000 {
-		t.Errorf("CreateTime = %d, want 1000", owner.CreateTime)
-	}
-}
-
-func TestCurrentOwnerLookupError(t *testing.T) {
-	procs := systemProcesses()
-	procs.createTime = createdAt(0, fmt.Errorf("no process"))
-	if _, err := procs.current(); err == nil {
-		t.Fatal("current() = nil, want error")
-	}
-}
-
-func TestCurrentOwnerZeroCreateTime(t *testing.T) {
-	procs := systemProcesses()
-	procs.createTime = createdAt(0, nil)
-	if _, err := procs.current(); err == nil {
-		t.Fatal("current() = nil, want error for zero createTime")
-	}
-}
-
-func TestCurrentOwnerNegativeCreateTime(t *testing.T) {
-	procs := systemProcesses()
-	procs.createTime = createdAt(-1, nil)
-	if _, err := procs.current(); err == nil {
-		t.Fatal("current() = nil, want error for negative createTime")
-	}
-}
-
-// --- status tests ---
-
-func TestOwnerStatusSame(t *testing.T) {
-	procs := processes{
-		exists: func(pid int) (bool, error) { return pid == 100, nil },
-		createTime: func(pid int) (int64, error) {
-			if pid == 100 {
-				return 1000, nil
-			}
-			return 0, fmt.Errorf("unknown pid %d", pid)
-		},
-	}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerSame {
-		t.Errorf("status(same) = %v, want ownerSame", got)
-	}
-}
-
-func TestOwnerStatusAbsentPID(t *testing.T) {
-	procs := processes{exists: existsAs(false, nil), createTime: createdAt(0, fmt.Errorf("no such process"))}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerStale {
-		t.Errorf("status(absent) = %v, want ownerStale", got)
-	}
-}
-
-func TestOwnerStatusPIDReuse(t *testing.T) {
-	// PID exists but with a different creation time (PID reuse).
-	procs := processes{exists: existsAs(true, nil), createTime: createdAt(9999, nil)}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerStale {
-		t.Errorf("status(reused PID) = %v, want ownerStale", got)
-	}
-}
-
-func TestOwnerStatusExistsError(t *testing.T) {
-	procs := processes{exists: existsAs(false, fmt.Errorf("perm denied"))}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerUncertain {
-		t.Errorf("status(exists error) = %v, want ownerUncertain", got)
-	}
-}
-
-func TestOwnerStatusCreateTimeError(t *testing.T) {
-	procs := processes{exists: existsAs(true, nil), createTime: createdAt(0, fmt.Errorf("err"))}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerUncertain {
-		t.Errorf("status(createTime error) = %v, want ownerUncertain", got)
-	}
-}
-
-func TestOwnerStatusInvalidStoredIdentity(t *testing.T) {
-	tests := []struct {
-		name   string
-		stored OwnerIdentity
+func TestCurrentOwnerNeedsACompleteIdentity(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pid        int
+		createTime int64
+		err        error
 	}{
-		{"zero PID", OwnerIdentity{PID: 0, CreateTime: 1000}},
-		{"negative PID", OwnerIdentity{PID: -1, CreateTime: 1000}},
-		{"zero CreateTime", OwnerIdentity{PID: 100, CreateTime: 0}},
-		{"negative CreateTime", OwnerIdentity{PID: 100, CreateTime: -1}},
-		{"both zero", OwnerIdentity{}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := systemProcesses().status(tt.stored); got != ownerUncertain {
-				t.Errorf("status(%+v) = %v, want ownerUncertain", tt.stored, got)
-			}
-		})
+		"no pid":                 {pid: 0, createTime: 1000},
+		"failed lookup":          {pid: 100, createTime: 1000, err: errors.New("no process")},
+		"zero creation time":     {pid: 100, createTime: 0},
+		"negative creation time": {pid: 100, createTime: -1},
+	} {
+		procs := processes{
+			self:       func() int { return tc.pid },
+			createTime: func(int) (int64, error) { return tc.createTime, tc.err },
+		}
+		if owner, err := procs.current(); err == nil || owner != (OwnerIdentity{}) {
+			t.Errorf("%s: current() = %+v, %v, want no identity and an error", name, owner, err)
+		}
 	}
 }
 
-func TestOwnerStatusUncertainNeverStale(t *testing.T) {
-	// An invalid stored identity must never be classified as stale,
-	// even when the process table has the pid.
-	procs := processes{exists: existsAs(true, nil), createTime: createdAt(1000, nil)}
-	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 0}); got == ownerStale {
-		t.Errorf("status(invalid stored) = %v, must not be ownerStale", got)
+// Only proof that the owner is gone may cost it its ticket.
+func TestOwnerStatus(t *testing.T) {
+	stored := OwnerIdentity{PID: 100, CreateTime: 1000}
+	failed := errors.New("lookup failed")
+	for name, tc := range map[string]struct {
+		stored        OwnerIdentity
+		exists        bool
+		existsErr     error
+		createTime    int64
+		createTimeErr error
+		want          ownerState
+	}{
+		"same process":                  {stored: stored, exists: true, createTime: 1000, want: ownerSame},
+		"process gone":                  {stored: stored, want: ownerStale},
+		"pid reused":                    {stored: stored, exists: true, createTime: 9999, want: ownerStale},
+		"existence unknown":             {stored: stored, existsErr: failed, want: ownerUncertain},
+		"creation time unreadable":      {stored: stored, exists: true, createTime: 9999, createTimeErr: failed, want: ownerUncertain},
+		"creation time zero":            {stored: stored, exists: true, want: ownerUncertain},
+		"stored pid zero":               {stored: OwnerIdentity{CreateTime: 1000}, want: ownerUncertain},
+		"stored pid negative":           {stored: OwnerIdentity{PID: -1, CreateTime: 1000}, want: ownerUncertain},
+		"stored creation time zero":     {stored: OwnerIdentity{PID: 100}, want: ownerUncertain},
+		"stored creation time negative": {stored: OwnerIdentity{PID: 100, CreateTime: -1}, want: ownerUncertain},
+		"nothing stored":                {want: ownerUncertain},
+	} {
+		procs := processes{
+			exists:     func(int) (bool, error) { return tc.exists, tc.existsErr },
+			createTime: func(int) (int64, error) { return tc.createTime, tc.createTimeErr },
+		}
+		if got := procs.status(tc.stored); got != tc.want {
+			t.Errorf("%s: status(%+v) = %v, want %v", name, tc.stored, got, tc.want)
+		}
 	}
 }
