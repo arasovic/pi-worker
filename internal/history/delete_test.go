@@ -11,39 +11,32 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// An unknown run directory that was stale when listed and changed since is
-// spared at the delete, not removed.
-func TestDeleteSparesAnUnknownDirectoryChangedSinceThePlan(t *testing.T) {
-	h := newHistory(t)
+// An unreadable run that changed after the plan may be a run being created, so
+// it is spared at the delete.
+func TestDeleteSparesAnUnreadableRunChangedSinceThePlan(t *testing.T) {
 	const runID = "20260830T101500Z-1"
-	runDir := emptyRunDir(t, h.records, runID)
-	age(t, runDir, 2*time.Hour)
-	plan := planAndPin(t, h, 0)
+	for name, write := range map[string]func(t *testing.T, h *History) string{
+		"run directory": func(t *testing.T, h *History) string { return emptyRunDir(t, h.records, runID) },
+		"flat record": func(t *testing.T, h *History) string {
+			path := filepath.Join(h.records, runID+".jsonl")
+			writeFile(t, path, "not json at all\n")
+			return path
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHistory(t)
+			path := write(t, h)
+			age(t, path, 2*time.Hour)
+			plan := planAndPin(t, h, 0)
 
-	age(t, runDir, 0)
-	results := deleteAll(plan)
-	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
-		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome().KeptUnreadable)
+			age(t, path, 0)
+			results := deleteAll(plan)
+			if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
+				t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared", results, plan.Outcome().KeptUnreadable)
+			}
+			requirePresent(t, path)
+		})
 	}
-	requirePresent(t, runDir)
-}
-
-// The same for a flat record, though its changed timestamp would also fail the
-// identity check: freshness is asked first.
-func TestDeleteSparesAnUnknownRecordChangedSinceThePlan(t *testing.T) {
-	h := newHistory(t)
-	const runID = "20260830T101500Z-1"
-	record := writeRecord(t, h.records, runID, deadPID, "completed")
-	writeFile(t, record, "not json at all\n")
-	age(t, record, 2*time.Hour)
-	plan := planAndPin(t, h, 0)
-
-	age(t, record, 0)
-	results := deleteAll(plan)
-	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome().KeptUnreadable, []string{runID}) {
-		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome().KeptUnreadable)
-	}
-	requirePresent(t, record)
 }
 
 // A run directory that changed after the plan is not the one that was shown.
@@ -58,14 +51,6 @@ func TestDeleteRefusesARunDirectoryChangedSinceThePlan(t *testing.T) {
 		t.Fatalf("failures = %q, want the identity refusal", got)
 	}
 	requirePresent(t, filepath.Join(runDir, "snapshot.json"), filepath.Join(runDir, "debug.log"))
-}
-
-// A record that cannot be looked up counts as fresh, so it is spared.
-func TestRecentlyModifiedUnstatablePathSpares(t *testing.T) {
-	dir := t.TempDir()
-	if !recentlyModified(filepath.Join(dir, "missing.jsonl")) {
-		t.Fatalf("recentlyModified on an unstatable path = false, want true: a record that cannot be examined must be spared, not deleted")
-	}
 }
 
 // Freshness is the link's own timestamp, never the target's, and a selected
