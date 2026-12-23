@@ -2,13 +2,61 @@ package snapshot
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
+
+// A result too large to store loses its answer texts and says so. A completed
+// run then counts as failed, and an earlier failure keeps its outcome.
+func TestWithoutAnswers(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  contracts.RunStatus
+		second  pi.Status
+		state   RunState
+		outcome contracts.Outcome
+	}{
+		{"completed", contracts.RunCompleted, pi.StatusCompleted, RunFailed, contracts.OutcomeInternalError},
+		{"partial", contracts.RunPartial, pi.StatusFailed, RunPartial, contracts.OutcomePartial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := run.Result{Status: tc.status, Workers: []pi.WorkerResult{
+				{Model: "fake/model", Status: pi.StatusCompleted, Explanation: "long answer"},
+				{Model: "fake/model", Status: tc.second, PartialExplanation: "long part"},
+			}}
+			done, err := newSnapshot(t, fixtureTask("a"), fixtureTask("b")).
+				Finished(Ending{Result: result, At: fixtureTime.Add(time.Second)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := done.WithoutAnswers(&TooLargeError{Size: 40 << 20})
+			if err := got.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if got.State != tc.state || *got.Outcome != tc.outcome || got.Result.Outcome != tc.outcome ||
+				!strings.HasPrefix(got.Error, "result too large to store (41943040 bytes") {
+				t.Errorf("state = %q, outcome = %q, error = %q", got.State, *got.Outcome, got.Error)
+			}
+			for i, w := range got.Workers {
+				for _, r := range []pi.WorkerResult{*w.Result, got.Result.Workers[i]} {
+					if r.Explanation != "" || r.PartialExplanation != "" {
+						t.Errorf("worker %d kept %q %q", i+1, r.Explanation, r.PartialExplanation)
+					}
+				}
+			}
+			// The caller's result keeps its texts.
+			if done.Workers[0].Result.Explanation != "long answer" || done.Result.Workers[0].Explanation != "long answer" {
+				t.Errorf("the input snapshot changed: %+v", done.Result.Workers[0])
+			}
+		})
+	}
+}
 
 // A run with no usable controller result still carries the fields the JSON
 // document promises: changes always, and writes when the request declared them.
