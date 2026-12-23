@@ -155,11 +155,12 @@ func (a *app) saveDefaultModel(ctx context.Context, path string, opts configOpti
 	if code != exitOK {
 		return code
 	}
-	// A catalog answer that arrives as ctx ends changes nothing.
+	known := pi.CatalogContains(models, opts.model)
+	// Nothing is saved once ctx ended, whatever the catalog said.
 	if err := ctx.Err(); err != nil {
 		return a.reportCatalogError(ctx, err)
 	}
-	if !pi.CatalogContains(models, opts.model) {
+	if !known {
 		fmt.Fprintf(a.stderr, "pi-worker: model %q is not in the available catalog; no fallback attempted\n", opts.model)
 		return exitNotReady
 	}
