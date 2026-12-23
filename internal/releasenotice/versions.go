@@ -95,12 +95,3 @@ func parseSelections(stdout string) map[string]moduleSelection {
 	}
 	return selected
 }
-
-// selectedVersion returns the resolved version of module.
-func selectedVersion(versions map[string]string, module string) (string, error) {
-	version, ok := versions[module]
-	if !ok || version == "" {
-		return "", fmt.Errorf("%w: module %s", errNoSelectedVersion, module)
-	}
-	return version, nil
-}

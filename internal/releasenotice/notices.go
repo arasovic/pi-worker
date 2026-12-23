@@ -51,11 +51,7 @@ func render(moduleCache string, run goCommand) ([]byte, error) {
 	}
 	var sections []string
 	for _, dep := range inventory {
-		version, err := selectedVersion(versions, dep.Module)
-		if err != nil {
-			return nil, err
-		}
-		section, err := renderSection(moduleCache, version, dep)
+		section, err := renderSection(moduleCache, versions[dep.Module], dep)
 		if err != nil {
 			return nil, err
 		}
