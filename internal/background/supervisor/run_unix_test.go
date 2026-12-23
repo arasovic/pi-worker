@@ -218,7 +218,7 @@ func TestRunWithReportsAnUnstoredRunningSnapshot(t *testing.T) {
 // because nobody else can finish it.
 func TestSettleStoresAFailedRunWithoutAUsableResult(t *testing.T) {
 	stored := acceptedRun(t, nil)
-	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot)
+	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot, snapshot.IdentifyProcess)
 	live.processStarted(1, os.Getpid())
 	err := live.settle(snapshot.Ending{At: time.Now().UTC()}, nil)
 	if err == nil || !strings.Contains(err.Error(), "build terminal snapshot") {
@@ -236,7 +236,7 @@ func TestSettleStoresAFailedRunWithoutAUsableResult(t *testing.T) {
 // What workers report is stored while they are still running.
 func TestLiveRunStoresWhatWorkersReport(t *testing.T) {
 	stored := acceptedRun(t, nil)
-	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot)
+	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot, snapshot.IdentifyProcess)
 	load := func() snapshot.Snapshot {
 		t.Helper()
 		snap, err := stored.preparation.store.Load(stored.request.RunID)

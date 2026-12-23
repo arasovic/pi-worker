@@ -22,8 +22,11 @@ func Serve(stderr io.Writer) int {
 type server struct {
 	stderr   io.Writer
 	receive  func(*roleproc.Child) (startResult, error)
-	identify func(pid int) (snapshot.ProcessIdentity, error)
+	identify identifyFunc
 }
+
+// identifyFunc reads the identity of a live process.
+type identifyFunc func(pid int) (snapshot.ProcessIdentity, error)
 
 func newServer(stderr io.Writer) *server {
 	return &server{stderr: stderr, receive: receiveStart, identify: snapshot.IdentifyProcess}

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
-	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
 // waitPollInterval is how often Wait reads the snapshot.
@@ -40,9 +39,6 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 	found, err := m.locate("wait", runID)
 	if err != nil {
 		return snapshot.Snapshot{}, err
-	}
-	if _, err := runlog.ParseRunID(runID); err != nil {
-		return snapshot.Snapshot{}, fmt.Errorf("wait (%s): %w", runID, err)
 	}
 	for {
 		// The read comes before any look at ctx: a stored outcome, or a run

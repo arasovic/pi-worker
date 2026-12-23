@@ -18,7 +18,7 @@ import (
 // successful Replace, so it always matches the file.
 type liveRun struct {
 	store    *snapshot.Store
-	identify func(pid int) (snapshot.ProcessIdentity, error)
+	identify identifyFunc
 
 	mu           sync.Mutex
 	durable      snapshot.Snapshot
@@ -27,8 +27,8 @@ type liveRun struct {
 	unstored     []error                 // running snapshots that were not stored
 }
 
-func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot) *liveRun {
-	return &liveRun{store: store, identify: snapshot.IdentifyProcess, durable: accepted, launched: make(map[int]snapshot.Launch)}
+func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot, identify identifyFunc) *liveRun {
+	return &liveRun{store: store, identify: identify, durable: accepted, launched: make(map[int]snapshot.Launch)}
 }
 
 // processStarted records a launch and stores the worker as running. It is a

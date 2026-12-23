@@ -34,12 +34,8 @@ func (s *server) runAccepted(ctx context.Context, executable string, result star
 // outcome is stored. The tickets pass to the run controller, so nothing here
 // cancels them.
 func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResult) error {
-	if !result.accepted || result.preparation == nil {
-		return fmt.Errorf("run accepted run (%s): start result is not accepted", result.request.RunID)
-	}
 	req, prep := result.request, result.preparation
-	live := newLiveRun(prep.store, prep.snapshot)
-	live.identify = s.identify
+	live := newLiveRun(prep.store, prep.snapshot, s.identify)
 	record := startRunRecord(req)
 	outcome, runErr := runTasks(ctx, worker, result, live, record)
 
