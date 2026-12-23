@@ -66,7 +66,8 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	if tasks.settleErr != nil {
 		return Result{}, errors.Join(fmt.Errorf("controller: %w", tasks.settleErr), tasks.admissionErr)
 	}
-	if err := baseline.Compare(); err != nil {
+	compared, err := baseline.Compare()
+	if err != nil {
 		return Result{}, fmt.Errorf("controller: %w", err)
 	}
 
@@ -77,7 +78,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 		Status:        aggregateStatus(ctx, tasks.workers),
 		Workers:       tasks.workers,
 	}
-	report := baseline.Report()
+	report := compared.Report()
 	result.Git, result.Changes, result.Writes = report.Git, report.Changes, report.Writes
 	if err := c.verify(ctx, req, &result); err != nil {
 		return result, fmt.Errorf("verification: %w", err)

@@ -88,10 +88,11 @@ func measure(t *testing.T, ctx context.Context, dir string, claims [][]string, t
 			t.Fatalf("settle: %v", err)
 		}
 	}
-	if err := baseline.Compare(); err != nil {
+	compared, err := baseline.Compare()
+	if err != nil {
 		t.Fatalf("compare: %v", err)
 	}
-	return baseline.Report()
+	return compared.Report()
 }
 
 func runWithChanges(t *testing.T, work edit, dir string) Report {

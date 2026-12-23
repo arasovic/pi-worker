@@ -1,7 +1,7 @@
 // Package gitchange measures what a run did to a git workspace. Capture
 // records the workspace before any worker starts, Settle records what one
-// finished task left behind, and Report compares the present workspace with
-// both.
+// finished task left behind, Compare finds what moved after that, and Report
+// states the whole change.
 //
 // A workspace that cannot be measured is reported with a stated reason. Every
 // git command in this package is read-only.
@@ -38,14 +38,18 @@ type Baseline struct {
 	workspace string // dir in git's own letter case
 	trust     *trustInputs
 	dirty     map[string]fileStamp // paths already dirty before the run
-
-	strays []string // paths that moved after their task settled
 }
 
 // taskClaim is what one task declared it writes and what it left there.
 type taskClaim struct {
 	paths   []string
 	settled map[string]fileStamp // set by Settle, see watching
+}
+
+// Comparison is a Baseline whose tasks have all finished.
+type Comparison struct {
+	baseline *Baseline
+	strays   []string // paths that moved after their task settled
 }
 
 // Report is what the run did to the workspace.
@@ -126,22 +130,23 @@ func (b *Baseline) Settle(task int) error {
 	return nil
 }
 
-// Compare notes every claimed path that moved after its task settled. Call it
-// once, after the last task finished and before Report.
-func (b *Baseline) Compare() error {
+// Compare finds every claimed path that moved after its task settled. Call it
+// after the last task finished.
+func (b *Baseline) Compare() (*Comparison, error) {
+	c := &Comparison{baseline: b}
 	if !b.watching() {
-		return nil
+		return c, nil
 	}
 	stamps, err := b.stampNow()
 	if err != nil {
-		return fmt.Errorf("final snapshot: %w", err)
+		return nil, fmt.Errorf("final snapshot: %w", err)
 	}
 	// A task that never started has no settled stamps, so every dirty path
 	// it claimed counts as moved.
 	for i, task := range b.tasks {
-		b.strays = append(b.strays, diffStamps(task.settled, b.claimedBy(i, stamps))...)
+		c.strays = append(c.strays, diffStamps(task.settled, b.claimedBy(i, stamps))...)
 	}
-	return nil
+	return c, nil
 }
 
 // claimedBy keeps the stamps of the paths that task declared it writes.
@@ -166,14 +171,15 @@ func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 
 // Report measures the workspace as it is now. It uses its own time limits,
 // because a run that was cancelled or timed out still has to be measured.
-func (b *Baseline) Report() Report {
+func (c *Comparison) Report() Report {
+	b := c.baseline
 	report := Report{Git: b.stateChange(), Changes: b.changes()}
 	if b.tasks != nil {
 		claims := make([][]string, len(b.tasks))
 		for i, task := range b.tasks {
 			claims[i] = task.paths
 		}
-		report.Writes = checkWrites(report.Changes, claims, b.workspace, b.strays)
+		report.Writes = checkWrites(report.Changes, claims, b.workspace, c.strays)
 	}
 	return report
 }
