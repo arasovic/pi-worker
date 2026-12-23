@@ -60,6 +60,9 @@ func fakeReleaser(t *testing.T, root string, answers map[string]answer) (release
 					t.Errorf("git environment holds %q", entry)
 				}
 			}
+			if !slices.ContainsFunc(cmd.Env, func(entry string) bool { return strings.HasPrefix(entry, "PATH=") }) {
+				t.Errorf("git environment lost PATH")
+			}
 			out, err := reply("git " + strings.Join(cmd.Args[3:], " "))
 			return []byte(out + "\n"), err
 		},
