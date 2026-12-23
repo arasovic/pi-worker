@@ -148,42 +148,42 @@ func missingReceipt(path string) skillinstall.Inspection {
 
 // withoutNulls fills what an inspection left unset, so that the JSON document
 // has no null and no empty state.
-func withoutNulls(i skillinstall.Inspection) skillinstall.Inspection {
-	i.VerifiedTargets = orEmpty(i.VerifiedTargets)
-	i.TrackedTargets = orEmpty(i.TrackedTargets)
-	i.AffectedTargets = orEmpty(i.AffectedTargets)
-	i.Recovery = orEmpty(i.Recovery)
-	if i.ExternalInspection.State == "" {
-		i.ExternalInspection.State = skillinstall.ExternalInspectionUnavailable
+func withoutNulls(inspection skillinstall.Inspection) skillinstall.Inspection {
+	inspection.VerifiedTargets = orEmpty(inspection.VerifiedTargets)
+	inspection.TrackedTargets = orEmpty(inspection.TrackedTargets)
+	inspection.AffectedTargets = orEmpty(inspection.AffectedTargets)
+	inspection.Recovery = orEmpty(inspection.Recovery)
+	if inspection.ExternalInspection.State == "" {
+		inspection.ExternalInspection.State = skillinstall.ExternalInspectionUnavailable
 	}
-	i.ExternalInspection.Targets = orEmpty(i.ExternalInspection.Targets)
-	return i
+	inspection.ExternalInspection.Targets = orEmpty(inspection.ExternalInspection.Targets)
+	return inspection
 }
 
-func printSkillStatus(w io.Writer, i skillinstall.Inspection) {
-	fmt.Fprintf(w, "status: %s\n", shownSkillValue(string(i.Status)))
-	if i.Status == skillinstall.StatusStale {
+func printSkillStatus(w io.Writer, inspection skillinstall.Inspection) {
+	fmt.Fprintf(w, "status: %s\n", shownSkillValue(string(inspection.Status)))
+	if inspection.Status == skillinstall.StatusStale {
 		fmt.Fprintf(w, "stale: installed by %s, running %s; recovery: %s\n",
-			shownSkillValue(i.InstallerVersion),
-			shownSkillValue(i.ProgramVersion),
+			shownSkillValue(inspection.InstallerVersion),
+			shownSkillValue(inspection.ProgramVersion),
 			shownSkillValue(skillinstall.SafeRecoveryCommand))
 	}
-	fmt.Fprintf(w, "receipt-path: %s\n", shownSkillValue(i.ReceiptPath))
-	printSkillList(w, "verified-targets:", i.VerifiedTargets)
-	if len(i.AffectedTargets) > 0 {
+	fmt.Fprintf(w, "receipt-path: %s\n", shownSkillValue(inspection.ReceiptPath))
+	printSkillList(w, "verified-targets:", inspection.VerifiedTargets)
+	if len(inspection.AffectedTargets) > 0 {
 		fmt.Fprintln(w, "affected-targets:")
-		for _, target := range i.AffectedTargets {
+		for _, target := range inspection.AffectedTargets {
 			fmt.Fprintf(w, "- %s (%s)\n", shownSkillValue(target.Path), shownSkillValue(string(target.State)))
 			for _, recovery := range target.Recovery {
 				fmt.Fprintf(w, "  - %s\n", shownSkillValue(recovery))
 			}
 		}
 	}
-	printSkillList(w, "recovery:", i.Recovery)
-	fmt.Fprintf(w, "external-inspection: %s\n", shownSkillValue(string(i.ExternalInspection.State)))
-	if len(i.ExternalInspection.Targets) > 0 {
+	printSkillList(w, "recovery:", inspection.Recovery)
+	fmt.Fprintf(w, "external-inspection: %s\n", shownSkillValue(string(inspection.ExternalInspection.State)))
+	if len(inspection.ExternalInspection.Targets) > 0 {
 		fmt.Fprintln(w, "external-targets:")
-		for _, target := range i.ExternalInspection.Targets {
+		for _, target := range inspection.ExternalInspection.Targets {
 			fmt.Fprintf(w, "- %s (%s)\n", shownSkillValue(target.Path), shownSkillValue(string(target.Identity)))
 		}
 	}

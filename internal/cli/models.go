@@ -40,11 +40,11 @@ func (a *app) listModels(ctx context.Context, opts inspectOptions) int {
 	if code != exitOK {
 		return code
 	}
-	slices.SortFunc(models, func(a, b pi.ModelProjection) int {
-		if a.Provider != b.Provider {
-			return strings.Compare(a.Provider, b.Provider)
+	slices.SortFunc(models, func(x, y pi.ModelProjection) int {
+		if x.Provider != y.Provider {
+			return strings.Compare(x.Provider, y.Provider)
 		}
-		return strings.Compare(a.ID, b.ID)
+		return strings.Compare(x.ID, y.ID)
 	})
 	// A selector is split at its first slash, so an entry whose provider has
 	// one cannot be named. Such entries are counted and left out.

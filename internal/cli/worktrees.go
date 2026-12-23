@@ -153,16 +153,15 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 		return exitUsage
 	}
 
-	confirmed := opts.yes
-	if !confirmed {
-		var err error
-		if confirmed, err = a.confirmRemoval(ctx, selected); err != nil {
+	if !opts.yes {
+		confirmed, err := a.confirmRemoval(ctx, selected)
+		if err != nil {
 			return a.reportCancelledRemoval()
 		}
-	}
-	if !confirmed {
-		fmt.Fprintln(a.stdout, "nothing removed")
-		return exitOK
+		if !confirmed {
+			fmt.Fprintln(a.stdout, "nothing removed")
+			return exitOK
+		}
 	}
 	if ctx.Err() != nil {
 		return a.reportCancelledRemoval()

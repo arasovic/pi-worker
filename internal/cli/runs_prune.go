@@ -46,7 +46,8 @@ func (a *app) pruneRuns(ctx context.Context, opts runsOptions) int {
 		return a.reportCancelledPrune(opts, plan.Outcome)
 	}
 	code = a.deletePlanned(ctx, opts, plan)
-	// A cancel during the final output is not reported: the work is done.
+	// The last look at ctx: a cancel that arrives while the result is printed
+	// is not reported, because the work is done.
 	if ctx.Err() != nil {
 		return a.reportCancelledPrune(opts, plan.Outcome)
 	}

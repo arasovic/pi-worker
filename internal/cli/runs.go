@@ -63,13 +63,15 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 	if len(args) == 0 {
 		return opts, errors.New("runs requires a subcommand")
 	}
+	takesID := false
 	switch args[0] {
-	case "list", "prune", "status", "wait", "cancel":
-		opts.command = args[0]
+	case "list", "prune":
+	case "status", "wait", "cancel":
+		takesID = true
 	default:
 		return opts, fmt.Errorf("unknown runs command %q", args[0])
 	}
-	takesID := opts.command == "status" || opts.command == "wait" || opts.command == "cancel"
+	opts.command = args[0]
 
 	var ids []string
 	s := scanArgs(args[1:])
@@ -103,18 +105,16 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 	if err := checkRunsFlags(opts.command, s.seen); err != nil {
 		return opts, err
 	}
-	if !takesID {
-		return opts, nil
-	}
-	switch len(ids) {
-	case 0:
+	switch {
+	case !takesID:
+	case len(ids) == 0:
 		return opts, fmt.Errorf("runs %s requires a run id", opts.command)
-	case 1:
-		opts.runID = ids[0]
-		return opts, nil
-	default:
+	case len(ids) > 1:
 		return opts, fmt.Errorf("runs %s takes one run id, got %d", opts.command, len(ids))
+	default:
+		opts.runID = ids[0]
 	}
+	return opts, nil
 }
 
 func parseKeep(s *argScanner) (int, error) {
