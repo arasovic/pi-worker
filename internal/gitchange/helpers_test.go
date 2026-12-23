@@ -2,12 +2,16 @@ package gitchange
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"go/version"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -35,9 +39,21 @@ func TestMain(m *testing.M) {
 	if err := buildTemplate(template); err != nil {
 		log.Fatal(err)
 	}
+	if forkCanHang() {
+		flag.Set("test.parallel", "1")
+	}
 	code := m.Run()
 	os.RemoveAll(home)
 	os.Exit(code)
+}
+
+// forkCanHang reports a build in which a child can hang between fork and exec
+// when tests start processes in parallel: -race on darwin before Go 1.26.5
+// (golang/go#79804).
+func forkCanHang() bool {
+	info, ok := debug.ReadBuildInfo()
+	return ok && runtime.GOOS == "darwin" && version.Compare(runtime.Version(), "go1.26.5") < 0 &&
+		slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
 }
 
 func buildTemplate(dir string) error {
