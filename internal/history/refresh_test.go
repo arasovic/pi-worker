@@ -10,8 +10,8 @@ import (
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
-// The tests in this file change the disk between Pin and Refresh, which is
-// where a person is answering the question.
+// These tests change the disk between Pin and Refresh, while a person is
+// answering the question.
 
 // The records directory is swapped for a link to a directory holding a file of
 // the same name. The plan no longer holds.
@@ -67,20 +67,6 @@ func TestDeleteStaysInThePinnedLegacyDirectory(t *testing.T) {
 	requirePresent(t, filepath.Join(h.legacy, runID, "snapshot.json"))
 }
 
-// swapForLink renames dir aside, links target in its place and returns where
-// dir went.
-func swapForLink(t *testing.T, dir, target string) string {
-	t.Helper()
-	aside := vacantPath(t)
-	if err := os.Rename(dir, aside); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, dir); err != nil {
-		t.Fatal(err)
-	}
-	return aside
-}
-
 func TestRefreshRejectsAChangedRecord(t *testing.T) {
 	replaceWithDirectory := func(t *testing.T, record string) {
 		remove(t, record)
@@ -95,6 +81,12 @@ func TestRefreshRejectsAChangedRecord(t *testing.T) {
 		{name: "replaced by a directory", change: replaceWithDirectory},
 		{name: "unreadable, replaced by a directory", unreadable: true, change: replaceWithDirectory},
 		{name: "vanished", change: remove},
+		{name: "replaced by a link", change: func(t *testing.T, record string) {
+			remove(t, record)
+			if err := os.Symlink(filepath.Join(t.TempDir(), "precious.jsonl"), record); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		{name: "unreadable, touched", unreadable: true, change: func(t *testing.T, record string) { age(t, record, 0) }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -111,21 +103,6 @@ func TestRefreshRejectsAChangedRecord(t *testing.T) {
 			requireRefresh(t, plan, false)
 		})
 	}
-}
-
-func TestRefreshRejectsARecordReplacedByALink(t *testing.T) {
-	h := newHistory(t)
-	record := writeRecord(t, h.records, "20260830T101500Z-1", deadPID, "completed")
-	target := filepath.Join(t.TempDir(), "precious.jsonl")
-	writeFile(t, target, "not a record\n")
-	plan := planAndPin(t, h, 0)
-
-	remove(t, record)
-	if err := os.Symlink(target, record); err != nil {
-		t.Fatal(err)
-	}
-	requireRefresh(t, plan, false)
-	requireContent(t, target, "not a record\n")
 }
 
 // A flat record that appears for a selected run directory changes what the run
@@ -160,11 +137,4 @@ func TestDeleteRefusesAFileThePlanNeverSaw(t *testing.T) {
 		t.Fatalf("results = %+v, want one", results)
 	}
 	requirePresent(t, record)
-}
-
-func remove(t *testing.T, path string) {
-	t.Helper()
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
 }

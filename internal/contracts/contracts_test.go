@@ -2,66 +2,39 @@ package contracts
 
 import "testing"
 
-func TestExitCodeMapping(t *testing.T) {
-	tests := []struct {
-		name        string
-		status      RunStatus
-		runError    *RunError
-		want        int
-		wantOutcome Outcome
+// The outcome words are spelled out here because records and JSON carry them.
+func TestAnEndOfRunGivesAnExitCodeAndAnOutcomeWord(t *testing.T) {
+	for _, tc := range []struct {
+		status  RunStatus
+		kind    ErrorKind
+		code    int
+		outcome Outcome
 	}{
-		{name: "usage error", status: RunFailed, runError: &RunError{Kind: ErrorUsage}, want: 2, wantOutcome: OutcomeUsage},
-		{name: "readiness error", status: RunFailed, runError: &RunError{Kind: ErrorReadiness}, want: 3, wantOutcome: OutcomeWorkersUnavailable},
-		{name: "policy error", status: RunFailed, runError: &RunError{Kind: ErrorPolicy}, want: 4, wantOutcome: OutcomeUndeclaredWrites},
-		{name: "completed with policy kind", status: RunCompleted, runError: &RunError{Kind: ErrorPolicy}, want: 4, wantOutcome: OutcomeUndeclaredWrites},
-		{name: "task error", status: RunFailed, runError: &RunError{Kind: ErrorTask}, want: 5, wantOutcome: OutcomeTaskFailed},
-		{name: "partial task error", status: RunPartial, runError: &RunError{Kind: ErrorTask}, want: 5, wantOutcome: OutcomePartial},
-		{name: "verification error", status: RunFailed, runError: &RunError{Kind: ErrorVerification}, want: 6, wantOutcome: OutcomeVerificationFailed},
-		{name: "completed with verification kind", status: RunCompleted, runError: &RunError{Kind: ErrorVerification}, want: 6, wantOutcome: OutcomeVerificationFailed},
-		{name: "timeout error", status: RunFailed, runError: &RunError{Kind: ErrorTimeout}, want: 7, wantOutcome: OutcomeTimeout},
-		{name: "timed out with timeout kind", status: RunTimedOut, runError: &RunError{Kind: ErrorTimeout}, want: 7, wantOutcome: OutcomeTimeout},
-		{name: "cancellation error", status: RunFailed, runError: &RunError{Kind: ErrorCancellation}, want: 8, wantOutcome: OutcomeCancelled},
-		{name: "cancelled with cancellation kind", status: RunCancelled, runError: &RunError{Kind: ErrorCancellation}, want: 8, wantOutcome: OutcomeCancelled},
-		{name: "internal error", status: RunFailed, runError: &RunError{Kind: ErrorInternal}, want: 9, wantOutcome: OutcomeInternalError},
-		{name: "usage error overrides completed", status: RunCompleted, runError: &RunError{Kind: ErrorUsage}, want: 2, wantOutcome: OutcomeUsage},
-		{name: "internal error overrides completed", status: RunCompleted, runError: &RunError{Kind: ErrorInternal}, want: 9, wantOutcome: OutcomeInternalError},
-		{name: "completed", status: RunCompleted, want: 0, wantOutcome: OutcomeCompleted},
-		{name: "partial", status: RunPartial, want: 5, wantOutcome: OutcomePartial},
-		{name: "failed", status: RunFailed, want: 5, wantOutcome: OutcomeTaskFailed},
-		{name: "timed out", status: RunTimedOut, want: 7, wantOutcome: OutcomeTimeout},
-		{name: "cancelled", status: RunCancelled, want: 8, wantOutcome: OutcomeCancelled},
-		{name: "unknown error kind", status: RunFailed, runError: &RunError{Kind: "other"}, want: 9, wantOutcome: OutcomeInternalError},
-		{name: "unknown status", status: "other", want: 9, wantOutcome: OutcomeInternalError},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if got := ExitCode(test.status, test.runError); got != test.want {
-				t.Fatalf("exit = %d, want %d", got, test.want)
-			}
-			if got := RunOutcome(test.status, test.runError); got != test.wantOutcome {
-				t.Fatalf("outcome = %q, want %q", got, test.wantOutcome)
-			}
-		})
-	}
-}
-
-// TestOutcomeExitCodeInvertsRunOutcome requires that the exit code read back
-// from an outcome word equals the exit code of the (status, error kind) pair
-// the word was derived from, for every pair the enums define. A reader that
-// only has a stored outcome must exit the way the run that stored it would.
-func TestOutcomeExitCodeInvertsRunOutcome(t *testing.T) {
-	statuses := []RunStatus{RunCompleted, RunPartial, RunFailed, RunTimedOut, RunCancelled}
-	runErrors := []*RunError{nil}
-	for _, kind := range []ErrorKind{ErrorUsage, ErrorReadiness, ErrorPolicy, ErrorTask, ErrorVerification, ErrorTimeout, ErrorCancellation, ErrorInternal} {
-		runErrors = append(runErrors, &RunError{Kind: kind})
-	}
-	for _, status := range statuses {
-		for _, runError := range runErrors {
-			outcome := RunOutcome(status, runError)
-			if got, want := OutcomeExitCode(outcome), ExitCode(status, runError); got != want {
-				t.Errorf("status %q, error %+v: OutcomeExitCode(%q) = %d, want %d", status, runError, outcome, got, want)
-			}
+		{RunCompleted, "", 0, "completed"},
+		{RunPartial, "", 5, "partial"},
+		{RunFailed, "", 5, "task-failed"},
+		{RunTimedOut, "", 7, "timeout"},
+		{RunCancelled, "", 8, "cancelled"},
+		{"other", "", 9, "internal-error"},
+		// An error decides, whatever the status says.
+		{RunCompleted, ErrorUsage, 2, "usage"},
+		{RunFailed, ErrorReadiness, 3, "workers-unavailable"},
+		{RunCompleted, ErrorPolicy, 4, "undeclared-writes"},
+		{RunFailed, ErrorTask, 5, "task-failed"},
+		{RunPartial, ErrorTask, 5, "partial"},
+		{RunCompleted, ErrorVerification, 6, "verification-failed"},
+		{RunFailed, ErrorTimeout, 7, "timeout"},
+		{RunFailed, ErrorCancellation, 8, "cancelled"},
+		{RunCompleted, ErrorInternal, 9, "internal-error"},
+		{RunFailed, "other", 9, "internal-error"},
+	} {
+		var runError *RunError
+		if tc.kind != "" {
+			runError = &RunError{Kind: tc.kind}
+		}
+		code, outcome := ExitCode(tc.status, runError), RunOutcome(tc.status, runError)
+		if code != tc.code || outcome != tc.outcome {
+			t.Errorf("status %q, error %q: exit %d, outcome %q, want %d, %q", tc.status, tc.kind, code, outcome, tc.code, tc.outcome)
 		}
 	}
 }

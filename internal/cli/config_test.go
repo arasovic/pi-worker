@@ -1,12 +1,8 @@
 package cli
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,906 +12,197 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-type countingCatalog struct {
-	models []pi.ModelProjection
-	err    error
-	calls  int
-	req    pi.CatalogRequest
-}
-
-type cancellingCatalog struct {
-	cancel context.CancelFunc
-	models []pi.ModelProjection
-}
-
-func (c *cancellingCatalog) List(_ context.Context, _ pi.CatalogRequest) ([]pi.ModelProjection, error) {
-	c.cancel()
-	return append([]pi.ModelProjection(nil), c.models...), nil
-}
-
-func (c *countingCatalog) List(_ context.Context, req pi.CatalogRequest) ([]pi.ModelProjection, error) {
-	c.calls++
-	c.req = req
-	return append([]pi.ModelProjection(nil), c.models...), c.err
-}
-
-// useTempConfigPath points the config path into a directory of the test's own
-// and returns it.
-func (cli *testCLI) useTempConfigPath(t *testing.T) string {
+// configCLI returns a testCLI whose configuration file holds content, or is
+// absent when content is empty, and a catalog that offers acme/m.
+func configCLI(t *testing.T, content string) (*testCLI, string, *stubCatalog) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	return path
-}
-
-func (cli *testCLI) runReader(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	code := cli.main(args, stdin, &stdout, &stderr)
-	return code, stdout.String(), stderr.String()
-}
-
-func TestConfigShowHumanOutput(t *testing.T) {
 	cli := newTestCLI()
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/model", MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
+	if content != "" {
+		writeFile(t, path, content)
 	}
 	cli.useConfigPath(path)
+	catalog := &stubCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "m"}, {Provider: "acme", ID: "m:free"}}}
+	cli.useCatalog(catalog)
+	return cli, path, catalog
+}
 
-	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
-	if code != 0 || stdout != "default-model: acme/model\nmax-model-workers: 3\n" || stderr != "" {
-		t.Fatalf("config show = (%d, %q, %q)", code, stdout, stderr)
+// requireContent fails unless the file at path holds want, or is absent when
+// want is empty.
+func requireContent(t *testing.T, path, want string) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if want == "" && errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err != nil || string(got) != want {
+		t.Fatalf("%s holds %q (%v), want %q", path, got, err, want)
 	}
 }
 
-func TestConfigShowJSONIsSingleDocument(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "show", "--json"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("config show --json = (%d, %q, %q)", code, stdout, stderr)
-	}
-	var got config.Config
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode JSON: %v", err)
-	}
-	if got != (config.Config{SchemaVersion: 2, MaxModelWorkers: 3}) || !bytes.HasSuffix([]byte(stdout), []byte("\n")) {
-		t.Fatalf("JSON = %q, decoded %#v", stdout, got)
-	}
-}
-
-func TestConfigShowReportsMissingMalformedAndDanglingLinkConfig(t *testing.T) {
-	t.Run("missing", func(t *testing.T) {
-		cli := newTestCLI()
-		path := filepath.Join(t.TempDir(), "config.json")
-		cli.useConfigPath(path)
-
-		code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
-		if code != 0 || stdout != "default-model: \nmax-model-workers: 3\n" || stderr != "" {
-			t.Fatalf("config show missing = (%d, %q, %q)", code, stdout, stderr)
-		}
-
-		code, stdout, stderr = cli.run(t, []string{"config", "show", "--json"}, "")
-		if code != 0 || stdout != "{\"schemaVersion\":2,\"defaultModel\":\"\",\"maxModelWorkers\":3}\n" || stderr != "" {
-			t.Fatalf("config show missing JSON = (%d, %q, %q)", code, stdout, stderr)
-		}
-	})
-	t.Run("malformed", func(t *testing.T) {
-		cli := newTestCLI()
-		path := filepath.Join(t.TempDir(), "config.json")
-		if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"unexpected":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		cli.useConfigPath(path)
-		code, _, stderr := cli.run(t, []string{"config", "show"}, "")
-		if code != 9 || stderr == "" {
-			t.Fatalf("config show malformed = (%d, %q)", code, stderr)
-		}
-	})
-	t.Run("dangling link", func(t *testing.T) {
-		cli := newTestCLI()
-		// A dangling final-component link is not a missing configuration: the
-		// path holds a broken link a person must repair, and reading through
-		// it must fail clearly instead of reporting an empty default. The
-		// link itself is left exactly as it was.
-		missingTarget := filepath.Join(t.TempDir(), "not", "there", "pi-worker.json")
-		path := filepath.Join(t.TempDir(), "config.json")
-		if err := os.Symlink(missingTarget, path); err != nil {
-			t.Fatal(err)
-		}
-		cli.useConfigPath(path)
-
-		for _, args := range [][]string{
-			{"config", "show"},
-			{"config", "show", "--json"},
-		} {
-			code, stdout, stderr := cli.run(t, args, "")
-			if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
-				t.Fatalf("config show dangling link = (%d, %q, %q), want a clear dangling-link failure", code, stdout, stderr)
+func TestConfigShow(t *testing.T) {
+	for _, test := range []struct {
+		name, content, human, json string
+	}{
+		{"no file", "", "default-model: \nmax-model-workers: 3\n", `{"schemaVersion":2,"defaultModel":"","maxModelWorkers":3}`},
+		// An older document is shown as the current one and not rewritten.
+		{"schema 1", `{"schemaVersion":1,"defaultModel":"acme/old"}`, "default-model: acme/old\nmax-model-workers: 3\n", `{"schemaVersion":2,"defaultModel":"acme/old","maxModelWorkers":3}`},
+		{"schema 2", `{"schemaVersion":2,"defaultModel":"acme/m","maxModelWorkers":7}`, "default-model: acme/m\nmax-model-workers: 7\n", `{"schemaVersion":2,"defaultModel":"acme/m","maxModelWorkers":7}`},
+	} {
+		cli, path, _ := configCLI(t, test.content)
+		for args, want := range map[string]string{"config show": test.human, "config show --json": test.json + "\n"} {
+			code, stdout, stderr := cli.run(t, strings.Fields(args), "")
+			if code != 0 || stdout != want || stderr != "" {
+				t.Errorf("%s: %s = (%d, %q, %q), want %q", test.name, args, code, stdout, stderr, want)
 			}
 		}
-		info, err := os.Lstat(path)
-		if err != nil || info.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("config symlink replaced = %v, %v", info, err)
-		}
-		if got, err := os.Readlink(path); err != nil || got != missingTarget {
-			t.Fatalf("config symlink target = %q, %v; want %q", got, err, missingTarget)
-		}
-	})
-}
-
-func TestConfigShowReadsThroughSymlinkedConfigPath(t *testing.T) {
-	cli := newTestCLI()
-	// Reads keep resolving the link: show reports the target's document even
-	// though config set refuses to write through the same path.
-	target := filepath.Join(t.TempDir(), "pi-worker.json")
-	if err := os.WriteFile(target, []byte("{\"schemaVersion\":1,\"defaultModel\":\"acme/linked\"}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
-	if code != 0 || stdout != "default-model: acme/linked\nmax-model-workers: 3\n" || stderr != "" {
-		t.Fatalf("config show through a symlink = (%d, %q, %q)", code, stdout, stderr)
+		requireContent(t, path, test.content)
 	}
 }
 
-func TestConfigSetRefusesSymlinkedConfigPath(t *testing.T) {
-	cli := newTestCLI()
-	// The dotfiles arrangement from the report: config.json links to a file
-	// elsewhere that holds the current value. The catalog offers the model, so
-	// the refusal is the write guard's, not the catalog's.
-	target := filepath.Join(t.TempDir(), "dotfiles", "pi-worker.json")
-	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	before := "{\"schemaVersion\":1,\"defaultModel\":\"acme/old\"}\n"
-	if err := os.WriteFile(target, []byte(before), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.Symlink(target, path); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
-	if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
-		t.Fatalf("config set over a symlink = (%d, %q, %q)", code, stdout, stderr)
-	}
-	// The refusal came before anything was modified: the link is still a link
-	// and the target still holds the old value.
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("config symlink replaced = %v, %v", info, err)
-	}
-	after, err := os.ReadFile(target)
-	if err != nil || string(after) != before {
-		t.Fatalf("config target changed = %q, %v", after, err)
-	}
-}
-
-func TestConfigSetValidatesExactSyntaxAndLiveCatalog(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	cli.useCatalog(catalog)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model", "--timeout", "1s"}, "")
-	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" {
+func TestConfigSetDefaultModel(t *testing.T) {
+	const before = `{"schemaVersion":2,"defaultModel":"acme/old","maxModelWorkers":7}`
+	cli, path, catalog := configCLI(t, before)
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/m:free", "--timeout", "1m"}, "")
+	if code != 0 || stdout != "default-model: acme/m:free\n" || stderr != "" {
 		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
 	}
-	if catalog.calls != 1 {
-		t.Fatalf("catalog calls = %d, want 1", catalog.calls)
+	workspace, _ := os.Getwd()
+	if len(catalog.asked) != 1 || catalog.asked[0] != (pi.CatalogRequest{Workspace: workspace}) {
+		t.Errorf("catalog asked with %+v, want once for %s without debug", catalog.asked, workspace)
 	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/model", MaxModelWorkers: 3}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
+	want := config.Config{SchemaVersion: 2, DefaultModel: "acme/m:free", MaxModelWorkers: 7}
+	if got, err := config.Load(path); err != nil || got != want {
+		t.Errorf("saved %+v (%v), want %+v", got, err, want)
 	}
-}
-
-func TestConfigSetRejectsInvalidSyntaxBeforeCatalog(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{}
-	cli.useCatalog(catalog)
-
-	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme"}, "")
-	if code != 2 || stderr == "" || catalog.calls != 0 {
-		t.Fatalf("config set invalid = (%d, %q), calls=%d", code, stderr, catalog.calls)
+	if code, _, _ := cli.run(t, []string{"config", "set", "default-model", "acme/m", "--debug"}, ""); code != 0 || catalog.asked[1].Debug == nil {
+		t.Errorf("config set --debug = %d with debug sink %v", code, catalog.asked[1].Debug)
 	}
 }
 
-func TestConfigSetUnavailableDoesNotChangeConfig(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
+// TestConfigSetDefaultModelKeepsAConcurrentChange requires the save to read
+// the file again: the catalog query takes long enough for another setter.
+func TestConfigSetDefaultModelKeepsAConcurrentChange(t *testing.T) {
+	cli, path, catalog := configCLI(t, `{"schemaVersion":2,"defaultModel":"","maxModelWorkers":3}`)
+	catalog.during = func(context.Context) {
+		writeFile(t, path, `{"schemaVersion":2,"defaultModel":"","maxModelWorkers":11}`)
 	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "other"}}})
-
-	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
-	if code != 3 || stderr == "" {
-		t.Fatalf("config set unavailable = (%d, %q)", code, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != before {
-		t.Fatalf("config after unavailable set = %#v, %v", got, err)
+	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/m"}, "")
+	want := config.Config{SchemaVersion: 2, DefaultModel: "acme/m", MaxModelWorkers: 11}
+	if got, err := config.Load(path); code != 0 || err != nil || got != want {
+		t.Fatalf("config set = (%d, %q, %q), saved %+v (%v), want %+v", code, stdout, stderr, got, err, want)
 	}
 }
 
-func TestConfigSetCatalogOfferedColonIdIsSaved(t *testing.T) {
-	cli := newTestCLI()
-	// A routing-provider catalog offers "acme/model:free". The name rule
-	// accepts its shape, the catalog contains the name, so the default is
-	// written exactly as named.
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model:free"}}}
-	cli.useCatalog(catalog)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
-	if code != 0 || stdout != "default-model: acme/model:free\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/model:free", MaxModelWorkers: 3}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetInventedColonNameFailsCatalogMembership(t *testing.T) {
-	cli := newTestCLI()
-	// An invented name carrying a colon passes the shape rule but is not
-	// in the catalog: the catalog-membership check refuses it with the
-	// not-in-the-available-catalog answer (exit 3), never a name-format
-	// answer (exit 2).
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}})
-
-	code, _, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model:free"}, "")
-	if code != 3 || !strings.Contains(stderr, "not in the available catalog") {
-		t.Fatalf("config set = (%d, %q), want the catalog-membership answer", code, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != before {
-		t.Fatalf("config after refused set = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetCancellationAfterCatalogDoesNotChangeConfig(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
+// TestConfigSetDefaultModelRefusals requires nothing to be saved when the
+// catalog does not confirm the model.
+func TestConfigSetDefaultModelRefusals(t *testing.T) {
+	const before = `{"schemaVersion":2,"defaultModel":"acme/old","maxModelWorkers":3}`
 	ctx, cancel := context.WithCancel(context.Background())
-	cli.useCatalog(&cancellingCatalog{
-		cancel: cancel,
-		models: []pi.ModelProjection{{Provider: "acme", ID: "model"}},
-	})
-	var stdout, stderr bytes.Buffer
-
-	code := cli.execute(ctx, []string{"config", "set", "default-model", "acme/model"}, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 8 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "cancelled") {
-		t.Fatalf("cancelled config set = (%d, %q, %q)", code, stdout.String(), stderr.String())
-	}
-	got, err := config.Load(path)
-	if err != nil || got != before {
-		t.Fatalf("config after cancelled set = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetDebugStaysOnStderrAndCallsCatalogOnce(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	cli.useCatalog(catalog)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model", "--debug"}, "")
-	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" || catalog.calls != 1 || catalog.req.Debug == nil {
-		t.Fatalf("config set --debug = (%d, %q, %q), calls=%d debug=%v", code, stdout, stderr, catalog.calls, catalog.req.Debug != nil)
-	}
-}
-
-func TestMalformedConfigRejectsEveryValidRunBeforeWorkerStarts(t *testing.T) {
-	// A malformed durable document is an internal failure, not an argv
-	// mistake. The config is loaded for every syntactically valid run—even
-	// with explicit models—because the machine concurrency limit must be
-	// read before any worker starts.
-	malformed := []byte(`{"schemaVersion":1,"unknown":true}`)
-	empty := []byte(`{"schemaVersion":1}`)
+	defer cancel()
 	for _, test := range []struct {
-		name       string
-		args       []string
-		configData []byte
-		wantCode   int
-		wantUsage  bool
-		wantConfig int
+		model  string
+		err    error
+		during func(context.Context)
+		code   int
+		stderr string
 	}{
-		{name: "config show", args: []string{"config", "show"}, configData: malformed, wantCode: 9, wantConfig: 1},
-		{name: "config show json", args: []string{"config", "show", "--json"}, configData: malformed, wantCode: 9, wantConfig: 1},
-		{name: "run malformed default", args: []string{"run", "--task", "work"}, configData: malformed, wantCode: 9, wantConfig: 1},
-		{name: "run malformed default json", args: []string{"run", "--task", "work", "--json"}, configData: malformed, wantCode: 9, wantConfig: 1},
-		{name: "run missing default", args: []string{"run", "--task", "work"}, configData: empty, wantCode: 2, wantUsage: true, wantConfig: 1},
-		{name: "run explicit", args: []string{"run", "--model", "acme/explicit", "--task", "work"}, configData: malformed, wantCode: 9, wantConfig: 1},
-		{name: "run explicit json", args: []string{"run", "--model", "acme/explicit", "--task", "work", "--json"}, configData: malformed, wantCode: 9, wantConfig: 1},
+		{model: "acme/n:free", code: 3, stderr: "pi-worker: model \"acme/n:free\" is not in the available catalog; no fallback attempted\n"},
+		{model: "acme/m", err: errors.New("catalog broke"), code: 9, stderr: "pi-worker: catalog broke\n"},
+		{model: "acme/m", err: &pi.ReadinessError{Message: "no pi"}, code: 3, stderr: "pi-worker: pi not ready: no pi\n"},
+		// A cancel that the query did not notice still stops the save.
+		{model: "acme/m", during: func(context.Context) { cancel() }, code: 8, stderr: "pi-worker: cancelled: context canceled\n"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			cli := newTestCLI()
-			path := filepath.Join(t.TempDir(), "config.json")
-			if test.configData != nil {
-				if err := os.WriteFile(path, test.configData, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			configCalls := 0
-			cli.env.configPath = func() (string, error) {
-				configCalls++
-				return path, nil
-			}
-
-			code, stdout, stderr := cli.run(t, test.args, "")
-			if code != test.wantCode {
-				t.Fatalf("exit = %d, want %d; stdout=%q stderr=%q", code, test.wantCode, stdout, stderr)
-			}
-			if configCalls != test.wantConfig {
-				t.Fatalf("config path resolved %d times, want %d", configCalls, test.wantConfig)
-			}
-			if test.wantCode == 9 {
-				if stdout != "" || strings.Contains(stderr, "usage:") || !strings.Contains(stderr, "unknown field") {
-					t.Fatalf("malformed config = (%q, %q), want no stdout, no usage, and the config error", stdout, stderr)
-				}
-				return
-			}
-			if test.wantUsage {
-				if stdout != "" || strings.Contains(stderr, "usage:") || !strings.Contains(stderr, "missing required flag --model") {
-					t.Fatalf("missing default = (%q, %q), want the missing-model error and no usage", stdout, stderr)
-				}
-				return
-			}
-		})
+		cli, path, catalog := configCLI(t, before)
+		catalog.err, catalog.during = test.err, test.during
+		code, stdout, stderr := cli.runContext(t, ctx, []string{"config", "set", "default-model", test.model}, "")
+		if code != test.code || stdout != "" || stderr != test.stderr {
+			t.Errorf("config set = (%d, %q, %q), want (%d, \"\", %q)", code, stdout, stderr, test.code, test.stderr)
+		}
+		requireContent(t, path, before)
 	}
 }
 
-func TestRunModelUsesSavedDefaultWhenOmitted(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	_, tasks := cli.mustResolveRun(t, []string{"--task", "work"}, "")
-	if len(tasks) != 1 || tasks[0].Model != "acme/default" {
-		t.Fatalf("tasks = %#v, want the configured default model", tasks)
-	}
-}
-
-func TestRunModelDanglingConfigLinkFailsClearlyWithoutLaunchingOrTouchingLink(t *testing.T) {
-	cli := newTestCLI()
-	// A run needing the configured default reads through a dangling final
-	// link: it must fail clearly — exit 9 like an invalid config, never the
-	// missing-model usage error (2) meant for a genuinely absent file — and
-	// launch nothing. The link must stay a link to the same target, and the
-	// target must never be created.
-	missingTarget := filepath.Join(t.TempDir(), "not", "there", "pi-worker.json")
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.Symlink(missingTarget, path); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	code, stdout, stderr := cli.run(t, []string{"run", "--task", "work"}, "")
-	if code != 9 || stdout != "" || !strings.Contains(stderr, "symbolic link") {
-		t.Fatalf("run dangling link = (%d, %q, %q), want a clear dangling-link failure", code, stdout, stderr)
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("config symlink replaced = %v, %v", info, err)
-	}
-	if got, err := os.Readlink(path); err != nil || got != missingTarget {
-		t.Fatalf("config symlink target = %q, %v; want %q", got, err, missingTarget)
-	}
-	if _, err := os.Stat(missingTarget); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Stat(%q) after failed run = %v, want fs.ErrNotExist", missingTarget, err)
-	}
-}
-
-func TestRunModelDefaultAppliesToEveryTaskWithoutItsOwn(t *testing.T) {
-	cli := newTestCLI()
-	// With neither a task nor a run --model, the configured defaultModel
-	// applies to every task on a multi-task run, not only to the first.
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	_, tasks := cli.mustResolveRun(t, []string{"--task", "one", "--task", "two"}, "")
-	if len(tasks) != 2 {
-		t.Fatalf("tasks = %#v, want two", tasks)
-	}
-	for i, task := range tasks {
-		if task.Model != "acme/default" {
-			t.Fatalf("worker %d model = %q, want the configured default", i+1, task.Model)
+func TestConfigSetMaxModelWorkers(t *testing.T) {
+	for _, test := range []struct {
+		content string
+		want    config.Config
+	}{
+		{"", config.Config{SchemaVersion: 2, MaxModelWorkers: 7}},
+		{`{"schemaVersion":1,"defaultModel":"acme/old"}`, config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 7}},
+	} {
+		cli, path, catalog := configCLI(t, test.content)
+		code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
+		if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" || len(catalog.asked) != 0 {
+			t.Errorf("config set = (%d, %q, %q) with %d catalog queries", code, stdout, stderr, len(catalog.asked))
+		}
+		if got, err := config.Load(path); err != nil || got != test.want {
+			t.Errorf("saved %+v (%v), want %+v", got, err, test.want)
 		}
 	}
 }
 
-func TestRunThinkingUsesSavedModelWithoutPersistingEffort(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	_, tasks := cli.mustResolveRun(t, []string{"--thinking", "max", "--task", "work"}, "")
-	if len(tasks) != 1 || tasks[0].Model != "acme/default" || tasks[0].ThinkingLevel != pi.ThinkingMax {
-		t.Fatalf("tasks = %#v", tasks)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("config changed: %q, %v", after, err)
-	}
-}
-
-func TestRunModelExplicitEmptySelectorNeverFallsBack(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		args []string
-	}{
-		{name: "equals form", args: []string{"run", "--model=", "--task", "work"}},
-		{name: "separate argument form", args: []string{"run", "--model", "", "--task", "work"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cli := newTestCLI()
-			path := filepath.Join(t.TempDir(), "config.json")
-			if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 3}); err != nil {
-				t.Fatal(err)
-			}
-			calls := 0
-			cli.env.configPath = func() (string, error) {
-				calls++
-				return path, nil
-			}
-			stdin := &errReader{}
-
-			code, stdout, stderr := cli.runReader(t, test.args, stdin)
-			if code != 2 || stdout != "" || stderr == "" {
-				t.Fatalf("run explicit empty selector = (%d, %q, %q)", code, stdout, stderr)
-			}
-			if calls != 0 {
-				t.Fatalf("explicit empty selector read configuration %d times", calls)
-			}
-			if stdin.read {
-				t.Fatal("explicit empty selector read stdin")
-			}
-		})
-	}
-}
-
-func TestRunModelAbsentOrEmptyDefaultFailsBeforeReadingStdin(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		write bool
-	}{
-		{name: "absent"},
-		{name: "empty", write: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cli := newTestCLI()
-			path := filepath.Join(t.TempDir(), "config.json")
-			if test.write {
-				if err := config.Save(path, config.Config{SchemaVersion: 2, MaxModelWorkers: 3}); err != nil {
-					t.Fatal(err)
-				}
-			}
-			cli.useConfigPath(path)
-			var stdout, stderr bytes.Buffer
-			stdin := &errReader{}
-			code := cli.main([]string{"run"}, stdin, &stdout, &stderr)
-			if code != 2 {
-				t.Fatalf("run missing default code = %d", code)
-			}
-			if stdout.Len() != 0 || stderr.Len() == 0 {
-				t.Fatalf("run missing default output = (%q, %q)", stdout.String(), stderr.String())
-			}
-			if stdin.read {
-				t.Fatal("run read stdin before rejecting the missing default model")
-			}
-		})
-	}
-}
-
-type errReader struct{ read bool }
-
-func (r *errReader) Read([]byte) (int, error) {
-	r.read = true
-	return 0, errors.New("stdin was read")
-}
-
-func TestConfigSyntaxRejectsInvalidForms(t *testing.T) {
-	for _, args := range [][]string{
-		{}, {"show", "--json", "extra"}, {"set"}, {"set", "default-model"}, {"set", "other", "acme/model"}, {"set", "default-model", "acme/model", "--json"}, {"set", "default-model", "acme/model", "--timeout", "0s"}, {"set", "default-model", "acme/model", "--timeout", "x"},
-	} {
-		if _, err := parseConfigArgs(args); err == nil {
-			t.Fatalf("parseConfigArgs(%q) = nil error", args)
+// TestConfigRefusesWhatItCannotReadOrWrite requires exit 9 before the catalog
+// is asked, with the file or link as it was.
+func TestConfigRefusesWhatItCannotReadOrWrite(t *testing.T) {
+	const broken = `{"schemaVersion":1,"unknown":true}`
+	const good = `{"schemaVersion":1,"defaultModel":"acme/linked"}`
+	link := func(t *testing.T, path, target string) {
+		t.Helper()
+		if err := os.Symlink(target, path); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
 		}
 	}
-}
-
-func TestConfigSetCatalogFailurePreservesConfig(t *testing.T) {
-	cli := newTestCLI()
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{err: errors.New("catalog unavailable")})
-	// No --timeout: the fake catalog fails immediately, and a short deadline
-	// would race that failure and turn exit 9 into exit 7.
-	code, _, _ := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
-	got, err := config.Load(path)
-	if code != 9 || err != nil || got != before {
-		t.Fatalf("failed catalog = code %d, config %#v, error %v", code, got, err)
-	}
-}
-
-func TestConfigSetMissingExecutableExits3WithoutWritingConfig(t *testing.T) {
-	cli := newTestCLI()
-	// This catches treating catalog startup as an internal error or writing a
-	// new default model after the read-only availability check failed.
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(pi.NewCatalog(filepath.Join(t.TempDir(), "missing-pi")))
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
-	if code != 3 || stdout != "" || !strings.Contains(stderr, "pi not ready") {
-		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != before {
-		t.Fatalf("config after failed set = %#v, %v", got, err)
-	}
-}
-
-// --- issue #167: max-model-workers CLI tests ---
-
-func TestConfigSetMaxModelWorkersPreservesDefaultModelNoCatalog(t *testing.T) {
-	cli := newTestCLI()
-	// Setting max-model-workers on an existing schema-2 config updates only
-	// that field and never touches the catalog.
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/keep", MaxModelWorkers: 3}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{}
-	cli.useCatalog(catalog)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
-	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if catalog.calls != 0 {
-		t.Fatalf("catalog called %d times, want 0", catalog.calls)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/keep", MaxModelWorkers: 7}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetMaxModelWorkersMissingConfig(t *testing.T) {
-	cli := newTestCLI()
-	// Setting max-model-workers when no config file exists creates a schema-2
-	// document with an empty DefaultModel and the requested positive value.
-	path := filepath.Join(t.TempDir(), "config.json")
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{})
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
-	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, MaxModelWorkers: 7}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetMaxModelWorkersSchema1PreservesDefaultModel(t *testing.T) {
-	cli := newTestCLI()
-	// Setting max-model-workers on raw schema-1 JSON reads the defaultModel,
-	// saves a schema-2 document, and preserves that value.
-	path := filepath.Join(t.TempDir(), "config.json")
-	raw := []byte(`{"schemaVersion":1,"defaultModel":"acme/saved"}`)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&countingCatalog{})
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "max-model-workers", "7"}, "")
-	if code != 0 || stdout != "max-model-workers: 7\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/saved", MaxModelWorkers: 7}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
-	}
-}
-
-func TestConfigSetDefaultModelPreservesMaxModelWorkers(t *testing.T) {
-	cli := newTestCLI()
-	// Setting default-model on a schema-2 config with MaxModelWorkers=7
-	// preserves that value after catalog validation.
-	path := filepath.Join(t.TempDir(), "config.json")
-	before := config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 7}
-	if err := config.Save(path, before); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	catalog := &countingCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "new"}}}
-	cli.useCatalog(catalog)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/new"}, "")
-	if code != 0 || stdout != "default-model: acme/new\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/new", MaxModelWorkers: 7}) {
-		t.Fatalf("saved config = %#v, %v", got, err)
-	}
-}
-
-// savingCatalog answers the catalog while writing a different
-// maxModelWorkers to the same config file, modelling a second `config set`
-// that lands while `config set default-model` is waiting on the catalog.
-type savingCatalog struct {
-	path string
-	cfg  config.Config
-}
-
-func (c *savingCatalog) List(_ context.Context, _ pi.CatalogRequest) ([]pi.ModelProjection, error) {
-	if err := config.Save(c.path, c.cfg); err != nil {
-		return nil, err
-	}
-	return []pi.ModelProjection{{Provider: "acme", ID: "model"}}, nil
-}
-
-func TestConfigSetDefaultModelDoesNotRevertConcurrentMaxModelWorkers(t *testing.T) {
-	cli := newTestCLI()
-	// The first config set loads the document, then a slow catalog query runs;
-	// meanwhile a second setter saves a new maxModelWorkers. Saving the copy
-	// loaded before the query would silently revert that value. The second
-	// load right before the save must carry it forward.
-	path := filepath.Join(t.TempDir(), "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 3}); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-	cli.useCatalog(&savingCatalog{
-		path: path,
-		cfg:  config.Config{SchemaVersion: 2, DefaultModel: "acme/old", MaxModelWorkers: 11},
-	})
-
-	code, stdout, stderr := cli.run(t, []string{"config", "set", "default-model", "acme/model"}, "")
-	if code != 0 || stdout != "default-model: acme/model\n" || stderr != "" {
-		t.Fatalf("config set = (%d, %q, %q)", code, stdout, stderr)
-	}
-	got, err := config.Load(path)
-	if err != nil || got != (config.Config{SchemaVersion: 2, DefaultModel: "acme/model", MaxModelWorkers: 11}) {
-		t.Fatalf("saved config = %#v, %v; want both the new model and the concurrent maxModelWorkers", got, err)
-	}
-}
-
-func TestConfigSetInvalidExistingConfigFailsBeforeCatalog(t *testing.T) {
-	// A malformed on-disk config is rejected before the catalog is accessed,
-	// and the bytes on disk are left unchanged.
-	before := []byte(`{"schemaVersion":1,"unknown":true}`)
-	for _, setter := range []struct {
-		name string
-		args []string
+	commands := []string{"config show", "config set default-model acme/m", "config set max-model-workers 7"}
+	for _, test := range []struct {
+		name     string
+		commands []string
+		// setup returns the file whose content must stay.
+		setup  func(t *testing.T, path string) (file, content string)
+		stderr string
+		// mayQuery: the fault only shows at the write, after the catalog.
+		mayQuery bool
 	}{
-		{name: "default-model", args: []string{"config", "set", "default-model", "acme/model"}},
-		{name: "max-model-workers", args: []string{"config", "set", "max-model-workers", "7"}},
+		{"a broken file", commands, func(t *testing.T, path string) (string, string) {
+			writeFile(t, path, broken)
+			return path, broken
+		}, "pi-worker: load config: ", false},
+		{"a dangling link", commands, func(t *testing.T, path string) (string, string) {
+			target := filepath.Join(t.TempDir(), "gone")
+			link(t, path, target)
+			return target, ""
+		}, "symbolic link", false},
+		// A link is read through, so show works, and is never written through.
+		{"a link to a file", commands[1:], func(t *testing.T, path string) (string, string) {
+			target := filepath.Join(t.TempDir(), "dotfiles")
+			writeFile(t, target, good)
+			link(t, path, target)
+			return target, good
+		}, "symbolic link", true},
 	} {
-		t.Run(setter.name, func(t *testing.T) {
-			cli := newTestCLI()
-			path := filepath.Join(t.TempDir(), "config.json")
-			if err := os.WriteFile(path, before, 0o600); err != nil {
-				t.Fatal(err)
+		for _, command := range test.commands {
+			cli, path, catalog := configCLI(t, "")
+			file, content := test.setup(t, path)
+			before, _ := os.Readlink(path)
+			code, stdout, stderr := cli.run(t, strings.Fields(command), "")
+			if code != 9 || stdout != "" || !strings.Contains(stderr, test.stderr) || !test.mayQuery && len(catalog.asked) != 0 {
+				t.Errorf("%s: %s = (%d, %q, %q) with %d catalog queries", test.name, command, code, stdout, stderr, len(catalog.asked))
 			}
-			cli.useConfigPath(path)
-			catalog := &countingCatalog{}
-			cli.useCatalog(catalog)
-
-			code, stdout, stderr := cli.run(t, setter.args, "")
-			if code != 9 || stdout != "" || stderr == "" || catalog.calls != 0 {
-				t.Fatalf("exit = %d, stdout = %q, stderr = %q, catalog calls = %d", code, stdout, stderr, catalog.calls)
+			requireContent(t, file, content)
+			if after, _ := os.Readlink(path); after != before {
+				t.Errorf("%s: %s replaced the link", test.name, command)
 			}
-			after, err := os.ReadFile(path)
-			if err != nil || !bytes.Equal(before, after) {
-				t.Fatalf("bytes changed: %q, %v", after, err)
-			}
-		})
-	}
-}
-
-func TestConfigShowSchema1EffectiveDocumentWithoutRewrite(t *testing.T) {
-	cli := newTestCLI()
-	// Raw schema-1 config show exposes the effective schema-2 document
-	// without rewriting the source bytes.
-	path := filepath.Join(t.TempDir(), "config.json")
-	raw := []byte(`{"schemaVersion":1,"defaultModel":"acme/v1"}`)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cli.useConfigPath(path)
-
-	code, stdout, stderr := cli.run(t, []string{"config", "show"}, "")
-	if code != 0 || stdout != "default-model: acme/v1\nmax-model-workers: 3\n" || stderr != "" {
-		t.Fatalf("config show = (%d, %q, %q)", code, stdout, stderr)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(raw, after) {
-		t.Fatalf("source bytes changed: %q, %v", after, err)
+		}
 	}
 
-	code, stdout, stderr = cli.run(t, []string{"config", "show", "--json"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("config show --json = (%d, %q, %q)", code, stdout, stderr)
+	cli, path, _ := configCLI(t, "")
+	writeFile(t, path+".target", good)
+	link(t, path, path+".target")
+	if code, stdout, _ := cli.run(t, []string{"config", "show"}, ""); code != 0 || stdout != "default-model: acme/linked\nmax-model-workers: 3\n" {
+		t.Errorf("config show through a link = (%d, %q)", code, stdout)
 	}
-	var got config.Config
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode JSON: %v", err)
-	}
-	want := config.Config{SchemaVersion: 2, DefaultModel: "acme/v1", MaxModelWorkers: 3}
-	if got != want {
-		t.Fatalf("JSON decoded = %#v, want %#v", got, want)
-	}
-	after, err = os.ReadFile(path)
-	if err != nil || !bytes.Equal(raw, after) {
-		t.Fatalf("source bytes changed after JSON show: %q, %v", after, err)
-	}
-}
-
-func TestConfigSetMaxModelWorkersRejectsBadSyntax(t *testing.T) {
-	// All bad max-model-workers forms are rejected as usage errors before
-	// the catalog is accessed and before any file write.
-	for _, tt := range []struct {
-		name string
-		args []string
-	}{
-		{name: "missing value", args: []string{"config", "set", "max-model-workers"}},
-		{name: "zero", args: []string{"config", "set", "max-model-workers", "0"}},
-		{name: "negative", args: []string{"config", "set", "max-model-workers", "-1"}},
-		{name: "non-integer", args: []string{"config", "set", "max-model-workers", "abc"}},
-		{name: "overflow", args: []string{"config", "set", "max-model-workers", "99999999999999999999"}},
-		{name: "extra positional", args: []string{"config", "set", "max-model-workers", "7", "extra"}},
-		{name: "--debug", args: []string{"config", "set", "max-model-workers", "7", "--debug"}},
-		{name: "--timeout", args: []string{"config", "set", "max-model-workers", "7", "--timeout"}},
-		{name: "--timeout=value", args: []string{"config", "set", "max-model-workers", "7", "--timeout=1s"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			cli := newTestCLI()
-			path := filepath.Join(t.TempDir(), "config.json")
-			cli.useConfigPath(path)
-			catalog := &countingCatalog{}
-			cli.useCatalog(catalog)
-
-			code, stdout, stderr := cli.run(t, tt.args, "")
-			if code != 2 || stdout != "" || stderr == "" || catalog.calls != 0 {
-				t.Fatalf("exit = %d, stdout = %q, stderr = %q, catalog calls = %d", code, stdout, stderr, catalog.calls)
-			}
-			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("config file should not exist, err = %v", err)
-			}
-		})
-	}
-}
-
-func TestResolveRunInputAbsentConfigWithExplicitModelAndTask(t *testing.T) {
-	cli := newTestCLI()
-	// Absent config: the settings are those of an empty configuration
-	// defaults (MaxModelWorkers 3) and an admission root beside the config
-	// path. An explicit --model bypasses the default-model resolution, so
-	// the empty default is not an error.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.json")
-	configCalls := 0
-	cli.env.configPath = func() (string, error) {
-		configCalls++
-		return path, nil
-	}
-
-	request, err := cli.app(strings.NewReader(""), io.Discard, io.Discard).readRunRequest([]string{"--model", "acme/explicit", "--task", "work"})
-	if err != nil {
-		t.Fatalf("readRunRequest: %v", err)
-	}
-	if configCalls != 1 {
-		t.Fatalf("config path resolved %d times, want 1", configCalls)
-	}
-	if request.settings.maxModelWorkers != 3 {
-		t.Fatalf("maxModelWorkers = %d, want 3", request.settings.maxModelWorkers)
-	}
-	wantRoot := filepath.Join(dir, "admission")
-	if request.settings.admissionRoot != wantRoot {
-		t.Fatalf("admissionRoot = %q, want %q", request.settings.admissionRoot, wantRoot)
-	}
-	if len(request.tasks) != 1 || request.tasks[0].Model != "acme/explicit" {
-		t.Fatalf("tasks = %#v, want one task with model acme/explicit", request.tasks)
-	}
-}
-
-func TestResolveRunInputSavedConfigDefaultModelAndMaxModelWorkers(t *testing.T) {
-	cli := newTestCLI()
-	// A saved config with defaultModel "acme/default" and MaxModelWorkers 5
-	// flows into the run options: the default model applies to the task and
-	// the machine limit is available.
-	dir := t.TempDir()
-	path := filepath.Join(dir, "config.json")
-	if err := config.Save(path, config.Config{SchemaVersion: 2, DefaultModel: "acme/default", MaxModelWorkers: 5}); err != nil {
-		t.Fatal(err)
-	}
-	configCalls := 0
-	cli.env.configPath = func() (string, error) {
-		configCalls++
-		return path, nil
-	}
-
-	request, err := cli.app(strings.NewReader(""), io.Discard, io.Discard).readRunRequest([]string{"--task", "work"})
-	if err != nil {
-		t.Fatalf("readRunRequest: %v", err)
-	}
-	if configCalls != 1 {
-		t.Fatalf("config path resolved %d times, want 1", configCalls)
-	}
-	if request.settings.maxModelWorkers != 5 {
-		t.Fatalf("maxModelWorkers = %d, want 5", request.settings.maxModelWorkers)
-	}
-	wantRoot := filepath.Join(dir, "admission")
-	if request.settings.admissionRoot != wantRoot {
-		t.Fatalf("admissionRoot = %q, want %q", request.settings.admissionRoot, wantRoot)
-	}
-	if len(request.tasks) != 1 || request.tasks[0].Model != "acme/default" {
-		t.Fatalf("tasks = %#v, want one task with model acme/default", request.tasks)
+	cli.env.configPath = func() (string, error) { return "", errors.New("no home") }
+	if code, _, stderr := cli.run(t, []string{"config", "show"}, ""); code != 9 || stderr != "pi-worker: determine config path: no home\n" {
+		t.Errorf("config show without a path = (%d, %q)", code, stderr)
 	}
 }

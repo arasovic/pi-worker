@@ -231,3 +231,37 @@ func vacantPath(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "vacant")
 }
+
+// listing is a fixed answer for listRecords.
+func listing(runs ...runlog.Run) func(string) ([]runlog.Run, error) {
+	return func(string) ([]runlog.Run, error) { return runs, nil }
+}
+
+func requireContent(t *testing.T, path, want string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != want {
+		t.Fatalf("%s = (%q, %v), want %q", path, data, err, want)
+	}
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// swapForLink renames dir aside, links target in its place and returns where
+// dir went.
+func swapForLink(t *testing.T, dir, target string) string {
+	t.Helper()
+	aside := vacantPath(t)
+	if err := os.Rename(dir, aside); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, dir); err != nil {
+		t.Fatal(err)
+	}
+	return aside
+}
