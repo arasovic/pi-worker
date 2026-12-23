@@ -71,12 +71,12 @@ func TestValidate(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			err := Validate(test.cfg)
+			err := validate(test.cfg)
 			if test.wantErr && err == nil {
-				t.Fatalf("Validate(%+v) = nil, want error", test.cfg)
+				t.Fatalf("validate(%+v) = nil, want error", test.cfg)
 			}
 			if !test.wantErr && err != nil {
-				t.Fatalf("Validate(%+v) = %v, want nil", test.cfg, err)
+				t.Fatalf("validate(%+v) = %v, want nil", test.cfg, err)
 			}
 		})
 	}
@@ -757,7 +757,7 @@ func TestSaveReturnsDirectorySyncError(t *testing.T) {
 	failing.syncDir = func(string) error { return want }
 
 	path := filepath.Join(t.TempDir(), "config.json")
-	err := failing.save(path, Empty())
+	err := failing.save(path, empty())
 	if !errors.Is(err, want) {
 		t.Fatalf("save() error = %v, want wrapped %v", err, want)
 	}
@@ -789,7 +789,7 @@ func TestUserPath(t *testing.T) {
 func TestLoadOrEmptyAndUpdate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	cfg, err := LoadOrEmpty(path)
-	if err != nil || cfg != Empty() {
+	if err != nil || cfg != empty() {
 		t.Fatalf("LoadOrEmpty(missing) = %+v, %v, want the empty configuration", cfg, err)
 	}
 	if err := Update(path, func(c *Config) { c.MaxModelWorkers = 5 }); err != nil {
@@ -798,7 +798,7 @@ func TestLoadOrEmptyAndUpdate(t *testing.T) {
 	if err := Update(path, func(c *Config) { c.DefaultModel = "acme/m-1" }); err != nil {
 		t.Fatal(err)
 	}
-	want := Empty()
+	want := empty()
 	want.MaxModelWorkers, want.DefaultModel = 5, "acme/m-1"
 	if cfg, err = LoadOrEmpty(path); err != nil || cfg != want {
 		t.Fatalf("after two updates = %+v, %v, want %+v", cfg, err, want)

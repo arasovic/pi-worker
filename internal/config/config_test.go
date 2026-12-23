@@ -9,17 +9,17 @@ import (
 )
 
 func TestEmpty(t *testing.T) {
-	got := Empty()
+	got := empty()
 	want := Config{SchemaVersion: 2, MaxModelWorkers: 3}
 	if got != want {
-		t.Fatalf("Empty() = %+v, want %+v", got, want)
+		t.Fatalf("empty() = %+v, want %+v", got, want)
 	}
 }
 
 func TestConfigEmptyDefaultIsProviderNeutral(t *testing.T) {
 	cfg := Config{SchemaVersion: 2, MaxModelWorkers: 3}
-	if err := Validate(cfg); err != nil {
-		t.Fatalf("Validate(%+v) error: %v", cfg, err)
+	if err := validate(cfg); err != nil {
+		t.Fatalf("validate(%+v) error: %v", cfg, err)
 	}
 }
 
