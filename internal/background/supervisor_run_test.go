@@ -16,6 +16,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -121,8 +122,8 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 	if !loaded.Terminal {
 		t.Errorf("terminal = false, want true")
 	}
-	if loaded.State != RunCompleted {
-		t.Errorf("state = %q, want %q", loaded.State, RunCompleted)
+	if loaded.State != snapshot.RunCompleted {
+		t.Errorf("state = %q, want %q", loaded.State, snapshot.RunCompleted)
 	}
 	if loaded.Status == nil {
 		t.Fatal("status must not be nil on a terminal snapshot")
@@ -158,10 +159,10 @@ func TestRunAcceptedRunWithTwoCompletedTasks(t *testing.T) {
 		t.Fatalf("workers = %d, want %d", len(loaded.Workers), len(req.tasks))
 	}
 	for i, w := range loaded.Workers {
-		if w.State != WorkerCompleted {
-			t.Errorf("worker[%d].state = %q, want %q", i+1, w.State, WorkerCompleted)
+		if w.State != snapshot.WorkerCompleted {
+			t.Errorf("worker[%d].state = %q, want %q", i+1, w.State, snapshot.WorkerCompleted)
 		}
-		if !w.State.isTerminalWorkerState() {
+		if !w.State.Terminal() {
 			t.Errorf("worker[%d].state %q is not terminal", i+1, w.State)
 		}
 		if w.Result == nil {
@@ -218,7 +219,7 @@ func TestWriteFailedTerminalSnapshotKeepsTheRunWorktree(t *testing.T) {
 // writeFailedTerminalSnapshotForTest prepares a run, writes the failed
 // terminal snapshot for it, and returns that snapshot reloaded from the
 // store. It is the shared setup for the two result-shape tests below.
-func writeFailedTerminalSnapshotForTest(t *testing.T, req supervisorStartRequest) Snapshot {
+func writeFailedTerminalSnapshotForTest(t *testing.T, req supervisorStartRequest) snapshot.Snapshot {
 	t.Helper()
 	prep, err := prepareSupervisorStart(req)
 	if err != nil {
@@ -356,7 +357,7 @@ func (w *blockingLaunchWorker) releaseWorkers() {
 
 // describeSnapshotPhase words a snapshot for a wait that gave up: the failure
 // names the last thing the store really held, not just "timeout".
-func describeSnapshotPhase(snap Snapshot) string {
+func describeSnapshotPhase(snap snapshot.Snapshot) string {
 	states := make([]string, len(snap.Workers))
 	for i, w := range snap.Workers {
 		states[i] = string(w.State)
@@ -368,7 +369,7 @@ func describeSnapshotPhase(snap Snapshot) string {
 // made a non-terminal running phase durable, or the bounded deadline expires.
 // Store.Load validates what it reads, so a snapshot that reaches disk but
 // cannot be validated is reported through the load error.
-func waitForRunningSnapshot(t *testing.T, store *Store, runID string) Snapshot {
+func waitForRunningSnapshot(t *testing.T, store *snapshot.Store, runID string) snapshot.Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(runningSnapshotDeadline)
 	last := "nothing loaded yet"
@@ -378,7 +379,7 @@ func waitForRunningSnapshot(t *testing.T, store *Store, runID string) Snapshot {
 			last = fmt.Sprintf("load error: %v", err)
 		} else {
 			last = describeSnapshotPhase(snap)
-			if snap.State == RunRunning && !snap.Terminal {
+			if snap.State == snapshot.RunRunning && !snap.Terminal {
 				return snap
 			}
 		}
@@ -439,8 +440,8 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	if running.Terminal {
 		t.Errorf("mid-run terminal = true, want false")
 	}
-	if running.State != RunRunning {
-		t.Errorf("mid-run state = %q, want %q", running.State, RunRunning)
+	if running.State != snapshot.RunRunning {
+		t.Errorf("mid-run state = %q, want %q", running.State, snapshot.RunRunning)
 	}
 	if len(running.Workers) != len(req.tasks) {
 		t.Fatalf("mid-run workers = %d, want %d", len(running.Workers), len(req.tasks))
@@ -450,8 +451,8 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	}
 
 	launched := running.Workers[0]
-	if launched.State != WorkerRunning {
-		t.Errorf("worker 1 state = %q, want %q", launched.State, WorkerRunning)
+	if launched.State != snapshot.WorkerRunning {
+		t.Errorf("worker 1 state = %q, want %q", launched.State, snapshot.WorkerRunning)
 	}
 	if launched.Process == nil {
 		t.Fatal("worker 1 process must carry the observed launch")
@@ -470,8 +471,8 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	}
 
 	unobserved := running.Workers[1]
-	if unobserved.State != WorkerQueued {
-		t.Errorf("worker 2 state = %q, want %q", unobserved.State, WorkerQueued)
+	if unobserved.State != snapshot.WorkerQueued {
+		t.Errorf("worker 2 state = %q, want %q", unobserved.State, snapshot.WorkerQueued)
 	}
 	if unobserved.Process != nil {
 		t.Errorf("worker 2 process = %+v, want nil for a launch nobody observed", unobserved.Process)
@@ -495,15 +496,15 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)
 	}
-	if !loaded.Terminal || loaded.State != RunCompleted {
+	if !loaded.Terminal || loaded.State != snapshot.RunCompleted {
 		t.Fatalf("terminal snapshot = %s, want a terminal completed run", describeSnapshotPhase(loaded))
 	}
 	if err := loaded.Validate(); err != nil {
 		t.Fatalf("terminal snapshot failed validation: %v", err)
 	}
 	settled := loaded.Workers[1]
-	if settled.State != WorkerCompleted {
-		t.Errorf("worker 2 terminal state = %q, want %q", settled.State, WorkerCompleted)
+	if settled.State != snapshot.WorkerCompleted {
+		t.Errorf("worker 2 terminal state = %q, want %q", settled.State, snapshot.WorkerCompleted)
 	}
 	if settled.StartedAt != nil {
 		t.Errorf("worker 2 startedAt = %v, want nil: no start was ever observed", settled.StartedAt)
@@ -653,6 +654,30 @@ func (w launchReportingWorker) Run(_ context.Context, req pi.WorkerRequest) pi.W
 	}
 }
 
+// unwritableLaunchWorker turns snapshot.json into a directory while a launch
+// is reported, so the store cannot replace the running snapshot.
+type unwritableLaunchWorker struct {
+	launchReportingWorker
+	snapshotPath string
+}
+
+func (w unwritableLaunchWorker) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
+	report := req.OnProcessStart
+	if report != nil {
+		req.OnProcessStart = func(workerID, pid int) {
+			aside := w.snapshotPath + ".aside"
+			if err := errors.Join(os.Rename(w.snapshotPath, aside), os.Mkdir(w.snapshotPath, 0o700)); err != nil {
+				panic(err)
+			}
+			report(workerID, pid)
+			if err := errors.Join(os.Remove(w.snapshotPath), os.Rename(aside, w.snapshotPath)); err != nil {
+				panic(err)
+			}
+		}
+	}
+	return w.launchReportingWorker.Run(ctx, req)
+}
+
 // TestRunAcceptedRunIdentityFailureFailsTheRun requires that a worker whose
 // process identity could not be sampled fails the run as an internal failure
 // even though every task completed: the terminal snapshot carries the failed
@@ -739,17 +764,6 @@ func TestRunAcceptedRunPersistFailureDoesNotFailTheRun(t *testing.T) {
 	req.workspace = t.TempDir()
 	req.verify = nil
 
-	originalTemp := createSnapshotTemp
-	calls := 0
-	createSnapshotTemp = func(dir, pattern string) (snapshotWriteFile, error) {
-		calls++
-		if calls == 1 {
-			return nil, errors.New("injected running-snapshot failure")
-		}
-		return originalTemp(dir, pattern)
-	}
-	t.Cleanup(func() { createSnapshotTemp = originalTemp })
-
 	var stderr strings.Builder
 	originalStderr := supervisorStderr
 	supervisorStderr = &stderr
@@ -760,14 +774,13 @@ func TestRunAcceptedRunPersistFailureDoesNotFailTheRun(t *testing.T) {
 		t.Fatalf("prepareSupervisorStart: %v", err)
 	}
 	stored := supervisorStartResult{request: req, preparation: prep, accepted: true}
-	worker := launchReportingWorker{report: map[int]int{1: os.Getpid()}}
+	worker := unwritableLaunchWorker{
+		launchReportingWorker: launchReportingWorker{report: map[int]int{1: os.Getpid()}},
+		snapshotPath:          filepath.Join(req.backgroundRoot, req.runID, runlog.SnapshotFileName),
+	}
 	if err := runAcceptedRunWith(context.Background(), worker, stored); err != nil {
 		t.Fatalf("runAcceptedRunWith: %v, want nil for a persist-only failure", err)
 	}
-	if calls < 2 {
-		t.Fatalf("createSnapshotTemp called %d times, want at least 2 (running and terminal)", calls)
-	}
-
 	loaded, err := prep.store.Load(req.runID)
 	if err != nil {
 		t.Fatalf("reload terminal snapshot: %v", err)

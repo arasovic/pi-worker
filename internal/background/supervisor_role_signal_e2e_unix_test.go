@@ -11,6 +11,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"golang.org/x/sys/unix"
@@ -67,7 +68,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		t.Fatal("handoff reported a non-accepted result")
 	}
 
-	store, err := NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.backgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
@@ -77,7 +78,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		if loadErr != nil {
 			t.Fatalf("load running snapshot: %v", loadErr)
 		}
-		if snap.State == RunRunning && !snap.Terminal {
+		if snap.State == snapshot.RunRunning && !snap.Terminal {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -119,7 +120,7 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		}
 	}
 
-	var snap Snapshot
+	var snap snapshot.Snapshot
 	for {
 		snap, err = store.Load(req.runID)
 		if err != nil {
@@ -136,15 +137,15 @@ func runSupervisorRoleSignalCase(t *testing.T, descendantEnv string, secondSigna
 		time.Sleep(50 * time.Millisecond)
 	}
 	elapsed := time.Since(started)
-	if snap.State != RunCancelled {
-		t.Fatalf("terminal snapshot after %s has state %q, want %q", elapsed, snap.State, RunCancelled)
+	if snap.State != snapshot.RunCancelled {
+		t.Fatalf("terminal snapshot after %s has state %q, want %q", elapsed, snap.State, snapshot.RunCancelled)
 	}
 	if len(snap.Workers) != 1 {
 		t.Fatalf("terminal snapshot after %s has %d workers, want 1", elapsed, len(snap.Workers))
 	}
 	worker := snap.Workers[0]
-	if worker.State != WorkerCancelled {
-		t.Fatalf("terminal snapshot after %s has worker state %q, want %q", elapsed, worker.State, WorkerCancelled)
+	if worker.State != snapshot.WorkerCancelled {
+		t.Fatalf("terminal snapshot after %s has worker state %q, want %q", elapsed, worker.State, snapshot.WorkerCancelled)
 	}
 	if worker.FinishedAt == nil {
 		t.Fatalf("cancelled terminal worker has no finishedAt after %s", elapsed)

@@ -1,7 +1,7 @@
-// Package background defines the snapshot carried across run
+// Package snapshot defines the snapshot carried across run
 // lifecycle phases — the accepted-state record written before workers
 // start, describing tasks, workers, workspace and supervisor identity.
-package background
+package snapshot
 
 import (
 	"encoding/json"
@@ -51,11 +51,6 @@ func snapshotPath(root, runID string) string {
 	return filepath.Join(root, runID, runlog.SnapshotFileName)
 }
 
-// debugLogPath returns <root>/<runId>/debug.log.
-func debugLogPath(root, runID string) string {
-	return filepath.Join(root, runID, runlog.DebugLogFileName)
-}
-
 // Store provides snapshot read and write access through a per-run directory
 // layout: <root>/<runId>/snapshot.json.
 type Store struct {
@@ -91,7 +86,7 @@ func NewStore(root string) (*Store, error) {
 // and maxStateBytes in internal/admission: the three documents are
 // comparably small and the same ceiling keeps any of them from
 // exhausting memory.
-const maxSnapshotBytes int64 = 32 << 20
+const MaxSnapshotBytes int64 = 32 << 20
 
 // beforeSnapshotOpen is called once by Load between its check of the
 // snapshot path and the open of that path. The product never assigns
@@ -172,8 +167,8 @@ func (s *Store) Load(runID string) (Snapshot, error) {
 	if !si.Mode().IsRegular() {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): %s exists but is not a regular file", runID, path)
 	}
-	if si.Size() < 0 || si.Size() > maxSnapshotBytes {
-		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is too large (%d bytes exceeds %d bytes)", runID, path, si.Size(), maxSnapshotBytes)
+	if si.Size() < 0 || si.Size() > MaxSnapshotBytes {
+		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is too large (%d bytes exceeds %d bytes)", runID, path, si.Size(), MaxSnapshotBytes)
 	}
 
 	// The test-only seam: between the checks above and the open
@@ -198,12 +193,12 @@ func (s *Store) Load(runID string) (Snapshot, error) {
 	if !opened.Mode().IsRegular() {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is not a regular file", runID, path)
 	}
-	if opened.Size() < 0 || opened.Size() > maxSnapshotBytes {
-		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is too large (%d bytes exceeds %d bytes)", runID, path, opened.Size(), maxSnapshotBytes)
+	if opened.Size() < 0 || opened.Size() > MaxSnapshotBytes {
+		return Snapshot{}, fmt.Errorf("load snapshot (%s): snapshot %s is too large (%d bytes exceeds %d bytes)", runID, path, opened.Size(), MaxSnapshotBytes)
 	}
 
 	// Unknown fields are accepted here.
-	dec := json.NewDecoder(io.LimitReader(f, maxSnapshotBytes))
+	dec := json.NewDecoder(io.LimitReader(f, MaxSnapshotBytes))
 	var snap Snapshot
 	if err := dec.Decode(&snap); err != nil {
 		return Snapshot{}, fmt.Errorf("load snapshot (%s): decode: %w", runID, err)
@@ -667,12 +662,12 @@ func (s *Store) Remove(runID string) error {
 // SnapshotTooLargeError reports that a snapshot's encoded form would exceed
 // the store's write ceiling. Size is the number of encoded bytes the store
 // measured, the trailing newline included.
-type SnapshotTooLargeError struct {
+type TooLargeError struct {
 	Size int64
 }
 
-func (e *SnapshotTooLargeError) Error() string {
-	return fmt.Sprintf("snapshot is too large to store (%d bytes exceeds %d bytes)", e.Size, maxSnapshotBytes)
+func (e *TooLargeError) Error() string {
+	return fmt.Sprintf("snapshot is too large to store (%d bytes exceeds %d bytes)", e.Size, MaxSnapshotBytes)
 }
 
 // encodeSnapshot marshals s as compact JSON followed by exactly one newline.
@@ -685,8 +680,8 @@ func encodeSnapshot(s Snapshot) ([]byte, error) {
 		return nil, err
 	}
 	data = append(data, '\n')
-	if int64(len(data)) > maxSnapshotBytes {
-		return nil, &SnapshotTooLargeError{Size: int64(len(data))}
+	if int64(len(data)) > MaxSnapshotBytes {
+		return nil, &TooLargeError{Size: int64(len(data))}
 	}
 	return data, nil
 }

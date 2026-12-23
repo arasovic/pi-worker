@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
@@ -284,7 +285,7 @@ func TestWorkerHostFlowStarterExitAllowsExecutionToComplete(t *testing.T) {
 	// Durable outcomes: the accepted snapshot is untouched (the run
 	// lifecycle update slice is out of scope), the admission state is
 	// empty, and the fake Pi exited.
-	store, err := NewStore(backgroundRoot)
+	store, err := snapshot.NewStore(backgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
@@ -292,7 +293,7 @@ func TestWorkerHostFlowStarterExitAllowsExecutionToComplete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load accepted snapshot: %v", err)
 	}
-	if loaded.State != RunAccepted || loaded.Terminal {
+	if loaded.State != snapshot.RunAccepted || loaded.Terminal {
 		t.Fatalf("snapshot state = %q terminal=%v, want untouched accepted", loaded.State, loaded.Terminal)
 	}
 	if st := bgtest.ReadAdmissionState(t, admissionRoot); len(st.Tickets) != 0 || st.NextSequence != 2 {
@@ -386,7 +387,7 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	// untouched, and the admission state preserves the killed
 	// supervisor's leased ticket — reaped only by a future
 	// reconciliation, which no test may run for it here.
-	store, err := NewStore(backgroundRoot)
+	store, err := snapshot.NewStore(backgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
@@ -394,7 +395,7 @@ func TestWorkerHostFlowSupervisorHardKillCleansPiAndDescendants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load accepted snapshot: %v", err)
 	}
-	if loaded.State != RunAccepted {
+	if loaded.State != snapshot.RunAccepted {
 		t.Fatalf("snapshot state = %q, want untouched accepted", loaded.State)
 	}
 	st := bgtest.ReadAdmissionState(t, admissionRoot)

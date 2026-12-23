@@ -10,10 +10,9 @@ import (
 	"os"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/runlog"
+	"golang.org/x/sys/unix"
 )
 
 // workerHostWriteGrace bounds every response-frame write the child host

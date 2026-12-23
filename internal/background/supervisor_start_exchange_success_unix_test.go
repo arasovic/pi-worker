@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -173,7 +174,7 @@ func readStartReply(t *testing.T, fx *startExchangeFixture) ([]byte, supervisorS
 // equalSnapshots reports whether two snapshots are identical at the
 // fidelity the wire can express: empty per-worker Writes and Data slices
 // normalize to nil before the comparison.
-func equalSnapshots(a, b Snapshot) bool {
+func equalSnapshots(a, b snapshot.Snapshot) bool {
 	return reflect.DeepEqual(normalizeEmptyWorkerSlices(a), normalizeEmptyWorkerSlices(b))
 }
 
@@ -267,7 +268,7 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 	if !reply.accepted() {
 		t.Fatalf("reply rejected the accepted exchange: %q", reply.reason)
 	}
-	if reply.snapshot.RunID != req.runID || reply.snapshot.State != RunAccepted {
+	if reply.snapshot.RunID != req.runID || reply.snapshot.State != snapshot.RunAccepted {
 		t.Fatalf("reply snapshot identity mismatch: runId=%q state=%q", reply.snapshot.RunID, reply.snapshot.State)
 	}
 

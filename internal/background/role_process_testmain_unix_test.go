@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -295,18 +296,18 @@ func runWorkerHostProtocolFailureChild(pipes *childRolePipes) {
 // acceptance, so the replies they put on the wire are strictly valid and
 // fully bound to the request and to the exact child PID except for the
 // deliberate wire damage each mode applies.
-func supervisorHandoffChildAcceptedSnapshot(pipes *childRolePipes) (Snapshot, error) {
+func supervisorHandoffChildAcceptedSnapshot(pipes *childRolePipes) (snapshot.Snapshot, error) {
 	payload, err := readFrame(pipes.requestReader, privateFrameLimit)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("read request frame: %w", err)
+		return snapshot.Snapshot{}, fmt.Errorf("read request frame: %w", err)
 	}
 	req, err := decodeSupervisorStartRequest(payload)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("decode request frame: %w", err)
+		return snapshot.Snapshot{}, fmt.Errorf("decode request frame: %w", err)
 	}
 	prep, err := prepareSupervisorStart(req)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("prepare acceptance: %w", err)
+		return snapshot.Snapshot{}, fmt.Errorf("prepare acceptance: %w", err)
 	}
 	return prep.snapshot, nil
 }

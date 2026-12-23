@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -146,7 +147,7 @@ type StartedRun struct {
 	// to the exact detached process now running the tasks. It is the
 	// acceptance answer, not the current state: the run was still going
 	// when Start returned.
-	Snapshot Snapshot
+	Snapshot snapshot.Snapshot
 }
 
 // validateStartOptions rejects the Start arguments the request validator
@@ -175,7 +176,7 @@ func (m *Manager) validateStartOptions(opts StartOptions) error {
 // lines to. It exists only once a worker of that run has started, and only
 // when the run was started with debug on.
 func (m *Manager) DebugLogPath(runID string) string {
-	return debugLogPath(m.rootOf(runID), runID)
+	return filepath.Join(m.rootOf(runID), runID, runlog.DebugLogFileName)
 }
 
 // Status returns the latest durable Snapshot of one run. It waits for
@@ -196,22 +197,22 @@ func (m *Manager) DebugLogPath(runID string) string {
 // existed at all: the error of those cases comes from the Store, which
 // refuses to read anything that is not exactly one valid snapshot of the run
 // it was asked for.
-func (m *Manager) Status(runID string) (Snapshot, error) {
+func (m *Manager) Status(runID string) (snapshot.Snapshot, error) {
 	root := m.rootOf(runID)
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("status (%s): construct store: %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("status (%s): construct store: %w", runID, err)
 	}
 	snap, err := store.Load(runID)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("status (%s): %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("status (%s): %w", runID, err)
 	}
 	if snap.Terminal || runlog.OwnerAlive(filepath.Join(root, runID), snap.Supervisor.PID, snap.Supervisor.CreateTime) {
 		return snap, nil
 	}
 	snap, err = store.Load(runID)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("status (%s): %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("status (%s): %w", runID, err)
 	}
 	if snap.Terminal {
 		return snap, nil
@@ -234,7 +235,7 @@ func (m *Manager) Status(runID string) (Snapshot, error) {
 // with no snapshot yet or a snapshot that cannot be decoded, is reported
 // with the zero Snapshot, so a run whose state nobody can read is never
 // passed off as a run that is merely still going.
-func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration) (Snapshot, error) {
+func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration) (snapshot.Snapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -244,18 +245,18 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 		defer cancel()
 	}
 	if m == nil {
-		return Snapshot{}, fmt.Errorf("wait (%s): nil manager", runID)
+		return snapshot.Snapshot{}, fmt.Errorf("wait (%s): nil manager", runID)
 	}
 	root := m.rootOf(runID)
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("wait (%s): construct store: %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("wait (%s): construct store: %w", runID, err)
 	}
 	if _, err := runlog.ParseRunID(runID); err != nil {
-		return Snapshot{}, fmt.Errorf("wait (%s): %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("wait (%s): %w", runID, err)
 	}
 
-	var latest Snapshot
+	var latest snapshot.Snapshot
 	for {
 		// Read before consulting cancellation: a terminal snapshot that is
 		// already durable is this call's answer however it was started, and
@@ -269,7 +270,7 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 			// report, and the reason it cannot report one is the read, not the
 			// bound: handing back a zero Snapshot with the context error would
 			// print a run with no identity as a run that is merely still going.
-			return Snapshot{}, fmt.Errorf("wait (%s): %w", runID, loadErr)
+			return snapshot.Snapshot{}, fmt.Errorf("wait (%s): %w", runID, loadErr)
 		}
 		if snap.Terminal {
 			return snap, nil
@@ -277,7 +278,7 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 		if !ownerAlive(filepath.Join(root, runID), snap.Supervisor.PID, snap.Supervisor.CreateTime) {
 			snap, loadErr = store.Load(runID)
 			if loadErr != nil {
-				return Snapshot{}, fmt.Errorf("wait (%s): %w", runID, loadErr)
+				return snapshot.Snapshot{}, fmt.Errorf("wait (%s): %w", runID, loadErr)
 			}
 			if snap.Terminal {
 				return snap, nil

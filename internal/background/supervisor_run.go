@@ -12,11 +12,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 // supervisorLaunch is what the run observer learned about one worker while
@@ -25,7 +25,7 @@ import (
 // observed. A launch whose identity the process table could not answer
 // carries no process at all rather than an invented one.
 type supervisorLaunch struct {
-	process   *ProcessIdentity
+	process   *snapshot.ProcessIdentity
 	startedAt time.Time
 }
 
@@ -43,8 +43,8 @@ type supervisorLaunch struct {
 // that copy becomes durable.
 type supervisorRunObserver struct {
 	mu       sync.Mutex
-	store    *Store
-	durable  Snapshot
+	store    *snapshot.Store
+	durable  snapshot.Snapshot
 	launched map[int]supervisorLaunch
 	// identityFailures are launches whose process identity could not be
 	// sampled: each is a fact the terminal snapshot can never carry, so each
@@ -60,8 +60,8 @@ type supervisorRunObserver struct {
 // newSupervisorRunObserver returns the observer for one accepted run. The
 // durable Snapshot it starts from is the one acceptance persisted; store may
 // be nil for an observer that records launches without persisting anything.
-func newSupervisorRunObserver(store *Store, accepted Snapshot) *supervisorRunObserver {
-	workers := make([]WorkerSnapshot, len(accepted.Workers))
+func newSupervisorRunObserver(store *snapshot.Store, accepted snapshot.Snapshot) *supervisorRunObserver {
+	workers := make([]snapshot.Worker, len(accepted.Workers))
 	copy(workers, accepted.Workers)
 	durable := accepted
 	durable.Workers = workers
@@ -79,7 +79,7 @@ func (o *supervisorRunObserver) observer() pi.ProcessObserver {
 		launch := supervisorLaunch{startedAt: time.Now().UTC()}
 		created, err := supervisorPidCreateTime(pid)
 		if err == nil {
-			launch.process = &ProcessIdentity{PID: pid, CreateTime: created}
+			launch.process = &snapshot.ProcessIdentity{PID: pid, CreateTime: created}
 		}
 
 		o.mu.Lock()
@@ -97,19 +97,19 @@ func (o *supervisorRunObserver) observer() pi.ProcessObserver {
 		}
 
 		pending := o.snapshotLocked()
-		workers := make([]WorkerSnapshot, len(pending.Workers))
+		workers := make([]snapshot.Worker, len(pending.Workers))
 		copy(workers, pending.Workers)
 		pending.Workers = workers
 
 		now := launch.startedAt
-		pending.State = RunRunning
+		pending.State = snapshot.RunRunning
 		pending.Terminal = false
 		pending.UpdatedAt = now
 		for i := range pending.Workers {
 			if pending.Workers[i].WorkerID != workerID {
 				continue
 			}
-			pending.Workers[i].State = WorkerRunning
+			pending.Workers[i].State = snapshot.WorkerRunning
 			pending.Workers[i].StartedAt = &now
 			pending.Workers[i].Process = launch.process
 			pending.Workers[i].FinishedAt = nil
@@ -142,7 +142,7 @@ func (o *supervisorRunObserver) activity() pi.ActivityObserver {
 		pending := o.snapshotLocked()
 		running := false
 		for i := range pending.Workers {
-			if pending.Workers[i].WorkerID == workerID && pending.Workers[i].State == WorkerRunning {
+			if pending.Workers[i].WorkerID == workerID && pending.Workers[i].State == snapshot.WorkerRunning {
 				running = true
 				break
 			}
@@ -151,7 +151,7 @@ func (o *supervisorRunObserver) activity() pi.ActivityObserver {
 			return
 		}
 
-		workers := make([]WorkerSnapshot, len(pending.Workers))
+		workers := make([]snapshot.Worker, len(pending.Workers))
 		copy(workers, pending.Workers)
 		pending.Workers = workers
 
@@ -177,11 +177,11 @@ func (o *supervisorRunObserver) activity() pi.ActivityObserver {
 
 // current returns the last snapshot this run made durable, or the accepted
 // snapshot it started from when nothing was persisted since.
-func (o *supervisorRunObserver) current() Snapshot {
+func (o *supervisorRunObserver) current() snapshot.Snapshot {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	snap := o.snapshotLocked()
-	workers := make([]WorkerSnapshot, len(snap.Workers))
+	workers := make([]snapshot.Worker, len(snap.Workers))
 	copy(workers, snap.Workers)
 	snap.Workers = workers
 	return snap
@@ -232,34 +232,16 @@ func (o *supervisorRunObserver) notePersistFailure(err error) {
 // snapshotLocked reads the durable snapshot. o.mu must be held, and the
 // result shares its worker slice with what the observer keeps: callers that
 // mutate must copy first.
-func (o *supervisorRunObserver) snapshotLocked() Snapshot {
+func (o *supervisorRunObserver) snapshotLocked() snapshot.Snapshot {
 	return o.durable
 }
 
 // supervisorPidCreateTime samples a process's creation time. Tests replace it
 // to control whether an identity can be recorded, the way ownerAlive is
 // replaced in manager.go.
-var supervisorPidCreateTime = pidCreateTime
-
-// pidCreateTime returns the process-table creation time of pid in
-// milliseconds. A launch can never be recorded with an invented time: the
-// process table must answer, and answer positively, for the identity to exist.
-func pidCreateTime(pid int) (int64, error) {
-	if pid <= 0 {
-		return 0, fmt.Errorf("invalid pid %d", pid)
-	}
-	p, err := process.NewProcess(int32(pid))
-	if err != nil {
-		return 0, fmt.Errorf("observe process %d: %w", pid, err)
-	}
-	created, err := p.CreateTime()
-	if err != nil {
-		return 0, fmt.Errorf("observe process %d creation time: %w", pid, err)
-	}
-	if created <= 0 {
-		return 0, fmt.Errorf("observe process %d: creation time %d is not positive", pid, created)
-	}
-	return created, nil
+var supervisorPidCreateTime = func(pid int) (int64, error) {
+	identity, err := snapshot.IdentifyProcess(pid)
+	return identity.CreateTime, err
 }
 
 // supervisorStderr is where the supervisor writes the failures it must not
@@ -273,7 +255,7 @@ var supervisorStderr io.Writer = os.Stderr
 func runAcceptedRun(ctx context.Context, executable string, result supervisorStartResult) error {
 	adapter := newWorkerHostAdapter(executable, result.request.piExecutable)
 	if result.request.debug {
-		adapter.debugLog = debugLogPath(result.request.backgroundRoot, result.request.runID)
+		adapter.debugLog = filepath.Join(result.request.backgroundRoot, result.request.runID, runlog.DebugLogFileName)
 		adapter.debugStart = result.request.acceptedAt
 	}
 	if !result.request.noTranscript {
@@ -367,7 +349,7 @@ func runAcceptedRunWith(ctx context.Context, worker pi.Worker, result supervisor
 	}
 	stored := terminal
 	if err := store.Replace(terminal); err != nil {
-		var tooLarge *SnapshotTooLargeError
+		var tooLarge *snapshot.TooLargeError
 		if !errors.As(err, &tooLarge) {
 			errs = append(errs, fmt.Errorf("run accepted run (%s): replace terminal snapshot: %w", req.runID, err))
 		} else {
@@ -438,7 +420,7 @@ func observerFailures(runID string, errs []error) []error {
 // The controller error's text is kept as the snapshot's Error: it is the
 // line a foreground run prints after "pi-worker: ", and the result document
 // has no field that carries it.
-func buildTerminalRunSnapshot(base Snapshot, runResult run.Result, launches *supervisorRunObserver, runErr error) (Snapshot, error) {
+func buildTerminalRunSnapshot(base snapshot.Snapshot, runResult run.Result, launches *supervisorRunObserver, runErr error) (snapshot.Snapshot, error) {
 	status := runResult.Status
 	var runError *contracts.RunError
 	if runErr != nil {
@@ -447,17 +429,17 @@ func buildTerminalRunSnapshot(base Snapshot, runResult run.Result, launches *sup
 		status, runError = run.RunFailure(runResult)
 	}
 	if len(runResult.Workers) != len(base.Workers) {
-		return Snapshot{}, fmt.Errorf("controller returned %d worker results for %d workers", len(runResult.Workers), len(base.Workers))
+		return snapshot.Snapshot{}, fmt.Errorf("controller returned %d worker results for %d workers", len(runResult.Workers), len(base.Workers))
 	}
 	state, err := terminalRunState(status)
 	if err != nil {
-		return Snapshot{}, err
+		return snapshot.Snapshot{}, err
 	}
 	outcome := contracts.RunOutcome(status, runError)
 
 	now := time.Now().UTC()
 	terminal := base
-	workers := make([]WorkerSnapshot, len(base.Workers))
+	workers := make([]snapshot.Worker, len(base.Workers))
 	copy(workers, base.Workers)
 	terminal.Workers = workers
 	terminal.State = state
@@ -482,7 +464,7 @@ func buildTerminalRunSnapshot(base Snapshot, runResult run.Result, launches *sup
 		worker := &terminal.Workers[i]
 		workerState, err := terminalWorkerState(runResult.Workers[i].Status)
 		if err != nil {
-			return Snapshot{}, fmt.Errorf("worker %d: %w", i+1, err)
+			return snapshot.Snapshot{}, fmt.Errorf("worker %d: %w", i+1, err)
 		}
 		worker.State = workerState
 		worker.Result = &runResult.Workers[i]
@@ -492,7 +474,7 @@ func buildTerminalRunSnapshot(base Snapshot, runResult run.Result, launches *sup
 		// stay nil rather than taking the moment this function ran or the
 		// supervisor's identity as substitutes.
 		var started *time.Time
-		var observed *ProcessIdentity
+		var observed *snapshot.ProcessIdentity
 		if launch, ok := launches.launch(worker.WorkerID); ok {
 			startedAt := launch.startedAt
 			started = &startedAt
@@ -518,9 +500,9 @@ func buildTerminalRunSnapshot(base Snapshot, runResult run.Result, launches *sup
 // keeps its status, state and outcome, so a caller that stops at the outcome
 // word still sees it. The controller's result is never mutated: both views of
 // each worker's answer are copied before they are cleared.
-func reduceTerminalSnapshotForSize(terminal Snapshot, size *SnapshotTooLargeError) Snapshot {
+func reduceTerminalSnapshotForSize(terminal snapshot.Snapshot, size *snapshot.TooLargeError) snapshot.Snapshot {
 	reduced := terminal
-	message := fmt.Sprintf("result too large to store (%d bytes exceeds %d bytes); worker answer texts were dropped", size.Size, maxSnapshotBytes)
+	message := fmt.Sprintf("result too large to store (%d bytes exceeds %d bytes); worker answer texts were dropped", size.Size, snapshot.MaxSnapshotBytes)
 	if terminal.Error != "" {
 		message = terminal.Error + "; " + message
 	}
@@ -531,7 +513,7 @@ func reduceTerminalSnapshotForSize(terminal Snapshot, size *SnapshotTooLargeErro
 		outcome := contracts.OutcomeInternalError
 		reduced.Status = &failed
 		reduced.Outcome = &outcome
-		reduced.State = RunFailed
+		reduced.State = snapshot.RunFailed
 	}
 
 	if terminal.Result != nil {
@@ -554,7 +536,7 @@ func reduceTerminalSnapshotForSize(terminal Snapshot, size *SnapshotTooLargeErro
 	// result, so each is replaced by a copy before its answer texts are
 	// cleared: clearing in place would mutate the controller's result.
 	if len(terminal.Workers) > 0 {
-		workers := make([]WorkerSnapshot, len(terminal.Workers))
+		workers := make([]snapshot.Worker, len(terminal.Workers))
 		copy(workers, terminal.Workers)
 		for i := range workers {
 			if workers[i].Result == nil {
@@ -592,7 +574,7 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	for i := range workers {
 		workers[i] = pi.WorkerResult{
 			Model:  running.Workers[i].Task.Model,
-			Status: string(WorkerError),
+			Status: string(snapshot.WorkerError),
 			Error:  message,
 		}
 		if running.Workers[i].Task.WritesDeclared {
@@ -658,9 +640,9 @@ func supervisorRunError(status contracts.RunStatus, runErr error) *contracts.Run
 // terminalRunState maps a run status onto the terminal RunState. The two
 // share their string values, but an unmapped value would persist a snapshot
 // no reader can validate, so it is refused here instead.
-func terminalRunState(status contracts.RunStatus) (RunState, error) {
-	switch state := RunState(string(status)); state {
-	case RunCompleted, RunPartial, RunFailed, RunTimedOut, RunCancelled:
+func terminalRunState(status contracts.RunStatus) (snapshot.RunState, error) {
+	switch state := snapshot.RunState(string(status)); state {
+	case snapshot.RunCompleted, snapshot.RunPartial, snapshot.RunFailed, snapshot.RunTimedOut, snapshot.RunCancelled:
 		return state, nil
 	default:
 		return "", fmt.Errorf("unexpected run status %q", string(status))
@@ -669,9 +651,9 @@ func terminalRunState(status contracts.RunStatus) (RunState, error) {
 
 // terminalWorkerState maps one worker result status onto the terminal
 // WorkerState, refusing anything a snapshot cannot carry.
-func terminalWorkerState(status string) (WorkerState, error) {
-	switch state := WorkerState(status); state {
-	case WorkerCompleted, WorkerFailed, WorkerTimedOut, WorkerCancelled, WorkerUnavailable, WorkerError:
+func terminalWorkerState(status string) (snapshot.WorkerState, error) {
+	switch state := snapshot.WorkerState(status); state {
+	case snapshot.WorkerCompleted, snapshot.WorkerFailed, snapshot.WorkerTimedOut, snapshot.WorkerCancelled, snapshot.WorkerUnavailable, snapshot.WorkerError:
 		return state, nil
 	default:
 		return "", fmt.Errorf("unexpected worker status %q", status)

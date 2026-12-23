@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -27,13 +27,13 @@ func writeRunDir(t *testing.T, parent, runID string) string {
 	if err != nil {
 		t.Fatalf("ParseRunID: %v", err)
 	}
-	snap, err := background.NewSnapshot(runID, acceptedAt, "/ws-dir",
-		background.ProcessIdentity{PID: deadPID, CreateTime: 1000},
+	snap, err := snapshot.New(runID, acceptedAt, "/ws-dir",
+		snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
 		[]run.Task{{Prompt: "go", Model: "acme/m-1"}}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
-	store, err := background.NewStore(parent)
+	store, err := snapshot.NewStore(parent)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

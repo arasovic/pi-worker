@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
@@ -29,7 +30,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load running snapshot: %v", err)
 	}
-	if before.Workers[0].State != WorkerRunning {
+	if before.Workers[0].State != snapshot.WorkerRunning {
 		t.Fatalf("worker 1 state = %q, want running", before.Workers[0].State)
 	}
 	if before.Workers[0].Activity != nil {
@@ -58,7 +59,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	}
 	// The queued sibling saw nothing: activity is per worker, and a worker
 	// that has not started must not be given one.
-	if sibling := got.Workers[1]; sibling.State != WorkerQueued || sibling.Activity != nil {
+	if sibling := got.Workers[1]; sibling.State != snapshot.WorkerQueued || sibling.Activity != nil {
 		t.Fatalf("worker 2 = %+v, want queued with no activity", sibling)
 	}
 	if err := got.Validate(); err != nil {
@@ -85,7 +86,7 @@ func TestSupervisorRunObserverActivityReplaceFailureIsSilent(t *testing.T) {
 	}
 
 	// Remove the run directory so the next Replace cannot succeed.
-	if err := os.RemoveAll(filepath.Join(prep.store.root, string(req.runID))); err != nil {
+	if err := os.RemoveAll(filepath.Join(req.backgroundRoot, string(req.runID))); err != nil {
 		t.Fatalf("remove run directory: %v", err)
 	}
 	observer.activity()(1, pi.Activity{LastEventAt: time.Now().UTC(), ToolCalls: 1})

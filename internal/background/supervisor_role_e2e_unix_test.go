@@ -9,6 +9,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -58,7 +59,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 		t.Fatal("handoff reported a non-accepted result")
 	}
 
-	store, err := NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.backgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store: %v", err)
 	}
@@ -67,7 +68,7 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 	// honest way to observe the run is to read the durable snapshot until
 	// it turns terminal. The last state seen is reported on failure: a run
 	// stuck at accepted and one stuck at running are different defects.
-	var snap Snapshot
+	var snap snapshot.Snapshot
 	deadline := time.Now().Add(e2eTerminalDeadline)
 	for {
 		snap, err = store.Load(req.runID)
@@ -84,15 +85,15 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	if snap.State != RunCompleted {
-		t.Fatalf("terminal state = %q, want %q; snapshot = %+v", snap.State, RunCompleted, snap)
+	if snap.State != snapshot.RunCompleted {
+		t.Fatalf("terminal state = %q, want %q; snapshot = %+v", snap.State, snapshot.RunCompleted, snap)
 	}
 	if len(snap.Workers) != 1 {
 		t.Fatalf("workers = %d, want 1", len(snap.Workers))
 	}
 	worker := snap.Workers[0]
-	if worker.State != WorkerCompleted {
-		t.Fatalf("worker state = %q, want %q", worker.State, WorkerCompleted)
+	if worker.State != snapshot.WorkerCompleted {
+		t.Fatalf("worker state = %q, want %q", worker.State, snapshot.WorkerCompleted)
 	}
 	if worker.Result == nil {
 		t.Fatal("terminal worker carries no result")
@@ -134,8 +135,8 @@ func TestSupervisorRoleRunsAcceptedRunEndToEnd(t *testing.T) {
 
 // workerStates lists the per-worker states of a snapshot for a failure
 // message.
-func workerStates(snap Snapshot) []WorkerState {
-	states := make([]WorkerState, 0, len(snap.Workers))
+func workerStates(snap snapshot.Snapshot) []snapshot.WorkerState {
+	states := make([]snapshot.WorkerState, 0, len(snap.Workers))
 	for _, worker := range snap.Workers {
 		states = append(states, worker.State)
 	}

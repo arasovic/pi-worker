@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"golang.org/x/sys/unix"
 )
@@ -21,18 +22,18 @@ var supervisorSignal = func(pid int) error { return unix.Kill(pid, unix.SIGTERM)
 // A free lock, or one that cannot be probed, sends nothing.
 // It never writes a snapshot and never waits for either the supervisor or the
 // run. A terminal snapshot is returned without consulting the process table.
-func (m *Manager) Cancel(runID string) (Snapshot, error) {
+func (m *Manager) Cancel(runID string) (snapshot.Snapshot, error) {
 	if m == nil {
-		return Snapshot{}, fmt.Errorf("cancel (%s): nil manager", runID)
+		return snapshot.Snapshot{}, fmt.Errorf("cancel (%s): nil manager", runID)
 	}
 	root := m.rootOf(runID)
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("cancel (%s): construct store: %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("cancel (%s): construct store: %w", runID, err)
 	}
 	snap, err := store.Load(runID)
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("cancel (%s): %w", runID, err)
+		return snapshot.Snapshot{}, fmt.Errorf("cancel (%s): %w", runID, err)
 	}
 	if snap.Terminal {
 		return snap, nil

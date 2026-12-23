@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"os"
@@ -7,45 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
-
-// createUnlockedSnapshot stores snap in the shape a version before the owner
-// lock wrote: Create, then release and remove the lock file, so the recorded
-// supervisor process alone decides the run's liveness.
-func createUnlockedSnapshot(store *Store, snap Snapshot) error {
-	lock, err := store.Create(snap)
-	if err != nil {
-		return err
-	}
-	lock.Close()
-	return os.Remove(filepath.Join(store.root, snap.RunID, runlog.OwnerLockName))
-}
-
-// completedSnapshot turns an accepted-state snapshot into the valid terminal
-// completed form tests store, so a test that already holds a snapshot can
-// persist the same run as finished through the store.
-func completedSnapshot(t *testing.T, snap Snapshot) Snapshot {
-	t.Helper()
-	finishedAt := snap.AcceptedAt.Add(time.Second)
-	snap.State = RunCompleted
-	snap.Terminal = true
-	snap.UpdatedAt = finishedAt
-	snap.Status = ptrRunStatus(contracts.RunCompleted)
-	outcome := contracts.OutcomeCompleted
-	snap.Outcome = &outcome
-	for i := range snap.Workers {
-		snap.Workers[i].State = WorkerCompleted
-		snap.Workers[i].FinishedAt = &finishedAt
-	}
-	if err := snap.Validate(); err != nil {
-		t.Fatalf("validate terminal snapshot: %v", err)
-	}
-	return snap
-}
 
 // createTerminalSnapshot builds and stores one completed background run
 // under root, carrying one worker per model in models, and returns the
@@ -57,7 +22,7 @@ func createTerminalSnapshot(t *testing.T, root, runID string, acceptedAt time.Ti
 	for i, model := range models {
 		tasks[i] = run.Task{Prompt: "task", Model: model, ThinkingLevel: pi.ThinkingLow}
 	}
-	snap, err := NewSnapshot(runID, acceptedAt, "/test-workspace", ProcessIdentity{PID: 1, CreateTime: 1}, tasks, time.Minute, nil)
+	snap, err := New(runID, acceptedAt, "/test-workspace", ProcessIdentity{PID: 1, CreateTime: 1}, tasks, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}

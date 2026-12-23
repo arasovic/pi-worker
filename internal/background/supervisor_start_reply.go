@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/durable"
 )
 
@@ -18,7 +19,7 @@ const supervisorStartReplySchemaVersion = 1
 // one validated accepted Snapshot, or exactly one non-blank rejection
 // message. The zero reply carries neither and is never produced.
 type supervisorStartReply struct {
-	snapshot Snapshot
+	snapshot snapshot.Snapshot
 	reason   string
 }
 
@@ -34,9 +35,9 @@ func (r supervisorStartReply) accepted() bool { return r.reason == "" }
 // supervisorStartReplyDecodeJSON and parses each payload from its raw
 // bytes.
 type supervisorStartReplyJSON struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	Snapshot      *Snapshot `json:"accepted,omitempty"`
-	Reason        *string   `json:"rejected,omitempty"`
+	SchemaVersion int                `json:"schemaVersion"`
+	Snapshot      *snapshot.Snapshot `json:"accepted,omitempty"`
+	Reason        *string            `json:"rejected,omitempty"`
 }
 
 // supervisorStartReplyDecodeJSON is the decode-only wire shape of a
@@ -60,12 +61,12 @@ func isJSONNull(raw json.RawMessage) bool {
 // accepted state, and returns its reply as JSON bytes. Validate already
 // refuses a terminal accepted snapshot, so no separate terminal check is
 // needed here.
-func encodeSupervisorStartAccepted(snap Snapshot) ([]byte, error) {
+func encodeSupervisorStartAccepted(snap snapshot.Snapshot) ([]byte, error) {
 	if err := snap.Validate(); err != nil {
 		return nil, fmt.Errorf("encode supervisor start reply: validate snapshot: %w", err)
 	}
-	if snap.State != RunAccepted {
-		return nil, fmt.Errorf("encode supervisor start reply: snapshot state must be %q, got %q", RunAccepted, snap.State)
+	if snap.State != snapshot.RunAccepted {
+		return nil, fmt.Errorf("encode supervisor start reply: snapshot state must be %q, got %q", snapshot.RunAccepted, snap.State)
 	}
 	return marshalSupervisorStartReply(supervisorStartReply{snapshot: snap})
 }
@@ -127,15 +128,15 @@ func decodeSupervisorStartReply(data []byte) (supervisorStartReply, error) {
 		if isJSONNull(wire.Accepted) {
 			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: accepted must not be null")
 		}
-		var snap Snapshot
+		var snap snapshot.Snapshot
 		if err := durable.DecodeStrict(bytes.NewReader(wire.Accepted), &snap); err != nil {
 			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: accepted: %w", err)
 		}
 		if err := snap.Validate(); err != nil {
 			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: accepted snapshot is invalid: %w", err)
 		}
-		if snap.State != RunAccepted {
-			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: snapshot state must be %q, got %q", RunAccepted, snap.State)
+		if snap.State != snapshot.RunAccepted {
+			return supervisorStartReply{}, fmt.Errorf("decode supervisor start reply: snapshot state must be %q, got %q", snapshot.RunAccepted, snap.State)
 		}
 		return supervisorStartReply{snapshot: snap}, nil
 	default:

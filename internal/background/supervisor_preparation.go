@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/arasovic/pi-worker/internal/admission"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 )
 
 // supervisorPreparation is the unconfirmed result of one production
@@ -28,8 +29,8 @@ type supervisorPreparation struct {
 	// and cleared again only after rollback successfully removes the
 	// Snapshot.
 	snapshotCreated bool
-	snapshot        Snapshot
-	store           *Store
+	snapshot        snapshot.Snapshot
+	store           *snapshot.Store
 	tickets         []*admission.QueueTicket
 	// ownerLock is the run directory's owner lock Store.Create took. It
 	// is held from the durable Snapshot on and released only by rollback
@@ -78,7 +79,7 @@ func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation,
 	}
 
 	// Phase 2 — construct the snapshot store.
-	store, err := NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.backgroundRoot)
 	if err != nil {
 		return nil, fmt.Errorf("prepare supervisor start (run %s): construct store: %w", req.runID, err)
 	}
@@ -96,11 +97,11 @@ func prepareSupervisorStart(req supervisorStartRequest) (*supervisorPreparation,
 	owner := gate.OwnerIdentity()
 
 	// Phase 5 — build the accepted snapshot using exactly that identity.
-	snapshot, err := NewSnapshot(
+	snapshot, err := snapshot.New(
 		req.runID,
 		req.acceptedAt,
 		req.workspace,
-		ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime},
+		snapshot.ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime},
 		req.tasks,
 		req.executionTimeout,
 		req.worktree,

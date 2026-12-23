@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 )
@@ -23,21 +24,21 @@ const replyFixtureRunID = "20260901T120000Z-4242"
 // Snapshot built as a plain struct value: exactly one queued worker with
 // one declared write and one data file. Each call returns fresh memory so
 // tests may mutate freely.
-func acceptedSnapshotFixture() Snapshot {
+func acceptedSnapshotFixture() snapshot.Snapshot {
 	now := replyFixtureTime
-	return Snapshot{
+	return snapshot.Snapshot{
 		SchemaVersion: 1,
 		RunID:         replyFixtureRunID,
-		State:         RunAccepted,
+		State:         snapshot.RunAccepted,
 		Terminal:      false,
 		AcceptedAt:    now,
 		UpdatedAt:     now,
 		Workspace:     "/ws",
-		Supervisor:    ProcessIdentity{PID: 1, CreateTime: 100},
-		Workers: []WorkerSnapshot{
+		Supervisor:    snapshot.ProcessIdentity{PID: 1, CreateTime: 100},
+		Workers: []snapshot.Worker{
 			{
 				WorkerID:         1,
-				State:            WorkerQueued,
+				State:            snapshot.WorkerQueued,
 				AcceptedAt:       now,
 				QueueDeadline:    now.Add(15 * time.Minute),
 				ExecutionTimeout: "1m0s",
@@ -58,15 +59,15 @@ func acceptedSnapshotFixture() Snapshot {
 // the running state in a way that satisfies Snapshot.Validate on its
 // own: one worker running with a startedAt and a process identity.
 // Each call returns fresh memory so tests may mutate freely.
-func runningSnapshotFixture() Snapshot {
+func runningSnapshotFixture() snapshot.Snapshot {
 	snap := acceptedSnapshotFixture()
-	snap.State = RunRunning
+	snap.State = snapshot.RunRunning
 	started := snap.AcceptedAt.Add(time.Second)
 	w := snap.Workers[0]
-	w.State = WorkerRunning
+	w.State = snapshot.WorkerRunning
 	w.StartedAt = &started
-	w.Process = &ProcessIdentity{PID: 7, CreateTime: 200}
-	snap.Workers = []WorkerSnapshot{w}
+	w.Process = &snapshot.ProcessIdentity{PID: 7, CreateTime: 200}
+	snap.Workers = []snapshot.Worker{w}
 	return snap
 }
 
@@ -383,7 +384,7 @@ func TestSupervisorStartReplyDecodeRejectsBlankRejection(t *testing.T) {
 
 // replyWireWithInvalidSnapshot returns an accepted wire document whose
 // embedded snapshot fails Snapshot.Validate after the specific mutation.
-func replyWireWithInvalidSnapshot(t *testing.T, mutate func(*Snapshot)) []byte {
+func replyWireWithInvalidSnapshot(t *testing.T, mutate func(*snapshot.Snapshot)) []byte {
 	t.Helper()
 	snap := acceptedSnapshotFixture()
 	mutate(&snap)
@@ -399,12 +400,12 @@ func replyWireWithInvalidSnapshot(t *testing.T, mutate func(*Snapshot)) []byte {
 func TestSupervisorStartReplyEncodeSnapshotValidation(t *testing.T) {
 	tests := []struct {
 		name    string
-		mutate  func(*Snapshot)
+		mutate  func(*snapshot.Snapshot)
 		wantErr string
 	}{
-		{"invalid snapshot", func(s *Snapshot) { s.Workspace = "" }, "workspace must not be empty"},
-		{"terminal snapshot", func(s *Snapshot) { s.Terminal = true }, "accepted: terminal must be false"},
-		{"non-accepted state", func(s *Snapshot) { *s = runningSnapshotFixture() }, `state must be "accepted", got "running"`},
+		{"invalid snapshot", func(s *snapshot.Snapshot) { s.Workspace = "" }, "workspace must not be empty"},
+		{"terminal snapshot", func(s *snapshot.Snapshot) { s.Terminal = true }, "accepted: terminal must be false"},
+		{"non-accepted state", func(s *snapshot.Snapshot) { *s = runningSnapshotFixture() }, `state must be "accepted", got "running"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -444,8 +445,8 @@ func TestSupervisorStartReplyDecodeRejectsBadAcceptedSnapshot(t *testing.T) {
 		data    []byte
 		wantErr string
 	}{
-		{"invalid snapshot", replyWireWithInvalidSnapshot(t, func(s *Snapshot) { s.Workspace = "" }), "accepted snapshot is invalid: workspace must not be empty"},
-		{"terminal snapshot", replyWireWithInvalidSnapshot(t, func(s *Snapshot) { s.Terminal = true }), "accepted snapshot is invalid: accepted: terminal must be false"},
+		{"invalid snapshot", replyWireWithInvalidSnapshot(t, func(s *snapshot.Snapshot) { s.Workspace = "" }), "accepted snapshot is invalid: workspace must not be empty"},
+		{"terminal snapshot", replyWireWithInvalidSnapshot(t, func(s *snapshot.Snapshot) { s.Terminal = true }), "accepted snapshot is invalid: accepted: terminal must be false"},
 		{"non-accepted state", runningWire, `snapshot state must be "accepted", got "running"`},
 	}
 	for _, tt := range tests {

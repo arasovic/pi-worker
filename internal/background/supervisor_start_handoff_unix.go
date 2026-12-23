@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -27,7 +28,7 @@ import (
 // supervisor scheduling regardless, while a non-accepted result never
 // carries a usable snapshot and the child has been closed and reaped.
 type supervisorStartHandoffResult struct {
-	snapshot Snapshot
+	snapshot snapshot.Snapshot
 	accepted bool
 }
 
@@ -356,7 +357,7 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 // accepted return are never passed here: the child already rolled back its
 // own state before rejecting, and acceptance is never rolled back.
 func discardUnacceptedStartSnapshot(req supervisorStartRequest) error {
-	store, err := NewStore(req.backgroundRoot)
+	store, err := snapshot.NewStore(req.backgroundRoot)
 	if err != nil {
 		return fmt.Errorf("start supervisor handoff: roll back unaccepted snapshot: %w", err)
 	}
@@ -376,7 +377,7 @@ func discardUnacceptedStartSnapshot(req supervisorStartRequest) error {
 // execution timeout — and to the exact spawned supervisor PID. Every
 // mismatch is reported; any mismatch is a protocol failure and the
 // handoff must not accept the supervisor.
-func bindSupervisorStartAccepted(req supervisorStartRequest, snap Snapshot, supervisorPID int) error {
+func bindSupervisorStartAccepted(req supervisorStartRequest, snap snapshot.Snapshot, supervisorPID int) error {
 	var errs []error
 
 	if snap.RunID != req.runID {

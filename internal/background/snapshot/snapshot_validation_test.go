@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"encoding/json"
@@ -14,7 +14,7 @@ import (
 // returning it for further mutation by callers.
 func oneTaskSnapshot(t *testing.T, task run.Task) Snapshot {
 	t.Helper()
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 		ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("build one-task snapshot: %v", err)
@@ -29,7 +29,7 @@ func TestValidate_WorkerAcceptedAtNonUTC(t *testing.T) {
 	w := snap.Workers[0]
 	// Same instant but in zero-offset zone — location is not UTC.
 	w.AcceptedAt = w.AcceptedAt.In(time.FixedZone("zero", 0))
-	snap.Workers = []WorkerSnapshot{w}
+	snap.Workers = []Worker{w}
 	err := snap.Validate()
 	if err == nil {
 		t.Fatal("expected error, got nil")
@@ -50,7 +50,7 @@ func TestNewSnapshot_MultiWorkerMissingDeclaration(t *testing.T) {
 		first.Writes = run.WriteDeclaration{}
 		second.Writes = run.WriteDeclaration{}
 
-		snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+		snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{first, second}, time.Minute, nil)
 		if err != nil {
 			t.Fatalf("NewSnapshot with no declaration on either worker: %v", err)
@@ -71,7 +71,7 @@ func TestNewSnapshot_MultiWorkerMissingDeclaration(t *testing.T) {
 		// One declared and one did not: the declaration must be all-or-none.
 		second.Writes = run.WriteDeclaration{}
 
-		_, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+		_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{first, second}, time.Minute, nil)
 		if err == nil {
 			t.Fatal("expected error, got nil")
@@ -95,7 +95,7 @@ func TestNewSnapshot_InvalidWritePaths(t *testing.T) {
 	for _, wp := range badPaths {
 		task := fixtureTask()
 		task.Writes = run.WriteDeclaration{Declared: true, Paths: []string{wp}}
-		_, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+		_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 			ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
 		if err == nil {
 			t.Errorf("path %q: expected error, got nil", wp)
@@ -106,7 +106,7 @@ func TestNewSnapshot_InvalidWritePaths(t *testing.T) {
 		Prompt: "dup", Model: "fake/model",
 		Writes: run.WriteDeclaration{Declared: true, Paths: []string{"x", "x"}},
 	}
-	_, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+	_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 		ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
 	if err == nil {
 		t.Fatal("expected error for duplicate paths, got nil")
@@ -140,7 +140,7 @@ func TestNewSnapshot_PathOverlap_TwoWorkers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			a := goodBase(tc.pathsA)
 			b := goodBase(tc.pathsB)
-			_, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+			_, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 				ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{a, b}, time.Minute, nil)
 			if tc.wantOK {
 				if err != nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -23,11 +24,11 @@ func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
 		t.Fatalf("observe test process: %v", err)
 	}
 
-	snap, err := NewSnapshot(
+	snap, err := snapshot.New(
 		makeRunID(fixtureTime),
 		fixtureTime,
 		t.TempDir(),
-		ProcessIdentity{PID: os.Getpid(), CreateTime: created},
+		snapshot.ProcessIdentity{PID: os.Getpid(), CreateTime: created},
 		[]run.Task{fixtureTask()},
 		time.Minute,
 		nil,
@@ -36,24 +37,24 @@ func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
 		t.Fatalf("build snapshot: %v", err)
 	}
 	finishedAt := fixtureTime.Add(time.Second)
-	snap.State = RunCompleted
+	snap.State = snapshot.RunCompleted
 	snap.Terminal = true
 	snap.UpdatedAt = finishedAt
 	snap.Status = ptrRunStatus(contracts.RunCompleted)
 	outcome := contracts.OutcomeCompleted
 	snap.Outcome = &outcome
-	snap.Workers[0].State = WorkerCompleted
+	snap.Workers[0].State = snapshot.WorkerCompleted
 	snap.Workers[0].FinishedAt = &finishedAt
 	if err := snap.Validate(); err != nil {
 		t.Fatalf("build terminal snapshot: %v", err)
 	}
 
 	root := t.TempDir()
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := createUnlockedSnapshot(store, snap); err != nil {
+	if err := createUnlockedSnapshot(store, root, snap); err != nil {
 		t.Fatalf("store terminal snapshot: %v", err)
 	}
 	manager, err := NewManager(root, "", t.TempDir(), 1)

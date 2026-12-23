@@ -1,7 +1,7 @@
-// Package background defines the snapshot carried across run
+// Package snapshot defines the snapshot carried across run
 // lifecycle phases — the accepted-state record written before workers
 // start, describing tasks, workers, workspace and supervisor identity.
-package background
+package snapshot
 
 import (
 	"errors"
@@ -78,7 +78,7 @@ type Snapshot struct {
 	Workspace     string               `json:"workspace"`
 	Worktree      *worktree.Prepared   `json:"worktree,omitempty"`
 	Supervisor    ProcessIdentity      `json:"supervisor"`
-	Workers       []WorkerSnapshot     `json:"workers"`
+	Workers       []Worker             `json:"workers"`
 	Status        *contracts.RunStatus `json:"status,omitempty"`
 	Outcome       *contracts.Outcome   `json:"outcome,omitempty"`
 	Result        *run.Result          `json:"result,omitempty"`
@@ -89,7 +89,7 @@ type Snapshot struct {
 }
 
 // WorkerSnapshot is one worker's role inside a snapshot.
-type WorkerSnapshot struct {
+type Worker struct {
 	WorkerID         int                `json:"workerId"`
 	State            WorkerState        `json:"state"`
 	AcceptedAt       time.Time          `json:"acceptedAt"`
@@ -238,7 +238,7 @@ func (s Snapshot) Validate() error {
 		}
 		anyRunningOrTerminal := false
 		for _, w := range s.Workers {
-			if w.State == WorkerRunning || w.State.isTerminalWorkerState() {
+			if w.State == WorkerRunning || w.State.Terminal() {
 				anyRunningOrTerminal = true
 			}
 		}
@@ -267,7 +267,7 @@ func (s Snapshot) Validate() error {
 			}
 		}
 		for _, w := range s.Workers {
-			if !w.State.isTerminalWorkerState() {
+			if !w.State.Terminal() {
 				errs = append(errs, fmt.Sprintf("worker[%d]: must be terminal", w.WorkerID))
 			}
 		}
@@ -366,8 +366,8 @@ func validRunState(rs RunState) bool {
 	return false
 }
 
-// isTerminalWorkerState reports whether ws is one of the terminal WorkerState values.
-func (ws WorkerState) isTerminalWorkerState() bool {
+// Terminal reports whether ws is one of the states a finished worker can have.
+func (ws WorkerState) Terminal() bool {
 	switch ws {
 	case WorkerCompleted, WorkerFailed, WorkerTimedOut,
 		WorkerCancelled, WorkerUnavailable, WorkerError:
@@ -378,7 +378,7 @@ func (ws WorkerState) isTerminalWorkerState() bool {
 
 // validateWorker checks per-worker rules.  Returns a slice of messages
 // so callers can accumulate into a single error string.
-func validateWorker(w WorkerSnapshot, snapAccepted, snapUpdated time.Time) []string {
+func validateWorker(w Worker, snapAccepted, snapUpdated time.Time) []string {
 	var errs []string
 
 	// acceptedAt equals snapshot acceptedAt; queueDeadline equals
@@ -487,7 +487,7 @@ func validateWorker(w WorkerSnapshot, snapAccepted, snapUpdated time.Time) []str
 			errs = append(errs, fmt.Sprintf("worker[%d]: running must not have result", w.WorkerID))
 		}
 	default:
-		if !w.State.isTerminalWorkerState() {
+		if !w.State.Terminal() {
 			errs = append(errs, fmt.Sprintf("worker[%d]: unknown worker state %q", w.WorkerID, w.State))
 		} else {
 			if w.FinishedAt == nil {
@@ -612,7 +612,7 @@ func hasDotDot(p string) bool {
 
 // NewSnapshot builds an accepted, non-terminal Snapshot ready for
 // serialization and transport.
-func NewSnapshot(
+func New(
 	runID string,
 	acceptedAt time.Time,
 	workspace string,
@@ -660,9 +660,9 @@ func NewSnapshot(
 	projected := run.ProjectTasks(tasks)
 	deadline := acceptedAt.Add(run.QueueBudget)
 
-	workers := make([]WorkerSnapshot, len(projected))
+	workers := make([]Worker, len(projected))
 	for i, proj := range projected {
-		workers[i] = WorkerSnapshot{
+		workers[i] = Worker{
 			WorkerID:         i + 1,
 			State:            WorkerQueued,
 			AcceptedAt:       acceptedAt,

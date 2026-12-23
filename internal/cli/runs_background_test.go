@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -37,7 +37,7 @@ func TestRunsWorkerAnswerRunningActivity(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := runsWorkerAnswer(background.WorkerSnapshot{Activity: tt.activity})
+			got := runsWorkerAnswer(snapshot.Worker{Activity: tt.activity})
 			if got != tt.want {
 				t.Fatalf("runsWorkerAnswer = %q, want %q", got, tt.want)
 			}
@@ -49,7 +49,7 @@ func TestRunsWorkerAnswerRunningActivity(t *testing.T) {
 // keeps today's answer text even when it also carries the retained activity.
 func TestRunsWorkerAnswerFinishedUnchanged(t *testing.T) {
 	at := time.Date(2026, 9, 26, 21, 40, 12, 0, time.UTC)
-	worker := background.WorkerSnapshot{
+	worker := snapshot.Worker{
 		Activity: &pi.Activity{LastEventAt: at, LastTool: "bash", ToolCalls: 34},
 		Result:   &pi.WorkerResult{Explanation: "the answer\nwrapped"},
 	}
@@ -61,7 +61,7 @@ func TestRunsWorkerAnswerFinishedUnchanged(t *testing.T) {
 // renderRunsSnapshotText renders one snapshot's human block into a buffer and
 // returns stdout, failing the test if the render reports a non-zero code or
 // writes to stderr.
-func renderRunsSnapshotText(t *testing.T, snap background.Snapshot) string {
+func renderRunsSnapshotText(t *testing.T, snap snapshot.Snapshot) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	if code := renderRunsSnapshot(&stdout, &stderr, false, snap, ""); code != 0 {
@@ -90,16 +90,16 @@ func lineWithPrefix(text, prefix string) (string, bool) {
 // timeoutRunsSnapshot is a finished, timed-out snapshot whose ANSWER column
 // shows the timeout error and whose result carries a warning and a wrap-up
 // report: the arrangement issue #370 is about.
-func timeoutRunsSnapshot(workerID int, report string) background.Snapshot {
+func timeoutRunsSnapshot(workerID int, report string) snapshot.Snapshot {
 	outcome := contracts.OutcomeTimeout
-	return background.Snapshot{
+	return snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
-		State:    background.RunTimedOut,
+		State:    snapshot.RunTimedOut,
 		Terminal: true,
 		Outcome:  &outcome,
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: workerID,
-			State:    background.WorkerTimedOut,
+			State:    snapshot.WorkerTimedOut,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result: &pi.WorkerResult{
 				Status:             pi.StatusTimedOut,
@@ -199,14 +199,14 @@ func TestRenderRunsSnapshotReportCutOnRuneBoundary(t *testing.T) {
 // worker with an explanation and no warning adds nothing: no empty line, no
 // extra lines, just the table and the outcome line.
 func TestRenderRunsSnapshotWithoutExtraLinesMatchesTableOnly(t *testing.T) {
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
-		State:    background.RunCompleted,
+		State:    snapshot.RunCompleted,
 		Terminal: true,
 		Outcome:  outcomePtr(contracts.OutcomeCompleted),
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: 1,
-			State:    background.WorkerCompleted,
+			State:    snapshot.WorkerCompleted,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result:   &pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "the final answer"},
 		}},
@@ -232,12 +232,12 @@ func TestRenderRunsSnapshotWithoutExtraLinesMatchesTableOnly(t *testing.T) {
 // worker whose ANSWER column already shows its partial explanation gets no
 // report line. Dropping that condition makes this test fail.
 func TestRenderRunsSnapshotDoesNotRepeatShownPartialExplanation(t *testing.T) {
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
 		Terminal: true,
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: 1,
-			State:    background.WorkerCompleted,
+			State:    snapshot.WorkerCompleted,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result: &pi.WorkerResult{
 				Status:             pi.StatusCompleted,
@@ -261,9 +261,9 @@ func TestRenderRunsSnapshotDoesNotRepeatShownPartialExplanation(t *testing.T) {
 // that the extra lines follow worker order and that the full-text pointer is
 // printed once no matter how many reports were cut.
 func TestRenderRunsSnapshotExtraLinesFollowWorkerOrderAndFullTextOnce(t *testing.T) {
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID: "20260926T222744Z-7099",
-		Workers: []background.WorkerSnapshot{
+		Workers: []snapshot.Worker{
 			{
 				WorkerID: 1,
 				Task:     run.TaskProjection{Model: "acme/m-1"},
@@ -327,9 +327,9 @@ func TestRenderRunsSnapshotJSONIsUnchangedByExtraLines(t *testing.T) {
 // run carrying its result document shows the same check lines a foreground
 // run prints, between the table and the outcome line.
 func TestRenderRunsSnapshotPrintsRunChecksBeforeOutcome(t *testing.T) {
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
-		State:    background.RunCompleted,
+		State:    snapshot.RunCompleted,
 		Terminal: true,
 		Outcome:  outcomePtr(contracts.OutcomeCompleted),
 		Result: &run.Result{
@@ -337,9 +337,9 @@ func TestRenderRunsSnapshotPrintsRunChecksBeforeOutcome(t *testing.T) {
 			Verification: &run.Verification{ExitCode: 0},
 			Changes:      &run.Changes{Omitted: "not a git repository"},
 		},
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: 1,
-			State:    background.WorkerCompleted,
+			State:    snapshot.WorkerCompleted,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result:   &pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "the final answer"},
 		}},
@@ -359,9 +359,9 @@ func TestRenderRunsSnapshotPrintsRunChecksBeforeOutcome(t *testing.T) {
 // 5 under a printed outcome=internal-error.
 func TestRunsWaitExitsByStoredOutcome(t *testing.T) {
 	status := contracts.RunFailed
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
-		State:    background.RunFailed,
+		State:    snapshot.RunFailed,
 		Terminal: true,
 		Status:   &status,
 		Outcome:  outcomePtr(contracts.OutcomeInternalError),
@@ -370,9 +370,9 @@ func TestRunsWaitExitsByStoredOutcome(t *testing.T) {
 			Outcome: contracts.OutcomeInternalError,
 			Workers: []pi.WorkerResult{{Status: pi.StatusCompleted, Explanation: "the final answer"}},
 		},
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: 1,
-			State:    background.WorkerCompleted,
+			State:    snapshot.WorkerCompleted,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result:   &pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "the final answer"},
 		}},
@@ -395,16 +395,16 @@ func TestRunsRenderPrintsTheRunError(t *testing.T) {
 	const runErr = `verification: exec: "x": executable file not found in $PATH`
 	const wantLine = "pi-worker: " + runErr + "\n"
 	failed := contracts.OutcomeInternalError
-	snap := background.Snapshot{
+	snap := snapshot.Snapshot{
 		RunID:    "20260926T222744Z-7099",
-		State:    background.RunFailed,
+		State:    snapshot.RunFailed,
 		Terminal: true,
 		Outcome:  &failed,
 		Result:   &run.Result{Status: contracts.RunFailed, Outcome: failed},
 		Error:    runErr,
-		Workers: []background.WorkerSnapshot{{
+		Workers: []snapshot.Worker{{
 			WorkerID: 1,
-			State:    background.WorkerCompleted,
+			State:    snapshot.WorkerCompleted,
 			Task:     run.TaskProjection{Model: "acme/m-1"},
 			Result:   &pi.WorkerResult{Status: pi.StatusCompleted, Explanation: "done"},
 		}},

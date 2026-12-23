@@ -2,9 +2,13 @@
 
 package background
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
+)
 
 // Cancel cannot signal a supervisor on a platform that cannot host one.
-func (m *Manager) Cancel(runID string) (Snapshot, error) {
-	return Snapshot{}, fmt.Errorf("cancel (%s): background runs are not supported on this platform", runID)
+func (m *Manager) Cancel(runID string) (snapshot.Snapshot, error) {
+	return snapshot.Snapshot{}, fmt.Errorf("cancel (%s): background runs are not supported on this platform", runID)
 }

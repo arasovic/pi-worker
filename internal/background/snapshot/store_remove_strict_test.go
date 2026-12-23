@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"encoding/json"

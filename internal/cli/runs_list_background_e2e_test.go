@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -24,13 +24,13 @@ func TestRunsListIncludesRunDirectories(t *testing.T) {
 	withRunlogDir(t, dir)
 	acceptedAt := time.Date(2026, 8, 30, 10, 20, 0, 0, time.UTC)
 	dirRunID := "20260830T102000Z-2"
-	snap, err := background.NewSnapshot(dirRunID, acceptedAt, "/ws-dir",
-		background.ProcessIdentity{PID: deadPID, CreateTime: 1000},
+	snap, err := snapshot.New(dirRunID, acceptedAt, "/ws-dir",
+		snapshot.ProcessIdentity{PID: deadPID, CreateTime: 1000},
 		[]run.Task{{Prompt: "go", Model: "acme/m-1"}}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
-	store, err := background.NewStore(dir)
+	store, err := snapshot.NewStore(dir)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

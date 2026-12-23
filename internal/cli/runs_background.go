@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
@@ -189,7 +190,7 @@ func runsCancelCommand(parent context.Context, opts runsOptions, stdout, stderr 
 // runsRenderWaited prints what a wait came back with and carries the exit
 // code of the state that was printed: a finished run's own code, and the
 // timeout code 7 for the live state a wait that ran out reports.
-func runsRenderWaited(stdout, stderr io.Writer, opts runsOptions, snap background.Snapshot, note string) int {
+func runsRenderWaited(stdout, stderr io.Writer, opts runsOptions, snap snapshot.Snapshot, note string) int {
 	// A finished run with its result document prints what the same run
 	// prints in the foreground; a wait that ran out, and a terminal state
 	// with no result document, keep the table.
@@ -211,10 +212,10 @@ func runsRenderWaited(stdout, stderr io.Writer, opts runsOptions, snap backgroun
 // snapshot, reporting a failure with its exit code already chosen. A dead
 // supervisor is not a read failure: the snapshot comes back with the
 // SupervisorUnavailableError so the caller can print the state it is.
-func runsReadStatus(runID string, stderr io.Writer) (background.Snapshot, error, int) {
+func runsReadStatus(runID string, stderr io.Writer) (snapshot.Snapshot, error, int) {
 	manager, code := runsManager(stderr)
 	if code != 0 {
-		return background.Snapshot{}, nil, code
+		return snapshot.Snapshot{}, nil, code
 	}
 	snap, err := manager.Status(runID)
 	if err != nil {
@@ -223,9 +224,9 @@ func runsReadStatus(runID string, stderr io.Writer) (background.Snapshot, error,
 			return snap, err, 9
 		}
 		if code := runsReadFailure(runID, err, stderr); code != 0 {
-			return background.Snapshot{}, err, code
+			return snapshot.Snapshot{}, err, code
 		}
-		return background.Snapshot{}, err, 9
+		return snapshot.Snapshot{}, err, 9
 	}
 	return snap, nil, 0
 }
@@ -296,7 +297,7 @@ func runsReadFailure(runID string, err error, stderr io.Writer) int {
 // controller error the result's fields alone do not show, so it is not
 // recomputed from the result here: the printed outcome word and the exit
 // code cannot disagree.
-func runsFinishedExitCode(snap background.Snapshot) int {
+func runsFinishedExitCode(snap snapshot.Snapshot) int {
 	if snap.Outcome != nil {
 		return contracts.OutcomeExitCode(*snap.Outcome)
 	}
@@ -320,7 +321,7 @@ func runsFinishedExitCode(snap background.Snapshot) int {
 // the run's check lines. note is the one line a caller adds
 // for itself, and it goes to stderr: a wait that ran out says so beside the
 // state it printed, where a machine reading stdout is unaffected.
-func renderRunsSnapshot(stdout, stderr io.Writer, jsonOutput bool, snap background.Snapshot, note string) int {
+func renderRunsSnapshot(stdout, stderr io.Writer, jsonOutput bool, snap snapshot.Snapshot, note string) int {
 	printRunError(snap, stderr)
 	if jsonOutput {
 		data, err := json.Marshal(snap)
@@ -388,7 +389,7 @@ func renderRunsSnapshot(stdout, stderr io.Writer, jsonOutput bool, snap backgrou
 // printRunError prints the run-level error a finished run ended with on
 // stderr, the line a foreground run prints for the same error — with or
 // without --json.
-func printRunError(snap background.Snapshot, stderr io.Writer) {
+func printRunError(snap snapshot.Snapshot, stderr io.Writer) {
 	if snap.Error != "" {
 		fmt.Fprintf(stderr, "pi-worker: %s\n", snap.Error)
 	}
@@ -401,7 +402,7 @@ func printRunError(snap background.Snapshot, stderr io.Writer) {
 // was cut short, one final line points at the --json document that carries
 // the whole text. The lines are in worker order; no lines are returned when
 // there is nothing extra to show.
-func runsSnapshotExtraLines(snap background.Snapshot) []string {
+func runsSnapshotExtraLines(snap snapshot.Snapshot) []string {
 	var lines []string
 	reportCut := false
 	for _, worker := range snap.Workers {
@@ -451,7 +452,7 @@ func runsReportStart(text string) (string, bool) {
 // is — a caller can then tell progress from a stall. A queued worker with no
 // activity carries nothing here. Newlines are folded to spaces: the block is
 // one line per worker, and `--json` carries the text verbatim.
-func runsWorkerAnswer(worker background.WorkerSnapshot) string {
+func runsWorkerAnswer(worker snapshot.Worker) string {
 	if worker.Result == nil {
 		if worker.Activity == nil {
 			return ""

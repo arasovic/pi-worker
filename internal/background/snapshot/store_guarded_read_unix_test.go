@@ -1,6 +1,6 @@
 //go:build darwin || linux
 
-package background
+package snapshot
 
 import (
 	"os"
@@ -38,7 +38,7 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	}
 
 	snapPath := snapshotPath(root, runID)
-	if err := os.Truncate(snapPath, maxSnapshotBytes+1); err != nil {
+	if err := os.Truncate(snapPath, MaxSnapshotBytes+1); err != nil {
 		t.Fatalf("truncate snapshot: %v", err)
 	}
 
@@ -49,7 +49,7 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	if !strings.Contains(err.Error(), "too large") {
 		t.Errorf("want 'too large' refusal, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), strconv.FormatInt(maxSnapshotBytes+1, 10)) {
+	if !strings.Contains(err.Error(), strconv.FormatInt(MaxSnapshotBytes+1, 10)) {
 		t.Errorf("want refusal to name the size, got: %v", err)
 	}
 
@@ -57,8 +57,8 @@ func TestLoadRefusesOversizedSnapshot(t *testing.T) {
 	if statErr != nil {
 		t.Fatalf("stat snapshot after refused Load: %v", statErr)
 	}
-	if fi.Size() != maxSnapshotBytes+1 {
-		t.Errorf("snapshot size = %d; want unchanged %d", fi.Size(), maxSnapshotBytes+1)
+	if fi.Size() != MaxSnapshotBytes+1 {
+		t.Errorf("snapshot size = %d; want unchanged %d", fi.Size(), MaxSnapshotBytes+1)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestLoadRefusesOversizedSnapshotSwappedInBeforeOpen(t *testing.T) {
 	if err := os.WriteFile(swapPath, validSnapshotBytes(t), 0o600); err != nil {
 		t.Fatalf("write swap file: %v", err)
 	}
-	if err := os.Truncate(swapPath, maxSnapshotBytes+1); err != nil {
+	if err := os.Truncate(swapPath, MaxSnapshotBytes+1); err != nil {
 		t.Fatalf("truncate swap file: %v", err)
 	}
 
@@ -98,7 +98,7 @@ func TestLoadRefusesOversizedSnapshotSwappedInBeforeOpen(t *testing.T) {
 	if !strings.Contains(err.Error(), "too large") {
 		t.Errorf("want 'too large' refusal, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), strconv.FormatInt(maxSnapshotBytes+1, 10)) {
+	if !strings.Contains(err.Error(), strconv.FormatInt(MaxSnapshotBytes+1, 10)) {
 		t.Errorf("want refusal to name the size, got: %v", err)
 	}
 }

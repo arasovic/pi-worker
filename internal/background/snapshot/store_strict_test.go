@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"encoding/json"
@@ -19,7 +19,7 @@ import (
 // buildValidSnapshot returns a valid baseline Snapshot at fixtureTime.
 func buildValidSnapshot(t *testing.T) Snapshot {
 	t.Helper()
-	snap, err := NewSnapshot(
+	snap, err := New(
 		makeRunID(fixtureTime),
 		fixtureTime, "/ws",
 		ProcessIdentity{PID: 1, CreateTime: 100},

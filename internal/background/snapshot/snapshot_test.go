@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"encoding/json"
@@ -15,26 +15,6 @@ import (
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// makeRunID returns a valid run ID whose timestamp prefix matches t.
-func makeRunID(t time.Time) string { return runlog.RunID(t) }
-
-// fixtureTime is a fixed wall-clock used by every test so that
-// ValidateRunID never fights real clock drift.
-var fixtureTime = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-
-// fixtureTask produces a minimal task carrying one data file.
-func fixtureTask() run.Task {
-	return run.Task{
-		Prompt:        "do the thing",
-		Model:         "fake/model",
-		ThinkingLevel: pi.ThinkingLow,
-		Writes:        run.WriteDeclaration{Declared: true, Paths: []string{"a.txt"}},
-		Data: []run.DataFile{
-			{Path: "readme.md", Content: []byte("hello world")},
-		},
-	}
-}
-
 // --- compact constructor tests ---------------------------------------------------
 
 func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
@@ -44,7 +24,7 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 	timeout := 2 * time.Minute
 	prepared := worktree.Prepared{Name: "test-wt", Path: "/tmp/wt", Branch: "run/test-wt", Head: "abc123"}
 
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/workspace", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, timeout, &prepared)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/workspace", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, timeout, &prepared)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
@@ -108,7 +88,7 @@ func TestNewSnapshot_ValidAcceptedState_TwoTasks(t *testing.T) {
 }
 
 func TestNewSnapshot_NilWorktree_RemainsNil(t *testing.T) {
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, nil)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
@@ -119,7 +99,7 @@ func TestNewSnapshot_NilWorktree_RemainsNil(t *testing.T) {
 
 func TestNewSnapshot_PreparedIsCopied(t *testing.T) {
 	raw := worktree.Prepared{Name: "orig", Path: "/old", Branch: "run/orig", Head: "aaa"}
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, &raw)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{fixtureTask()}, time.Minute, &raw)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
@@ -153,7 +133,7 @@ func TestNewSnapshot_TaskProjection(t *testing.T) {
 			{Path: "data.bin", Content: []byte{0x01, 0x02, 0x03}},
 		},
 	}
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
@@ -205,7 +185,7 @@ func TestNewSnapshot_RawDataAbsentFromJSON(t *testing.T) {
 		Prompt: "prompt", Model: "test/model", ThinkingLevel: pi.ThinkingLevel(""),
 		Data: []run.DataFile{{Path: "f.txt", Content: []byte("SENSITIVE_CONTENT")}},
 	}
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, []run.Task{task}, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
@@ -305,7 +285,7 @@ func TestNewSnapshot_ValidationGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			args := base()
 			tt.adjust(&args)
-			_, err := NewSnapshot(args.RunID, args.AcceptedAt, args.Workspace, args.Supervisor, args.Tasks, args.ExecutionTimeout, args.Prepared)
+			_, err := New(args.RunID, args.AcceptedAt, args.Workspace, args.Supervisor, args.Tasks, args.ExecutionTimeout, args.Prepared)
 			if err == nil {
 				t.Fatal("expected error, got nil")
 			}
@@ -334,7 +314,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 	makeValid := func() Snapshot {
 		t.Helper()
 		tasks := []run.Task{{Prompt: "do", Model: "test/model"}}
-		snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws",
+		snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws",
 			ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
 		if err != nil {
 			t.Fatalf("build base snapshot: %v", err)
@@ -426,7 +406,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 				w.FinishedAt = &early
 				// StartedAt left nil — terminal workers may omit it.
 				w.State = WorkerFailed
-				s.Workers = []WorkerSnapshot{w}
+				s.Workers = []Worker{w}
 				s.State = RunCompleted
 				s.Terminal = true
 				s.Status = ptrRunStatus(contracts.RunCompleted)
@@ -443,7 +423,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 				w.State = WorkerCompleted
 				w.FinishedAt = ptrTime(fixtureTime.Add(1 * time.Second))
 				w.Result = &pi.WorkerResult{Status: "failed"} // case and state differ
-				s.Workers = []WorkerSnapshot{w}
+				s.Workers = []Worker{w}
 				s.State = RunCompleted
 				s.Terminal = true
 				s.Status = ptrRunStatus(contracts.RunCompleted)
@@ -459,7 +439,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 				w := s.Workers[0]
 				w.State = WorkerCompleted
 				w.FinishedAt = ptrTime(fixtureTime.Add(1 * time.Second))
-				s.Workers = []WorkerSnapshot{w}
+				s.Workers = []Worker{w}
 				s.State = RunCompleted
 				s.Terminal = true
 				s.Status = ptrRunStatus(contracts.RunFailed)
@@ -474,7 +454,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 			adjust: func(s Snapshot) Snapshot {
 				w := s.Workers[0]
 				w.State = WorkerRunning
-				s.Workers = []WorkerSnapshot{w}
+				s.Workers = []Worker{w}
 				return s
 			},
 			wantErr: "must be queued in accepted",
@@ -503,7 +483,7 @@ func TestValidate_RegressionCases(t *testing.T) {
 func TestValidateBoundsDeclaredPathCount(t *testing.T) {
 	tasks := []run.Task{fixtureTask(), fixtureTask()}
 	tasks[1].Writes = run.WriteDeclaration{Declared: true, Paths: []string{"b.txt"}}
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("build base snapshot: %v", err)
 	}
@@ -534,7 +514,7 @@ func TestValidateBoundsDeclaredPathCount(t *testing.T) {
 func TestValidateBoundsOverlapErrors(t *testing.T) {
 	tasks := []run.Task{fixtureTask(), fixtureTask()}
 	tasks[1].Writes = run.WriteDeclaration{Declared: true, Paths: []string{"b.txt"}}
-	snap, err := NewSnapshot(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
+	snap, err := New(makeRunID(fixtureTime), fixtureTime, "/ws", ProcessIdentity{PID: 1, CreateTime: 100}, tasks, time.Minute, nil)
 	if err != nil {
 		t.Fatalf("build base snapshot: %v", err)
 	}
@@ -564,10 +544,6 @@ func TestValidateBoundsOverlapErrors(t *testing.T) {
 	if overlapEntries != 10 {
 		t.Fatalf("overlap entries = %d; want 10 before the marker: %q", overlapEntries, err.Error())
 	}
-}
-
-func ptrRunStatus(s contracts.RunStatus) *contracts.RunStatus {
-	return &s
 }
 
 func ptrTime(t time.Time) *time.Time {

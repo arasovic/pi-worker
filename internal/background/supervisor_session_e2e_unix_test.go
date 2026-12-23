@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/shirou/gopsutil/v4/process"
 	"golang.org/x/sys/unix"
@@ -34,18 +35,18 @@ const (
 // it starts to stay in that session.
 func TestSupervisorRunsInItsOwnSession(t *testing.T) {
 	_, root, _, started := startManagedRun(t, bgtest.InFlight("session answer"))
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	var snap Snapshot
+	var snap snapshot.Snapshot
 	deadline := time.Now().Add(e2eTerminalDeadline)
 	for {
 		snap, err = store.Load(started.RunID)
 		if err != nil {
 			t.Fatalf("Load: %v", err)
 		}
-		if len(snap.Workers) == 1 && snap.Workers[0].State == WorkerRunning && snap.Workers[0].Process != nil {
+		if len(snap.Workers) == 1 && snap.Workers[0].State == snapshot.WorkerRunning && snap.Workers[0].Process != nil {
 			break
 		}
 		if snap.Terminal || time.Now().After(deadline) {
@@ -154,7 +155,7 @@ func TestSupervisorIgnoresInterruptToStarterProcessGroup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if !snap.Terminal || snap.State != RunCompleted {
+	if !snap.Terminal || snap.State != snapshot.RunCompleted {
 		t.Fatalf("run after SIGINT to the starter's group: terminal=%v state=%q, want completed", snap.Terminal, snap.State)
 	}
 }

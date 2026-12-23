@@ -1,4 +1,4 @@
-package background
+package snapshot
 
 import (
 	"os"
@@ -89,7 +89,7 @@ func ListRuns(root string) ([]runlog.Run, error) {
 // result is never nil: a snapshot whose workers name no model yields
 // the empty slice, so an entry's models field serialises as [] and
 // never null.
-func workerModels(workers []WorkerSnapshot) []string {
+func workerModels(workers []Worker) []string {
 	models := []string{}
 	seen := make(map[string]struct{}, len(workers))
 	for _, worker := range workers {

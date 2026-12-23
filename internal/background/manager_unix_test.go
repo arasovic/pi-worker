@@ -14,6 +14,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -90,10 +91,10 @@ func TestManagerStartedRunReachesTerminalAndWaitReturnsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if !snap.Terminal || snap.State != RunCompleted {
+	if !snap.Terminal || snap.State != snapshot.RunCompleted {
 		t.Fatalf("waited snapshot: terminal=%v state=%q, want a completed terminal run", snap.Terminal, snap.State)
 	}
-	if len(snap.Workers) != 1 || snap.Workers[0].State != WorkerCompleted {
+	if len(snap.Workers) != 1 || snap.Workers[0].State != snapshot.WorkerCompleted {
 		t.Fatalf("workers = %+v, want one completed worker", snap.Workers)
 	}
 	if snap.Workers[0].Result == nil || snap.Workers[0].Result.Explanation != "managed answer" {
@@ -135,7 +136,7 @@ func TestManagerWaitTimeoutReturnsTheLatestNonTerminalSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Wait: %v", err)
 	}
-	if !final.Terminal || final.State != RunCompleted {
+	if !final.Terminal || final.State != snapshot.RunCompleted {
 		t.Fatalf("run after an expired wait: terminal=%v state=%q, want it to have finished", final.Terminal, final.State)
 	}
 }
@@ -244,8 +245,8 @@ func TestManagerAcceptedStartWithDiagnosticKeepsRun(t *testing.T) {
 	original := startSupervisorHandoffFunc
 	startSupervisorHandoffFunc = func(_ context.Context, _ string, req supervisorStartRequest) (supervisorStartHandoffResult, error) {
 		acceptedPath = req.workspace
-		snap, err := NewSnapshot(req.runID, req.acceptedAt, req.workspace,
-			ProcessIdentity{PID: 1, CreateTime: 1}, req.tasks, req.executionTimeout, req.worktree)
+		snap, err := snapshot.New(req.runID, req.acceptedAt, req.workspace,
+			snapshot.ProcessIdentity{PID: 1, CreateTime: 1}, req.tasks, req.executionTimeout, req.worktree)
 		if err != nil {
 			t.Fatalf("build accepted snapshot: %v", err)
 		}
@@ -302,16 +303,16 @@ func newGitWorkspace(t *testing.T) string {
 // supervisor is provably dead, for the liveness tests below. It is built
 // the way TestListRunsNonTerminalDeadSupervisorIsInterrupted builds its
 // own, so the dead-identity reading is the same one List already answers.
-func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want Snapshot) {
+func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want snapshot.Snapshot) {
 	t.Helper()
 	root = t.TempDir()
 	pid, createTime := startAndStopProcess(t)
 	acceptedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
-	snap, err := NewSnapshot(
+	snap, err := snapshot.New(
 		"20260901T120000Z-2",
 		acceptedAt,
 		"/test-workspace",
-		ProcessIdentity{PID: pid, CreateTime: createTime},
+		snapshot.ProcessIdentity{PID: pid, CreateTime: createTime},
 		[]run.Task{{Prompt: "task", Model: "acme/m-1"}},
 		time.Minute,
 		nil,
@@ -319,11 +320,11 @@ func deadSupervisorSnapshotFixture(t *testing.T) (root, runID string, want Snaps
 	if err != nil {
 		t.Fatalf("NewSnapshot: %v", err)
 	}
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := createUnlockedSnapshot(store, snap); err != nil {
+	if err := createUnlockedSnapshot(store, root, snap); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
 	return root, snap.RunID, snap
@@ -398,7 +399,7 @@ func TestManagerWaitRereadsSnapshotWhenSupervisorExitsAfterWritingIt(t *testing.
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}

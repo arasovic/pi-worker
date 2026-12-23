@@ -14,6 +14,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -55,7 +56,7 @@ func requireDirEmpty(t *testing.T, dir string) {
 // (a task without material) and a nil one serialize identically and decode
 // as nil; normalizing both sides to the decoded shape keeps the reload
 // comparison at the fidelity the wire can actually express.
-func normalizeEmptyWorkerSlices(snap Snapshot) Snapshot {
+func normalizeEmptyWorkerSlices(snap snapshot.Snapshot) snapshot.Snapshot {
 	for i := range snap.Workers {
 		if len(snap.Workers[i].Task.Writes) == 0 {
 			snap.Workers[i].Task.Writes = nil
@@ -133,7 +134,7 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 	if owner.PID <= 0 || owner.CreateTime <= 0 {
 		t.Fatalf("gate owner identity must be positive, got pid=%d createTime=%d", owner.PID, owner.CreateTime)
 	}
-	wantSupervisor := ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime}
+	wantSupervisor := snapshot.ProcessIdentity{PID: owner.PID, CreateTime: owner.CreateTime}
 	if prep.snapshot.Supervisor != wantSupervisor {
 		t.Fatalf("snapshot supervisor %+v != gate owner identity %+v", prep.snapshot.Supervisor, owner)
 	}

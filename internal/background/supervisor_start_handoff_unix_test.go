@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/run"
 	"golang.org/x/sys/unix"
 )
@@ -319,7 +320,7 @@ func TestStartSupervisorHandoffAcceptedDetachesLiveSupervisor(t *testing.T) {
 	if _, err := os.Stat(snapPath); err != nil {
 		t.Fatalf("accepted snapshot not durable when the handoff returned: %v", err)
 	}
-	store, err := NewStore(backgroundRoot)
+	store, err := snapshot.NewStore(backgroundRoot)
 	if err != nil {
 		t.Fatalf("construct store for reload: %v", err)
 	}
@@ -1228,8 +1229,8 @@ func TestStartSupervisorHandoffCloseRequestDiagnosticJoinsAcceptedCancel(t *test
 func TestBindSupervisorStartAccepted(t *testing.T) {
 	const supervisorPID = 4242
 	req := validStartRequest()
-	base, err := NewSnapshot(req.runID, req.acceptedAt, req.workspace,
-		ProcessIdentity{PID: supervisorPID, CreateTime: 7}, req.tasks, req.executionTimeout, req.worktree)
+	base, err := snapshot.New(req.runID, req.acceptedAt, req.workspace,
+		snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, req.tasks, req.executionTimeout, req.worktree)
 	if err != nil {
 		t.Fatalf("build baseline snapshot: %v", err)
 	}
@@ -1241,18 +1242,18 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 	cases := []struct {
 		name string
 		want string // substring of the binding error
-		mut  func(*Snapshot)
+		mut  func(*snapshot.Snapshot)
 	}{
-		{"runId", "runId", func(s *Snapshot) { s.RunID = "20250102T101113Z-4242" }},
-		{"acceptedAt", "acceptedAt", func(s *Snapshot) { s.AcceptedAt = s.AcceptedAt.Add(time.Second) }},
-		{"updatedAt", "updatedAt", func(s *Snapshot) { s.UpdatedAt = s.UpdatedAt.Add(time.Second) }},
-		{"workspace", "workspace", func(s *Snapshot) { s.Workspace = "other-workspace" }},
-		{"worktree nil", "worktree", func(s *Snapshot) { s.Worktree = nil }},
-		{"worktree field", "worktree", func(s *Snapshot) { s.Worktree.Name = "issue-999" }},
-		{"worker count", "workers", func(s *Snapshot) { s.Workers = s.Workers[:1] }},
-		{"task projection", "task projection", func(s *Snapshot) { s.Workers[0].Task.Prompt = "tampered prompt" }},
-		{"task data metadata", "task projection", func(s *Snapshot) { s.Workers[0].Task.Data[0].Path = "tampered/path.bin" }},
-		{"executionTimeout", "executionTimeout", func(s *Snapshot) { s.Workers[0].ExecutionTimeout = "1h" }},
+		{"runId", "runId", func(s *snapshot.Snapshot) { s.RunID = "20250102T101113Z-4242" }},
+		{"acceptedAt", "acceptedAt", func(s *snapshot.Snapshot) { s.AcceptedAt = s.AcceptedAt.Add(time.Second) }},
+		{"updatedAt", "updatedAt", func(s *snapshot.Snapshot) { s.UpdatedAt = s.UpdatedAt.Add(time.Second) }},
+		{"workspace", "workspace", func(s *snapshot.Snapshot) { s.Workspace = "other-workspace" }},
+		{"worktree nil", "worktree", func(s *snapshot.Snapshot) { s.Worktree = nil }},
+		{"worktree field", "worktree", func(s *snapshot.Snapshot) { s.Worktree.Name = "issue-999" }},
+		{"worker count", "workers", func(s *snapshot.Snapshot) { s.Workers = s.Workers[:1] }},
+		{"task projection", "task projection", func(s *snapshot.Snapshot) { s.Workers[0].Task.Prompt = "tampered prompt" }},
+		{"task data metadata", "task projection", func(s *snapshot.Snapshot) { s.Workers[0].Task.Data[0].Path = "tampered/path.bin" }},
+		{"executionTimeout", "executionTimeout", func(s *snapshot.Snapshot) { s.Workers[0].ExecutionTimeout = "1h" }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1284,8 +1285,8 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 		// acceptedAt carries sub-second precision still binds.
 		sub := validStartRequest()
 		sub.acceptedAt = time.Date(2025, 1, 2, 10, 11, 12, 500_000_000, time.UTC)
-		snap, err := NewSnapshot(sub.runID, sub.acceptedAt, sub.workspace,
-			ProcessIdentity{PID: supervisorPID, CreateTime: 7}, sub.tasks, sub.executionTimeout, sub.worktree)
+		snap, err := snapshot.New(sub.runID, sub.acceptedAt, sub.workspace,
+			snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, sub.tasks, sub.executionTimeout, sub.worktree)
 		if err != nil {
 			t.Fatalf("build sub-second snapshot: %v", err)
 		}
@@ -1296,8 +1297,8 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 
 	t.Run("request without worktree", func(t *testing.T) {
 		plain := minimalStartRequest()
-		snap, err := NewSnapshot(plain.runID, plain.acceptedAt, plain.workspace,
-			ProcessIdentity{PID: supervisorPID, CreateTime: 7}, plain.tasks, plain.executionTimeout, nil)
+		snap, err := snapshot.New(plain.runID, plain.acceptedAt, plain.workspace,
+			snapshot.ProcessIdentity{PID: supervisorPID, CreateTime: 7}, plain.tasks, plain.executionTimeout, nil)
 		if err != nil {
 			t.Fatalf("build worktree-less snapshot: %v", err)
 		}
