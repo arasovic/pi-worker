@@ -141,14 +141,7 @@ func (a *transcriptAccumulator) ensureCapacity(required int) {
 	if required <= cap(a.storage) {
 		return
 	}
-	newCap := cap(a.storage) * 2
-	if newCap < required {
-		newCap = required
-	}
-	if newCap > maxFrameBytes {
-		newCap = maxFrameBytes
-	}
-	grown := make([]byte, len(a.storage), newCap)
+	grown := make([]byte, len(a.storage), min(max(2*cap(a.storage), required), maxFrameBytes))
 	copy(grown, a.storage)
 	a.storage = grown
 	a.setViews()
@@ -156,22 +149,11 @@ func (a *transcriptAccumulator) ensureCapacity(required int) {
 
 // dropPrefix removes at least want bytes, up to the next rune boundary.
 func (a *transcriptAccumulator) dropPrefix(want int) {
-	if want <= 0 || len(a.storage) == 0 {
-		return
-	}
-	if want > len(a.storage) {
-		want = len(a.storage)
-	}
-	cut := want
+	cut := min(want, len(a.storage))
 	for cut < len(a.storage) && !utf8.RuneStart(a.storage[cut]) {
 		cut++
 	}
-	recentLen := len(a.mostRecent)
-	if cut < recentLen {
-		recentLen -= cut
-	} else {
-		recentLen = 0
-	}
+	recentLen := max(0, len(a.mostRecent)-cut)
 	copy(a.storage, a.storage[cut:])
 	a.storage = a.storage[:len(a.storage)-cut]
 	a.mostRecent = a.storage[:recentLen]
@@ -180,10 +162,7 @@ func (a *transcriptAccumulator) dropPrefix(want int) {
 
 // setViews restores the two logical message slices after storage moves.
 func (a *transcriptAccumulator) setViews() {
-	mostRecentLen := len(a.mostRecent)
-	if mostRecentLen > len(a.storage) {
-		mostRecentLen = len(a.storage)
-	}
+	mostRecentLen := min(len(a.mostRecent), len(a.storage))
 	a.mostRecent = a.storage[:mostRecentLen]
 	a.text = a.storage[mostRecentLen:]
 }

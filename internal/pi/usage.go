@@ -1,8 +1,6 @@
 package pi
 
-import (
-	"encoding/json"
-)
+import "encoding/json"
 
 // Usage is Pi's own token and US dollar figures, passed through unchanged.
 // CacheWrite1h and Reasoning appear only when a message reported them.
@@ -45,20 +43,12 @@ func (a *usageAccumulator) OnEvent(event rpcEvent) error {
 		var frame struct {
 			Usage json.RawMessage `json:"usage"`
 		}
-		if err := json.Unmarshal(event.Raw, &frame); err != nil {
+		if json.Unmarshal(event.Raw, &frame) != nil {
 			return nil
 		}
-		if !usageWellFormed(frame.Usage) {
-			return nil
+		if usage, ok := parseUsage(frame.Usage); ok {
+			a.pending = &usage
 		}
-		var usage Usage
-		if err := json.Unmarshal(frame.Usage, &usage); err != nil {
-			return nil
-		}
-		if usageNegative(usage) {
-			return nil
-		}
-		a.pending = &usage
 	}
 	return nil
 }
@@ -73,33 +63,28 @@ func (a *usageAccumulator) commit() {
 	a.pending = nil
 }
 
-// usageWellFormed requires the counts Pi always sends, so that an empty object
-// cannot pass as zeros.
-func usageWellFormed(raw json.RawMessage) bool {
+// parseUsage reads a usage object. It refuses one without the counts Pi always
+// sends, so that an empty object cannot pass as zeros, and one with a negative
+// figure.
+func parseUsage(raw json.RawMessage) (Usage, bool) {
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return false
+	var usage Usage
+	if json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &usage) != nil {
+		return Usage{}, false
 	}
-	for _, key := range [...]string{"input", "output", "totalTokens"} {
+	for _, key := range []string{"input", "output", "totalTokens"} {
 		if _, ok := fields[key]; !ok {
-			return false
+			return Usage{}, false
 		}
 	}
-	return true
+	return usage, !usage.hasNegative()
 }
 
-func usageNegative(usage Usage) bool {
-	if usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 || usage.TotalTokens < 0 {
-		return true
-	}
-	if usage.CacheWrite1h != nil && *usage.CacheWrite1h < 0 {
-		return true
-	}
-	if usage.Reasoning != nil && *usage.Reasoning < 0 {
-		return true
-	}
-	return usage.Cost.Input < 0 || usage.Cost.Output < 0 || usage.Cost.CacheRead < 0 ||
-		usage.Cost.CacheWrite < 0 || usage.Cost.Total < 0
+func (u Usage) hasNegative() bool {
+	return min(u.Input, u.Output, u.CacheRead, u.CacheWrite, u.TotalTokens) < 0 ||
+		u.CacheWrite1h != nil && *u.CacheWrite1h < 0 ||
+		u.Reasoning != nil && *u.Reasoning < 0 ||
+		min(u.Cost.Input, u.Cost.Output, u.Cost.CacheRead, u.Cost.CacheWrite, u.Cost.Total) < 0
 }
 
 // add keeps an optional field absent until a message reports it.
@@ -114,33 +99,27 @@ func (a *usageAccumulator) add(usage Usage) {
 	a.total.Cost.CacheRead += usage.Cost.CacheRead
 	a.total.Cost.CacheWrite += usage.Cost.CacheWrite
 	a.total.Cost.Total += usage.Cost.Total
-	if usage.CacheWrite1h != nil {
-		if a.total.CacheWrite1h == nil {
-			value := *usage.CacheWrite1h
-			a.total.CacheWrite1h = &value
-		} else {
-			*a.total.CacheWrite1h += *usage.CacheWrite1h
-		}
-	}
-	if usage.Reasoning != nil {
-		if a.total.Reasoning == nil {
-			value := *usage.Reasoning
-			a.total.Reasoning = &value
-		} else {
-			*a.total.Reasoning += *usage.Reasoning
-		}
-	}
+	addOptional(&a.total.CacheWrite1h, usage.CacheWrite1h)
+	addOptional(&a.total.Reasoning, usage.Reasoning)
 }
 
-// isZero reports whether every token count and cost is zero and the optional
-// fields are absent or zero.
+func addOptional(total **int, value *int) {
+	if value == nil {
+		return
+	}
+	if *total == nil {
+		*total = new(int)
+	}
+	**total += *value
+}
+
+// isZero treats an optional field of zero like an absent one.
 func (u Usage) isZero() bool {
-	return u.Input == 0 && u.Output == 0 && u.CacheRead == 0 && u.CacheWrite == 0 &&
-		u.TotalTokens == 0 &&
-		(u.CacheWrite1h == nil || *u.CacheWrite1h == 0) &&
-		(u.Reasoning == nil || *u.Reasoning == 0) &&
-		u.Cost.Input == 0 && u.Cost.Output == 0 && u.Cost.CacheRead == 0 &&
-		u.Cost.CacheWrite == 0 && u.Cost.Total == 0
+	if (u.CacheWrite1h != nil && *u.CacheWrite1h != 0) || (u.Reasoning != nil && *u.Reasoning != 0) {
+		return false
+	}
+	u.CacheWrite1h, u.Reasoning = nil, nil
+	return u == Usage{}
 }
 
 // snapshot returns the summed usage. It is nil when nothing or only zeros were
@@ -178,22 +157,11 @@ func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) error {
 			Usage json.RawMessage `json:"usage"`
 		} `json:"entry"`
 	}
-	if err := json.Unmarshal(event.Raw, &frame); err != nil {
+	if json.Unmarshal(event.Raw, &frame) != nil || frame.Entry.Type != "usage" || frame.Entry.Kind != "cache_warm" {
 		return nil
 	}
-	if frame.Entry.Type != "usage" || frame.Entry.Kind != "cache_warm" {
-		return nil
+	if usage, ok := parseUsage(frame.Entry.Usage); ok {
+		a.add(usage)
 	}
-	if !usageWellFormed(frame.Entry.Usage) {
-		return nil
-	}
-	var usage Usage
-	if err := json.Unmarshal(frame.Entry.Usage, &usage); err != nil {
-		return nil
-	}
-	if usageNegative(usage) {
-		return nil
-	}
-	a.add(usage)
 	return nil
 }
