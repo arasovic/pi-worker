@@ -37,3 +37,25 @@ func TestDeleteSparesARunDirectoryLockedAfterThePlan(t *testing.T) {
 	}
 	requirePresent(t, filepath.Join(runDir, "snapshot.json"), lockPath)
 }
+
+// The owner lock goes last: a delete that fails part way leaves it, and with it
+// the claim on the directory.
+func TestDeleteKeepsTheOwnerLockWhenARemovalFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from a read-only directory")
+	}
+	h := newHistory(t)
+	runDir := writeRunDir(t, h.records, "20260830T101500Z-1")
+	writeTranscript(t, runDir, "worker-1", "a.jsonl")
+	worker := filepath.Join(runDir, "worker-1")
+	if err := os.Chmod(worker, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(worker, 0o700) })
+
+	_, results := prune(t, h, 0)
+	if len(results) != 1 || results[0].Fate != Failed {
+		t.Fatalf("Delete reported %+v, want the run failed", results)
+	}
+	requirePresent(t, filepath.Join(runDir, runlog.OwnerLockName), filepath.Join(worker, "a.jsonl"))
+}

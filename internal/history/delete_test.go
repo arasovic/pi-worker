@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,38 @@ func TestDeleteSparesAnUnknownDirectoryChangedSinceThePlan(t *testing.T) {
 		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome.KeptUnreadable)
 	}
 	requirePresent(t, runDir)
+}
+
+// The same for a flat record, though its changed timestamp would also fail the
+// identity check: freshness is asked first.
+func TestDeleteSparesAnUnknownRecordChangedSinceThePlan(t *testing.T) {
+	h := newHistory(t)
+	const runID = "20260830T101500Z-1"
+	record := writeRecord(t, h.records, runID, deadPID, "completed")
+	writeFile(t, record, "not json at all\n")
+	age(t, record, 2*time.Hour)
+	plan := planAndPin(t, h, 0)
+
+	age(t, record, 0)
+	results := deleteAll(plan)
+	if len(results) != 1 || results[0].Fate != Spared || !slices.Equal(plan.Outcome.KeptUnreadable, []string{runID}) {
+		t.Fatalf("Delete reported %+v, kept unreadable %v, want the run spared as unreadable", results, plan.Outcome.KeptUnreadable)
+	}
+	requirePresent(t, record)
+}
+
+// A run directory that changed after the plan is not the one that was shown.
+func TestDeleteRefusesARunDirectoryChangedSinceThePlan(t *testing.T) {
+	h := newHistory(t)
+	runDir := writeRunDir(t, h.records, "20260830T101500Z-1")
+	age(t, runDir, time.Hour)
+	plan := planAndPin(t, h, 0)
+
+	writeFile(t, filepath.Join(runDir, "debug.log"), "new\n")
+	if got := failures(deleteAll(plan)); !strings.Contains(got, "no longer the run directory that was listed") {
+		t.Fatalf("failures = %q, want the identity refusal", got)
+	}
+	requirePresent(t, filepath.Join(runDir, "snapshot.json"), filepath.Join(runDir, "debug.log"))
 }
 
 // A record that cannot be looked up counts as fresh, so it is spared.
