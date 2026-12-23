@@ -38,21 +38,15 @@ type piProcess struct {
 	keepSessionDir bool
 	name           string
 	tools          string
-	// closeGrace and terminate are replaced by tests. Zero values mean
-	// defaultCloseGrace and the containment's terminate.
-	closeGrace time.Duration
-	terminate  func(*os.Process) error
+	closeGrace     time.Duration
 
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout io.ReadCloser
+	// startedChild is set once, by a successful Start.
+	startedChild
 
 	started bool
 	reaped  bool
 	waitCh  chan struct{}
 	waitErr error
-
-	cont *childContainment
 	// stopCancelWatch stops the context watcher once the child is reaped.
 	stopCancelWatch func() bool
 
@@ -101,6 +95,7 @@ func newProcess(executable, workspace, tools string) (*piProcess, error) {
 		sessionDir: sessionDir,
 		name:       processName(sessionDir),
 		tools:      tools,
+		closeGrace: defaultCloseGrace,
 	}, nil
 }
 
@@ -154,17 +149,12 @@ func (p *piProcess) Start(ctx context.Context) error {
 	if p.started {
 		return fmt.Errorf("process already started")
 	}
-	cont, err := newChildContainment()
+	child, err := p.spawn()
 	if err != nil {
-		return fmt.Errorf("process containment: %w", err)
-	}
-	child, err := p.spawn(cont)
-	if err != nil {
-		_ = cont.close()
 		return err
 	}
 	p.mu.Lock()
-	p.cmd, p.stdin, p.stdout, p.cont = child.cmd, child.stdin, child.stdout, cont
+	p.startedChild = child
 	p.started = true
 	p.waitCh = make(chan struct{})
 	p.mu.Unlock()
@@ -175,12 +165,13 @@ func (p *piProcess) Start(ctx context.Context) error {
 // startedChild is a running child and the caller's ends of its pipes.
 type startedChild struct {
 	cmd    *exec.Cmd
+	tree   *childTree
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
 }
 
 // spawn starts the child. On failure it leaves no child and no pipe behind.
-func (p *piProcess) spawn(cont *childContainment) (_ startedChild, failed error) {
+func (p *piProcess) spawn() (_ startedChild, failed error) {
 	var none startedChild
 	argv := p.argv()
 	cmd := exec.Command(argv[0], argv[1:]...)
@@ -188,9 +179,7 @@ func (p *piProcess) spawn(cont *childContainment) (_ startedChild, failed error)
 	// cmd.Env stays nil, so the child inherits the host environment without the
 	// worker reading it. cmd.Stderr stays nil, which connects fd 2 to the null
 	// device. A writer there would add a pipe that descendants could hold open.
-	if err := cont.preStart(cmd); err != nil {
-		return none, fmt.Errorf("process containment setup: %w", err)
-	}
+	isolateChild(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return none, fmt.Errorf("create stdin pipe: %w", err)
@@ -218,17 +207,17 @@ func (p *piProcess) spawn(cont *childContainment) (_ startedChild, failed error)
 	if err != nil {
 		return none, fmt.Errorf("start %s: %w", p.executable, err)
 	}
-	if err := cont.assign(cmd.Process); err != nil {
+	tree, err := newChildTree(cmd.Process)
+	if err != nil {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return none, fmt.Errorf("process containment assignment: %w", err)
 	}
-	return startedChild{cmd: cmd, stdin: stdin, stdout: stdout}, nil
+	return startedChild{cmd: cmd, tree: tree, stdin: stdin, stdout: stdout}, nil
 }
 
 // watch reaps the child in the background and kills its tree if ctx ends first.
-// waitCh closes only after a kill that started has finished, so Close can then
-// release the containment.
+// waitCh closes only after a kill that started has finished.
 func (p *piProcess) watch(ctx context.Context) {
 	killed := make(chan struct{})
 	p.stopCancelWatch = context.AfterFunc(ctx, func() {
@@ -270,20 +259,13 @@ func (p *piProcess) Wait() error {
 	return p.waitErr
 }
 
-// killTree kills the child and its verified descendants, or the child alone if
-// that fails. It does nothing once the child is reaped.
+// killTree kills the child and its verified descendants. It does nothing once
+// the child is reaped.
 func (p *piProcess) killTree() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if !p.started || p.reaped || p.cmd == nil || p.cmd.Process == nil {
-		return
-	}
-	terminate := p.terminate
-	if terminate == nil {
-		terminate = p.cont.terminate
-	}
-	if err := terminate(p.cmd.Process); err != nil {
-		_ = p.cmd.Process.Kill()
+	if p.started && !p.reaped {
+		_ = p.tree.kill()
 	}
 }
 
@@ -296,20 +278,20 @@ func (p *piProcess) Close() error {
 		return nil
 	}
 	p.closed = true
-	live := p.started && p.cmd != nil && p.cont != nil && p.waitCh != nil
-	var descendants any
-	if live {
+	started := p.started
+	var descendants []ProcessIdentity
+	if started {
 		// Lineage can only be read while the root is alive. Afterwards its pid
 		// may have been reused.
 		select {
 		case <-p.waitCh:
 		default:
-			descendants = p.cont.snapshotDescendants(p.cmd.Process.Pid)
+			descendants = p.tree.liveDescendants()
 		}
 	}
 	p.mu.Unlock()
 
-	if live {
+	if started {
 		p.reap(descendants)
 	}
 	if p.keepSessionDir {
@@ -320,20 +302,15 @@ func (p *piProcess) Close() error {
 
 // reap asks the child to exit, kills its tree after the grace period, then
 // kills the descendants seen before it exited. The order matters.
-func (p *piProcess) reap(descendants any) {
+func (p *piProcess) reap(descendants []ProcessIdentity) {
 	_ = p.stdin.Close()
-	grace := p.closeGrace
-	if grace == 0 {
-		grace = defaultCloseGrace
-	}
 	select {
 	case <-p.waitCh:
-	case <-time.After(grace):
+	case <-time.After(p.closeGrace):
 		p.killTree()
 		<-p.waitCh
 	}
 	// stdout is closed only after the reap, so that no final bytes are lost.
 	_ = p.stdout.Close()
-	p.cont.terminateDescendants(descendants)
-	_ = p.cont.close()
+	killIdentified(descendants)
 }

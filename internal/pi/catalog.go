@@ -24,8 +24,7 @@ type ModelCatalog interface {
 // catalog asks a read-only pi process for its model catalog.
 type catalog struct {
 	executable string
-	// stdout and closeGrace are replaced by tests. Zero values mean the
-	// process's own stdout and the default grace.
+	// Tests replace stdout and closeGrace.
 	stdout     func(*piProcess) io.ReadCloser
 	closeGrace time.Duration
 }
@@ -33,7 +32,7 @@ type catalog struct {
 // NewCatalog returns a ModelCatalog that launches the given host pi
 // executable.
 func NewCatalog(executable string) ModelCatalog {
-	return &catalog{executable: executable}
+	return &catalog{executable: executable, stdout: (*piProcess).Stdout, closeGrace: defaultCloseGrace}
 }
 
 // List returns the catalog sorted by provider then id. It issues that one
@@ -55,12 +54,8 @@ func (c *catalog) List(ctx context.Context, req CatalogRequest) ([]ModelProjecti
 		}
 		return nil, &ReadinessError{Message: "unable to start Pi; verify executable availability"}
 	}
-	stdout := proc.Stdout()
-	if c.stdout != nil {
-		stdout = c.stdout(proc)
-	}
 	// A catalog query has no worker id, so it is labelled as worker 1.
-	client = newRPCClient(proc.Stdin(), stdout, nil, req.Debug.Worker(1))
+	client = newRPCClient(proc.Stdin(), c.stdout(proc), nil, req.Debug.Worker(1))
 	models, err := client.GetAvailableModels(ctx)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr

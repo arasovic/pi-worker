@@ -123,17 +123,18 @@ func TestProcessTeardownKillsDescendants(t *testing.T) {
 }
 
 // After the reap the child's pid may name another process, whose descendants
-// must not be listed.
-func TestProcessCloseSkipsTheSnapshotOfAReapedChild(t *testing.T) {
+// must not be listed or killed.
+func TestProcessLeavesThePIDOfAReapedChildAlone(t *testing.T) {
 	proc := startScriptedPi(t, &script.Script{})
-	proc.cont.inspect = func(descendantTarget) []descendantTarget {
-		t.Error("Close looked for descendants of a reaped child")
+	proc.tree.inspect = func(ProcessIdentity) []ProcessIdentity {
+		t.Error("looked for descendants of a reaped child")
 		return nil
 	}
 	_ = proc.Stdin().Close()
 	if err := proc.Wait(); err != nil {
 		t.Fatalf("wait: %v", err)
 	}
+	proc.killTree()
 	if err := proc.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}

@@ -93,13 +93,13 @@ func TestLiveDescendantsSeesRealChildrenUnderChurn(t *testing.T) {
 func TestDescendantsOfRoots(t *testing.T) {
 	id := func(pid int, created int64) ProcessIdentity { return ProcessIdentity{PID: pid, CreateTime: created} }
 	tree := []procRow{
-		{pid: 100, ppid: 99, createTime: 1000},
-		{pid: 200, ppid: 100, createTime: 2000},
-		{pid: 300, ppid: 200, createTime: 3000},
-		{pid: 400, ppid: 300, createTime: 4000},
-		{pid: 250, ppid: 100, createTime: 2500},
-		{pid: 500, ppid: 99, createTime: 5000},
-		{pid: 600, ppid: 500, createTime: 6000},
+		{id(100, 1000), 99},
+		{id(200, 2000), 100},
+		{id(300, 3000), 200},
+		{id(400, 4000), 300},
+		{id(250, 2500), 100},
+		{id(500, 5000), 99},
+		{id(600, 6000), 500},
 	}
 	tests := []struct {
 		name  string
@@ -125,17 +125,17 @@ func TestDescendantsOfRoots(t *testing.T) {
 		},
 		{
 			name:  "pid 1 is never a root",
-			table: []procRow{{pid: 1, ppid: 0, createTime: 1}, {pid: 2, ppid: 1, createTime: 2}},
+			table: []procRow{{id(1, 1), 0}, {id(2, 2), 1}},
 			roots: []ProcessIdentity{id(1, 1)},
 			want:  [][]ProcessIdentity{nil},
 		},
 		{
 			name: "a self-parented root and a cycle end, each pid once",
 			table: []procRow{
-				{pid: 10, ppid: 10, createTime: 1},
-				{pid: 11, ppid: 10, createTime: 2},
-				{pid: 12, ppid: 11, createTime: 3},
-				{pid: 11, ppid: 12, createTime: 4},
+				{id(10, 1), 10},
+				{id(11, 2), 10},
+				{id(12, 3), 11},
+				{id(11, 4), 12},
 			},
 			roots: []ProcessIdentity{id(10, 1)},
 			want:  [][]ProcessIdentity{{id(11, 4), id(12, 3)}},
@@ -153,56 +153,49 @@ func TestDescendantsOfRoots(t *testing.T) {
 func TestDescendantKillRejectsReusedPID(t *testing.T) {
 	cmd := spawnHold(t)
 	hold := identityOf(t, cmd.Process.Pid)
-	killDescendantTarget(descendantTarget{pid: int32(hold.PID), createTime: hold.CreateTime + 1})
+	killIdentified([]ProcessIdentity{{PID: hold.PID, CreateTime: hold.CreateTime + 1}})
 	if !processAlive(hold.PID) {
 		t.Fatal("kill with another creation time hit the process")
 	}
-	killDescendantTarget(descendantTarget{pid: int32(hold.PID), createTime: hold.CreateTime})
+	killIdentified([]ProcessIdentity{hold})
 	_ = cmd.Wait() // an unreaped child stays a zombie
 	waitProcessGone(t, hold.PID)
 }
 
-func TestTerminate(t *testing.T) {
-	newContainment := func(t *testing.T) (*childContainment, *exec.Cmd) {
+func TestChildTreeKill(t *testing.T) {
+	newTree := func(t *testing.T) (*childTree, *exec.Cmd) {
 		t.Helper()
 		cmd := spawnHold(t)
-		cont, err := newChildContainment()
+		tree, err := newChildTree(cmd.Process)
 		if err != nil {
-			t.Fatalf("new containment: %v", err)
+			t.Fatalf("new child tree: %v", err)
 		}
-		if err := cont.assign(cmd.Process); err != nil {
-			t.Fatalf("assign: %v", err)
-		}
-		return cont, cmd
+		return tree, cmd
 	}
-	t.Run("kills the root when inspection finds nothing", func(t *testing.T) {
-		cont, cmd := newContainment(t)
-		cont.inspect = func(descendantTarget) []descendantTarget { return nil }
-		if err := cont.terminate(cmd.Process); err != nil {
-			t.Fatalf("terminate: %v", err)
+	t.Run("kills the child when inspection finds nothing", func(t *testing.T) {
+		tree, cmd := newTree(t)
+		tree.inspect = func(ProcessIdentity) []ProcessIdentity { return nil }
+		if err := tree.kill(); err != nil {
+			t.Fatalf("kill: %v", err)
 		}
 		_ = cmd.Wait()
 		waitProcessGone(t, cmd.Process.Pid)
 	})
 	t.Run("signals nothing after the reap", func(t *testing.T) {
-		cont, cmd := newContainment(t)
+		tree, cmd := newTree(t)
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		if err := cont.terminate(cmd.Process); !errors.Is(err, os.ErrProcessDone) {
-			t.Errorf("terminate = %v, want os.ErrProcessDone", err)
+		if err := tree.kill(); !errors.Is(err, os.ErrProcessDone) {
+			t.Errorf("kill = %v, want os.ErrProcessDone", err)
 		}
 	})
-	// A pid of 0 or -1 would signal the caller's group or every process.
-	t.Run("refuses a pid that is not a child", func(t *testing.T) {
-		cont, _ := newContainment(t)
-		cont.inspect = func(descendantTarget) []descendantTarget {
-			t.Error("inspection ran for a refused pid")
-			return nil
+}
+
+// A pid of 0 or -1 would signal the caller's group or every process.
+func TestNewChildTreeRefusesAPIDThatIsNoChild(t *testing.T) {
+	for _, pid := range []int{-1, 0, 1} {
+		if _, err := newChildTree(&os.Process{Pid: pid}); err == nil {
+			t.Errorf("newChildTree(%d) = nil, want a refusal", pid)
 		}
-		for _, pid := range []int{-1, 0, 1} {
-			if err := cont.terminate(&os.Process{Pid: pid}); err == nil {
-				t.Errorf("terminate(%d) = nil, want a refusal", pid)
-			}
-		}
-	})
+	}
 }

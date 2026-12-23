@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -130,20 +129,6 @@ func TestProcessReportsPidOnlyWhileRunning(t *testing.T) {
 	close(done)
 	pollers.Wait()
 	check("after the reap", false, 0)
-}
-
-func TestProcessKillTreeSkipsAReapedChild(t *testing.T) {
-	proc := &piProcess{
-		started: true,
-		reaped:  true,
-		cmd:     &exec.Cmd{Process: &os.Process{Pid: 4242}},
-		cont:    &childContainment{},
-		terminate: func(*os.Process) error {
-			t.Error("killTree used the pid of a reaped child")
-			return nil
-		},
-	}
-	proc.killTree()
 }
 
 // A second Close must not remove a path that may belong to someone else by now.
