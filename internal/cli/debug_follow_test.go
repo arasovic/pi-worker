@@ -3,29 +3,9 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 )
-
-// lockedBuffer is a strings.Builder safe to read while the follower writes.
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  strings.Builder
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
-}
 
 // TestFollowDebugLogCopiesWholeLinesOnly requires that the follower waits
 // for a file that does not exist yet, streams lines while it follows, never

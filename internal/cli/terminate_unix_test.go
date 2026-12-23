@@ -8,14 +8,9 @@ import (
 	"time"
 )
 
-// TestInterruptContextCancelsOnShutdownSignals is the regression test for an
-// unhandled SIGTERM. The command context must observe both shutdown signals:
-// SIGINT is the interactive Ctrl-C, and SIGTERM is what process supervisors,
-// container runtimes, and agent harness timeouts send first. Before the fix
-// only SIGINT was intercepted, so a SIGTERM terminated pi-worker immediately
-// with the Go default behavior, skipping child termination, session directory
-// removal, and the JSON result. The signal is sent to this test process, so a
-// regression fails loudly: without interception the test binary itself dies.
+// TestInterruptContextCancelsOnShutdownSignals requires SIGTERM, which
+// harness timeouts send first, to cancel like Ctrl-C. A regression kills the
+// test binary, which receives both signals here.
 func TestInterruptContextCancelsOnShutdownSignals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
