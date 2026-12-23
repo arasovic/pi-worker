@@ -514,8 +514,7 @@ func validateTaskProjection(t run.TaskProjection, workerID int) []string {
 	if t.Model == "" {
 		errs = append(errs, fmt.Sprintf("worker[%d]: model must not be empty", workerID))
 	} else {
-		provider, id, ok := splitModel(t.Model)
-		if !ok || provider == "" || id == "" {
+		if _, _, ok := pi.SplitModelSelector(t.Model); !ok {
 			errs = append(errs, fmt.Sprintf("worker[%d]: model must be provider/id with non-empty halves", workerID))
 		}
 	}
@@ -593,15 +592,6 @@ func validateTaskProjection(t run.TaskProjection, workerID int) []string {
 	}
 
 	return errs
-}
-
-// splitModel splits "provider/id" and returns (provider, id, true).
-func splitModel(m string) (provider, id string, ok bool) {
-	idx := strings.IndexByte(m, '/')
-	if idx < 1 {
-		return "", "", false
-	}
-	return m[:idx], m[idx+1:], true
 }
 
 // isLowerHex reports whether s consists solely of [0-9a-f].

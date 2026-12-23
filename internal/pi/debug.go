@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 	"unicode"
-	"unicode/utf8"
 )
 
 // Debug event vocabulary: the fixed lifecycle events one worker may emit.
@@ -259,7 +258,7 @@ func (s *DebugSink) log(scope *WorkerScope, kind debugLineKind, fields []string)
 		return false
 	}
 	line := "[pi-worker +" + s.elapsedString() + "] " + strings.Join(fields, " ")
-	line = truncateUTF8(sanitizeLine(line), debugMaxLineBytes)
+	line = TruncateUTF8(sanitizeLine(line), debugMaxLineBytes)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -315,19 +314,4 @@ func sanitizeLine(line string) string {
 		}
 		return r
 	}, line)
-}
-
-// truncateUTF8 cuts line to at most max bytes on a UTF-8 rune boundary so a
-// hostile or oversized value cannot produce an unbounded debug line and
-// truncation never splits a multi-byte rune. Invalid UTF-8 bytes are
-// already replaced by sanitizeLine, so line is valid UTF-8 on entry.
-func truncateUTF8(line string, max int) string {
-	if len(line) <= max {
-		return line
-	}
-	cut := line[:max]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
-	}
-	return cut
 }

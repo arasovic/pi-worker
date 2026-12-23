@@ -285,7 +285,7 @@ func (w *DefaultWorker) Run(ctx context.Context, req WorkerRequest) (result Work
 	if req.Workspace == "" {
 		return withThinking(WorkerResult{Model: req.Model, Status: StatusFailed, Error: "workspace is required"})
 	}
-	provider, id, ok := splitModelSelector(req.Model)
+	provider, id, ok := SplitModelSelector(req.Model)
 	if !ok {
 		return withThinking(WorkerResult{Model: req.Model, Status: StatusFailed, Error: fmt.Sprintf("invalid model selector %q: expected provider/model", req.Model)})
 	}
@@ -837,22 +837,6 @@ func workerID(id int) int {
 		return 1
 	}
 	return id
-}
-
-// splitModelSelector parses an exact provider/model selector: the part
-// before the first slash is the provider and the remainder is the id. It
-// asks the one selector rule whether the halves name something — that rule
-// and this parser must never disagree. The catalog-membership check that
-// follows is what decides whether the name is usable.
-func splitModelSelector(selector string) (provider, id string, ok bool) {
-	provider, id, found := strings.Cut(selector, "/")
-	if !found {
-		return "", "", false
-	}
-	if _, ruleOK := ExactModelSelector(provider, id); !ruleOK {
-		return "", "", false
-	}
-	return provider, id, true
 }
 
 // classify maps an RPC failure onto a worker status, honoring context

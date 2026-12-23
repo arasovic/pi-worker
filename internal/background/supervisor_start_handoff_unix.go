@@ -9,8 +9,8 @@ import (
 	"io/fs"
 	"reflect"
 	"time"
-	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
@@ -299,7 +299,7 @@ func startSupervisorHandoffWithProcess(ctx context.Context, executable string, r
 	// the child.
 	if !reply.accepted() {
 		rejectErr := fmt.Errorf("start supervisor handoff: supervisor rejected the start request: %s",
-			boundSupervisorStartRejection(reply.reason))
+			pi.TruncateUTF8(reply.reason, maxSupervisorStartRejectionReason))
 		closeErr := proc.Close()
 		return supervisorStartHandoffResult{}, joinSupervisorStartErrors(rejectErr, closeErr, closeRequestDiag)
 	}
@@ -463,17 +463,3 @@ func equalWorktree(a, b *worktree.Prepared) bool {
 // arbitrary prepare failures, so the returned error stays bounded
 // regardless.
 const maxSupervisorStartRejectionReason = 4096
-
-// boundSupervisorStartRejection truncates a rejection reason at
-// maxSupervisorStartRejectionReason bytes on a UTF-8 character boundary.
-// Reasons at or under the cap are returned verbatim.
-func boundSupervisorStartRejection(reason string) string {
-	if len(reason) <= maxSupervisorStartRejectionReason {
-		return reason
-	}
-	cut := reason[:maxSupervisorStartRejectionReason]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
-	}
-	return cut
-}

@@ -1475,13 +1475,9 @@ func parseVerifyCommand(value string) ([]string, error) {
 }
 
 func validateModel(model string) error {
-	// The one selector rule decides a name's shape: split at the first
-	// slash and ask the rule whether the halves name something. Whether
-	// the catalog offers the name is the catalog-membership check every
-	// entry point performs later — inventing a name still fails there,
-	// never here.
-	provider, id, _ := strings.Cut(model, "/")
-	if _, ok := pi.ExactModelSelector(provider, id); !ok {
+	// Only the shape is checked here. Every entry point checks later that the
+	// catalog offers the name.
+	if _, _, ok := pi.SplitModelSelector(model); !ok {
 		return fmt.Errorf("invalid model %q: expected provider/model", model)
 	}
 	return nil

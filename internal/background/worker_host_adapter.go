@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/pi"
@@ -81,9 +80,7 @@ func (a *workerHostAdapter) Run(ctx context.Context, req pi.WorkerRequest) (resu
 	if req.Workspace == "" {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: "workspace is required"}
 	}
-	if provider, id, ok := strings.Cut(req.Model, "/"); !ok {
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("invalid model selector %q: expected provider/model", req.Model)}
-	} else if _, ruleOK := pi.ExactModelSelector(provider, id); !ruleOK {
+	if _, _, ok := pi.SplitModelSelector(req.Model); !ok {
 		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed, Error: fmt.Sprintf("invalid model selector %q: expected provider/model", req.Model)}
 	}
 	if req.Controls != nil {

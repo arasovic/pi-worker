@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/pi"
 )
 
 // schemaVersion is the current supported document version.
@@ -65,11 +67,10 @@ func Validate(cfg Config) error {
 		return nil
 	}
 	model := cfg.DefaultModel
-	provider, id, found := strings.Cut(model, "/")
-	if !found {
+	if !strings.Contains(model, "/") {
 		return fmt.Errorf("invalid defaultModel %q: must be provider/id", model)
 	}
-	if provider == "" || id == "" {
+	if _, _, ok := pi.SplitModelSelector(model); !ok {
 		return fmt.Errorf("invalid defaultModel %q: provider and id must both be non-empty", model)
 	}
 	return nil

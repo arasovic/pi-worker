@@ -20,3 +20,16 @@ func ExactModelSelector(provider, id string) (string, bool) {
 	}
 	return provider + "/" + id, true
 }
+
+// SplitModelSelector splits selector at its first slash and reports whether
+// ExactModelSelector accepts the two halves.
+func SplitModelSelector(selector string) (provider, id string, ok bool) {
+	provider, id, found := strings.Cut(selector, "/")
+	if !found {
+		return "", "", false
+	}
+	if _, ruleOK := ExactModelSelector(provider, id); !ruleOK {
+		return "", "", false
+	}
+	return provider, id, true
+}

@@ -167,8 +167,7 @@ func validateSupervisorStartRequest(req supervisorStartRequest) error {
 		if task.Model == "" {
 			return fmt.Errorf("task %d: model is required", i+1)
 		}
-		provider, id, ok := splitModel(task.Model)
-		if !ok || provider == "" || id == "" {
+		if _, _, ok := pi.SplitModelSelector(task.Model); !ok {
 			return fmt.Errorf("task %d: model must be provider/id with non-empty halves", i+1)
 		}
 		if task.ThinkingLevel != "" {

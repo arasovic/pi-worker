@@ -7,7 +7,6 @@ package run
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"unicode/utf8"
 
 	"github.com/arasovic/pi-worker/internal/pi"
 )
@@ -65,19 +64,11 @@ func ProjectTasks(tasks []Task) []TaskProjection {
 	return projected
 }
 
-// capPrompt bounds a recorded prompt to promptCap bytes. A prompt at or
-// below the cap is returned verbatim with truncated false. A longer
-// prompt is cut to the cap and then loses trailing bytes while the
-// result is not valid UTF-8, so a multi-byte character is never split:
-// the cut backs off to the last complete character boundary at or
-// before the cap.
+// capPrompt bounds a recorded prompt to promptCap bytes and reports whether it
+// cut anything.
 func capPrompt(prompt string) (string, bool) {
 	if len(prompt) <= promptCap {
 		return prompt, false
 	}
-	cut := prompt[:promptCap]
-	for !utf8.ValidString(cut) {
-		cut = cut[:len(cut)-1]
-	}
-	return cut, true
+	return pi.TruncateUTF8(prompt, promptCap), true
 }

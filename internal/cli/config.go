@@ -242,8 +242,8 @@ func parseConfigArgs(args []string) (configOptions, error) {
 }
 
 func catalogContains(models []pi.ModelProjection, selector string) bool {
-	provider, id, ok := strings.Cut(selector, "/")
-	if !ok || provider == "" || id == "" {
+	provider, id, ok := pi.SplitModelSelector(selector)
+	if !ok {
 		return false
 	}
 	for _, model := range models {

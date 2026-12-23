@@ -136,11 +136,7 @@ func validateWorkerHostRequest(req workerHostRequest) error {
 	if req.model == "" {
 		return fmt.Errorf("model is required")
 	}
-	provider, id, ok := strings.Cut(req.model, "/")
-	if !ok {
-		return fmt.Errorf("model must be provider/id with non-empty halves")
-	}
-	if _, ruleOK := pi.ExactModelSelector(provider, id); !ruleOK {
+	if _, _, ok := pi.SplitModelSelector(req.model); !ok {
 		return fmt.Errorf("model must be provider/id with non-empty halves")
 	}
 	if req.thinkingLevel != "" {

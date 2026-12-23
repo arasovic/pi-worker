@@ -16,7 +16,6 @@ import (
 
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -1307,37 +1306,4 @@ func TestBindSupervisorStartAccepted(t *testing.T) {
 			t.Fatalf("worktree-less request failed binding: %v", err)
 		}
 	})
-}
-
-// TestBoundSupervisorStartRejection verifies the rejection reason bound:
-// text at or under the cap is verbatim, longer text is truncated at the
-// cap on a UTF-8 character boundary without ever splitting a rune.
-func TestBoundSupervisorStartRejection(t *testing.T) {
-	short := "a bounded rejection reason"
-	if got := boundSupervisorStartRejection(short); got != short {
-		t.Fatalf("short reason %q was rewritten to %q", short, got)
-	}
-
-	long := strings.Repeat("界", 5000) // 15000 bytes, well over the cap
-	got := boundSupervisorStartRejection(long)
-	if len(got) > maxSupervisorStartRejectionReason {
-		t.Fatalf("bounded reason length %d exceeds the cap %d", len(got), maxSupervisorStartRejectionReason)
-	}
-	if !utf8.ValidString(got) {
-		t.Fatal("bounded reason is not valid UTF-8")
-	}
-	if !strings.HasPrefix(long, got) {
-		t.Fatal("bounded reason is not a prefix of the original reason")
-	}
-
-	// 4098 bytes of a 3-byte rune: the 4096-byte cut lands inside a rune
-	// and must back off to the last complete character (4095 bytes).
-	midRune := strings.Repeat("界", 1366)
-	got = boundSupervisorStartRejection(midRune)
-	if !utf8.ValidString(got) {
-		t.Fatal("mid-rune cut produced invalid UTF-8")
-	}
-	if len(got) != 4095 {
-		t.Fatalf("mid-rune cut length = %d, want 4095", len(got))
-	}
 }

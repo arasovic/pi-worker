@@ -43,9 +43,9 @@ func TestExactModelSelectorShapeRules(t *testing.T) {
 // The selector must survive the round trip the worker performs, or a model the
 // catalog offers cannot be requested back.
 func TestSplitModelSelectorRoundTripsRoutingPrefix(t *testing.T) {
-	provider, id, ok := splitModelSelector("acme/upstream/model")
+	provider, id, ok := SplitModelSelector("acme/upstream/model")
 	if !ok {
-		t.Fatal("splitModelSelector rejected a selector the catalog can produce")
+		t.Fatal("SplitModelSelector rejected a selector the catalog can produce")
 	}
 	if provider != "acme" || id != "upstream/model" {
 		t.Fatalf("split = (%q, %q), want (\"acme\", \"upstream/model\")", provider, id)
