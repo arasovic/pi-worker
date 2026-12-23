@@ -27,7 +27,7 @@ type QueueTicket struct {
 	mu              sync.Mutex
 	waited          bool
 	cancelRequested bool
-	cancelled       bool   // the ticket is out of the queue
+	cancelled       bool   // the ticket is out of the queue, which needs a request
 	releasePending  *Lease // granted after a cancel, and not released yet
 }
 
@@ -40,7 +40,7 @@ func (t *QueueTicket) Wait(ctx context.Context) (*Lease, error) {
 		t.mu.Unlock()
 		return nil, errors.New("admission wait: already waited")
 	}
-	if t.cancelRequested || t.cancelled {
+	if t.cancelRequested {
 		t.mu.Unlock()
 		return nil, t.abandon(errQueueTicketCancelled)
 	}
@@ -81,7 +81,7 @@ func (t *QueueTicket) Wait(ctx context.Context) (*Lease, error) {
 func (t *QueueTicket) deliver(ctx context.Context, lease *Lease) (*Lease, error) {
 	t.mu.Lock()
 	done := ctx.Err() != nil
-	if !done && !t.cancelRequested && !t.cancelled {
+	if !done && !t.cancelRequested {
 		t.mu.Unlock()
 		return lease, nil
 	}
@@ -98,7 +98,7 @@ func (t *QueueTicket) deliver(ctx context.Context, lease *Lease) (*Lease, error)
 func (t *QueueTicket) cancelIntended() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.cancelRequested || t.cancelled
+	return t.cancelRequested
 }
 
 func (t *QueueTicket) abandon(cause error) error {

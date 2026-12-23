@@ -16,7 +16,6 @@ const defaultPollInterval = 50 * time.Millisecond
 
 // Gate admits prompt requests against one shared state file.
 type Gate struct {
-	root    string
 	maxLive int
 	owner   OwnerIdentity // this process, sampled by Open
 
@@ -48,7 +47,6 @@ func Open(root string, maxLive int) (*Gate, error) {
 func newGate(root string, maxLive int) *Gate {
 	file := newStateFile(root)
 	return &Gate{
-		root:        root,
 		maxLive:     maxLive,
 		procs:       systemProcesses(),
 		file:        file,
@@ -60,7 +58,7 @@ func newGate(root string, maxLive int) *Gate {
 
 // open checks that the state can be locked and read, and samples the owner.
 func (g *Gate) open() error {
-	unlock, err := lockState(g.root)
+	unlock, err := lockState(g.file.root)
 	if errors.Is(err, ErrUnsupported) {
 		return err
 	}
@@ -101,7 +99,7 @@ func (g *Gate) Reconcile() error {
 // changed the state. The removal is saved even when update fails, and a failed
 // save then wins over the error of update.
 func (g *Gate) updateState(update func(*state) (changed bool, err error)) error {
-	unlock, err := lockState(g.root)
+	unlock, err := lockState(g.file.root)
 	if err != nil {
 		return fmt.Errorf("lock: %w", err)
 	}
