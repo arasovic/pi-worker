@@ -18,8 +18,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// startHostExecutingAdapter configures the environment so any
-// roleWorkerHost child spawned by the adapter dispatches the real
+// startServingAdapter configures the environment so any
+// roleproc.WorkerHost child spawned by the adapter dispatches the real
 // production handler, and returns an adapter over the test binary and
 // the built fakepi helper.
 func startServingAdapter(t *testing.T) *Adapter {
@@ -28,7 +28,7 @@ func startServingAdapter(t *testing.T) *Adapter {
 	return NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: bgtest.FakePi(t)})
 }
 
-// adapterWorkerRequest returns one runnable worker request for the
+// adapterRequest returns one runnable worker request for the
 // adapter tests.
 func adapterRequest(workspace string) pi.WorkerRequest {
 	return pi.WorkerRequest{

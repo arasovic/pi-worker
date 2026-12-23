@@ -14,7 +14,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 )
 
-// startExchangeWithPrepare runs receiveSupervisorStartWithPrepare over the
+// startExchangeWithPrepare runs receiveStartWith over the
 // fixture's child ends on a fresh goroutine — the startExchange twin for
 // tests that substitute a concrete preparation stub — and returns the
 // channel that receives the outcome.
@@ -57,7 +57,7 @@ func TestSupervisorStartExchangeInvalidRequestPayloadRejectsOnce(t *testing.T) {
 	// report.
 	out := waitExchange(t, done)
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if out.result.accepted || out.result.preparation != nil {
 		t.Fatalf("invalid payload returned a schedulable result: accepted=%v preparation=%v", out.result.accepted, out.result.preparation)
@@ -108,7 +108,7 @@ func TestSupervisorStartExchangePrepareNilWithErrorRejectsCleanly(t *testing.T) 
 	// Nothing was persisted, so nothing needs cleanup: a clean rejection.
 	out := waitExchange(t, done)
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if out.result.accepted || out.result.preparation != nil {
 		t.Fatalf("nil-preparation prepare failure returned a schedulable result: accepted=%v preparation=%v", out.result.accepted, out.result.preparation)

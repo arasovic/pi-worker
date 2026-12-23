@@ -35,7 +35,7 @@ func waitMutexHeld(t *testing.T, mu *sync.Mutex, what string) {
 // TestRoleProcessCloseKillFailureUnblocksIO proves that Close survives a
 // Kill that fails. Close kills the child first so a Send blocked writing
 // to a non-reading child releases sendMu before CloseRequest needs it,
-// and a Receive blocked reading releases receiveMu before closeResponse
+// and a Receive blocked reading releases receiveMu before closeResponses
 // needs it. That ordering depends on the kill succeeding: if the kill
 // fails, the child stays alive, both I/O goroutines stay blocked holding
 // their mutexes, and the current Close walks straight into CloseRequest

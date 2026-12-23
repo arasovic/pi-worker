@@ -50,14 +50,6 @@ func assertRoleProcessReleased(t *testing.T, p *roleproc.Process) {
 	}
 }
 
-// assertRoleFileClosed requires that the parent-side pipe end is closed.
-func assertRoleFileClosed(t *testing.T, f *os.File, what string) {
-	t.Helper()
-	if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("%s: got %v, want os.ErrClosed", what, err)
-	}
-}
-
 // writeRoleProcessSleepScript writes an executable that ignores its role
 // argument and execs a bounded sleep, so the child has no descendant.
 func writeRoleProcessSleepScript(t *testing.T) string {

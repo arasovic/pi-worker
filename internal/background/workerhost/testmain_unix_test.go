@@ -27,19 +27,19 @@ func TestMain(m *testing.M) {
 }
 
 const (
-	// workerHostExecuteEnv runs the production handler.
+	// serveEnv runs the production handler.
 	serveEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_EXECUTE"
-	// workerHostWriteGraceEnv shortens that handler's response write grace.
+	// writeGraceEnv shortens that handler's response write grace.
 	writeGraceEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_WRITE_GRACE"
 	// workerHostStuckEnv ignores every pipe and lives forever.
 	stuckEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_STUCK"
-	// workerHostClosedResponseEnv closes the response pipe, then does the same.
+	// closedResponseEnv closes the response pipe, then does the same.
 	closedResponseEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_CLOSED_RESPONSE"
 	// workerHostStuckPIDFileEnv is where the two modes above record their pid.
 	stuckPIDFileEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_STUCK_PIDFILE"
-	// workerHostCrashEnv exits with code 3 without reading anything.
+	// crashEnv exits with code 3 without reading anything.
 	crashEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_CRASH"
-	// workerHostProtocolFailureEnv answers with a malformed frame and then a
+	// protocolFailureEnv answers with a malformed frame and then a
 	// valid completed result.
 	protocolFailureEnv = "PI_WORKER_BACKGROUND_TEST_WORKER_HOST_PROTOCOL_FAILURE"
 )

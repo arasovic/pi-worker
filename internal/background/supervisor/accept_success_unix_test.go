@@ -30,7 +30,7 @@ const startExchangeTimeout = 5 * time.Second
 
 // startExchangeFixture is one real-pipe supervisor start exchange viewed
 // from the starter side. pipes carries the child-side transport ends that
-// receiveSupervisorStart takes ownership of — the request reader on fd 3
+// receiveStart takes ownership of — the request reader on fd 3
 // and the response writer on fd 4; there is no ownership reader (fd 5)
 // because the supervisor role never receives one. requestWriter and
 // responseReader are the parent-side ends of the same two pipes and are
@@ -45,7 +45,7 @@ type startExchangeFixture struct {
 }
 
 // newStartExchangeFixture creates one real os.Pipe per direction and wraps
-// the child-side ends in the childRolePipes handed to the exchange.
+// the child-side ends in the roleproc.Child handed to the exchange.
 func newStartExchangeFixture(t *testing.T) *startExchangeFixture {
 	t.Helper()
 	requestReader, requestWriter, err := os.Pipe()
@@ -126,7 +126,7 @@ type exchangeOutcome struct {
 	err    error
 }
 
-// startExchange runs receiveSupervisorStart over the fixture's child ends
+// startExchange runs receiveStart over the fixture's child ends
 // on a fresh goroutine and returns the channel that receives the outcome.
 func startExchange(fx *startExchangeFixture) <-chan exchangeOutcome {
 	done := make(chan exchangeOutcome, 1)
@@ -211,7 +211,7 @@ func TestSupervisorStartExchangeAcceptedCompletesBeforeRequestWriterClose(t *tes
 	sendStartRequest(t, fx, req)
 	out := waitExchange(t, startExchange(fx))
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if !out.result.accepted {
 		t.Fatal("accepted exchange reported a non-accepted result")
@@ -275,7 +275,7 @@ func TestSupervisorStartExchangeAcceptedReplyAndDecodedRequest(t *testing.T) {
 
 	out := waitExchange(t, done)
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if !out.result.accepted {
 		t.Fatal("accepted exchange reported a non-accepted result")
@@ -373,7 +373,7 @@ func TestSupervisorStartExchangeDurabilityPrecedesReplyAndProjectionOnly(t *test
 
 	out := waitExchange(t, done)
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if !out.result.accepted || out.result.preparation == nil {
 		t.Fatalf("accepted exchange returned accepted=%v preparation=%v", out.result.accepted, out.result.preparation)
@@ -438,7 +438,7 @@ func TestSupervisorStartExchangeResultRollbackRemovesArtifacts(t *testing.T) {
 	sendStartRequest(t, fx, req)
 	out := waitExchange(t, startExchange(fx))
 	if out.err != nil {
-		t.Fatalf("receiveSupervisorStart: %v", out.err)
+		t.Fatalf("receiveStart: %v", out.err)
 	}
 	if !out.result.accepted || out.result.preparation == nil {
 		t.Fatalf("accepted exchange returned accepted=%v preparation=%v", out.result.accepted, out.result.preparation)
@@ -470,7 +470,7 @@ func TestSupervisorStartExchangeNilPipesAndMissingEndsReturnErrors(t *testing.T)
 	t.Run("nil pipes", func(t *testing.T) {
 		result, err := receiveStart(nil)
 		if err == nil {
-			t.Fatal("receiveSupervisorStart(nil) returned no error")
+			t.Fatal("receiveStart(nil) returned no error")
 		}
 		if !strings.Contains(err.Error(), "pipes must not be nil") {
 			t.Fatalf("error %q does not name the nil pipes", err)
@@ -483,7 +483,7 @@ func TestSupervisorStartExchangeNilPipesAndMissingEndsReturnErrors(t *testing.T)
 	t.Run("missing pipe ends", func(t *testing.T) {
 		result, err := receiveStart(&roleproc.Child{})
 		if err == nil {
-			t.Fatal("receiveSupervisorStart with nil transport ends returned no error")
+			t.Fatal("receiveStart with nil transport ends returned no error")
 		}
 		if !strings.Contains(err.Error(), "read") {
 			t.Fatalf("error %q does not report the failed request read", err)

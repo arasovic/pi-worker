@@ -25,7 +25,7 @@ import (
 
 // supervisorHandoffChildEnv is the environment variable that switches a
 // spawned role-process test child from its echo loop into the real
-// child-side supervisor start exchange (receiveSupervisorStart). The
+// child-side supervisor start exchange (receiveStart). The
 // value is a Go duration: how long an accepted child keeps running after
 // the exchange before exiting, so accepted-handoff tests can observe the
 // detached supervisor as a live process. Unset or empty keeps the echo
@@ -104,8 +104,8 @@ func waitHandoffSpawn(t *testing.T, spawned <-chan struct{}) {
 	}
 }
 
-// captureHandoffStart wraps startRoleProcess so tests observe the exact
-// spawned roleProcess and child PID the handoff drives, and receive a
+// captureHandoffStart wraps roleproc.Start so tests observe the exact
+// spawned role process and child PID the handoff drives, and receive a
 // signal when the child has been spawned. The registered cleanup handles
 // a child the handoff released (Detach never waits and never kills): it
 // polls Wait4 for a bounded time and kills the still-running exact PID

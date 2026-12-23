@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 		switch os.Args[1] {
 		case string(roleproc.Supervisor):
 			// The dispatch-signal mode runs the production
-			// dispatchSupervisorRole with the exchange replaced by a
+			// Serve with the exchange replaced by a
 			// seam that SIGTERMs this child's own process and then
 			// rejects the start with no preparation. It must run before
 			// this branch opens its own wrappers for the role
@@ -48,10 +48,10 @@ func TestMain(m *testing.M) {
 			}
 			pipes, err := roleproc.OpenChild(roleproc.Supervisor)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "openChildRolePipes: %v\n", err)
+				fmt.Fprintf(os.Stderr, "roleproc.OpenChild: %v\n", err)
 				os.Exit(91)
 			}
-			// The flag is set by openChildRolePipes after this exec,
+			// The flag is set by roleproc.OpenChild after this exec,
 			// not inherited through exec. Verify CLOEXEC on the
 			// existing handles via F_GETFD.
 			if err := bgtest.CheckCloexec(pipes.Request, pipes.Response, pipes.Ownership); err != nil {
@@ -82,7 +82,7 @@ func TestMain(m *testing.M) {
 			if hold := os.Getenv(supervisorHandoffChildEnv); hold != "" {
 				result, err := receiveStart(pipes)
 				if err != nil {
-					fmt.Fprintf(os.Stderr, "receiveSupervisorStart: %v\n", err)
+					fmt.Fprintf(os.Stderr, "receiveStart: %v\n", err)
 					os.Exit(90)
 				}
 				if !result.accepted {
@@ -120,7 +120,7 @@ func TestMain(m *testing.M) {
 						pipes.Close()
 						os.Exit(0)
 					}
-					fmt.Fprintf(os.Stderr, "readFrame: %v\n", err)
+					fmt.Fprintf(os.Stderr, "roleproc.ReadFrame: %v\n", err)
 					os.Exit(92)
 				}
 				if bytes.Equal(payload, roleProcessExitCanary) {
@@ -128,7 +128,7 @@ func TestMain(m *testing.M) {
 					os.Exit(95)
 				}
 				if err := roleproc.WriteFrame(pipes.Response, payload, roleproc.FrameLimit); err != nil {
-					fmt.Fprintf(os.Stderr, "writeFrame: %v\n", err)
+					fmt.Fprintf(os.Stderr, "roleproc.WriteFrame: %v\n", err)
 					os.Exit(93)
 				}
 			}
@@ -143,7 +143,7 @@ func TestMain(m *testing.M) {
 
 // supervisorHandoffChildAcceptedSnapshot reads exactly one bounded request
 // frame from the child request pipe, strictly decodes it, and durably
-// prepares the accepted Snapshot for it exactly as receiveSupervisorStart
+// prepares the accepted Snapshot for it exactly as receiveStart
 // does: the same preparation function, the same store and admission gate,
 // and the same gate owner identity, which is the exact PID of this child
 // process. Both damaged-reply child modes start from this genuine durable

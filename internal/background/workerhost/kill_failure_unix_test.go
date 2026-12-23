@@ -158,8 +158,8 @@ func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
 // TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty runs a host
 // that closes its response writer and then lives forever, so the adapter's
 // first Receive returns EOF at once and execute takes the receive-error
-// path into reapWorkerHost with the child still alive: the cleanup bound
-// expires and the fallback kill fails. reapWorkerHost must report the host
+// path into reap with the child still alive: the cleanup bound
+// expires and the fallback kill fails. reap must report the host
 // as unkilled immediately instead of waiting for an exit only the still
 // running child can produce, so Run returns within the bound and states
 // that the host could not be killed and may still be running. The context

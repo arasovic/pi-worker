@@ -19,7 +19,7 @@ func TestSupervisorRunObserverActivityTracksRunningWorker(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	observer := newLiveRun(prep.store, prep.snapshot)
 
@@ -74,7 +74,7 @@ func TestSupervisorRunObserverActivityReplaceFailureIsSilent(t *testing.T) {
 	req, _, _ := newStartRequestWithTempRoots(t)
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	observer := newLiveRun(prep.store, prep.snapshot)
 	observer.processStarted(1, os.Getpid())

@@ -170,7 +170,7 @@ func readResponse(t *testing.T, fx *fixture) response {
 	return frame
 }
 
-// workerHostFixtureReadBound bounds one frame read in worker-host tests.
+// fixtureReadBound bounds one frame read in worker-host tests.
 const fixtureReadBound = 15 * time.Second
 
 // warmUpGopsutilSelfProbe resolves this process's gopsutil identity and
@@ -189,7 +189,7 @@ func warmUpGopsutilSelfProbe(t *testing.T) {
 	}
 }
 
-// requireNoWorkerHostLeak fails when goroutines or file descriptors grew
+// requireNoLeak fails when goroutines or file descriptors grew
 // across one worker-host operation: no goroutine or pipe end of a
 // finished exchange may survive.
 func requireNoLeak(t *testing.T, fdsBefore, gosBefore int) {

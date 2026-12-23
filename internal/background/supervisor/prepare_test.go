@@ -104,10 +104,10 @@ func TestPrepareSupervisorStartSuccess(t *testing.T) {
 
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	if prep == nil {
-		t.Fatal("prepareSupervisorStart returned a nil preparation")
+		t.Fatal("prepare returned a nil preparation")
 	}
 
 	// The accepted Snapshot sits on disk at <root>/<runId>/snapshot.json
@@ -177,7 +177,7 @@ func TestPrepareSupervisorStartInvalidRequestCreatesNoState(t *testing.T) {
 
 	prep, err := prepare(req)
 	if err == nil {
-		t.Fatal("prepareSupervisorStart accepted an invalid request")
+		t.Fatal("prepare accepted an invalid request")
 	}
 	if !strings.Contains(err.Error(), "validate request") {
 		t.Fatalf("error %q does not mention request validation", err)
@@ -206,7 +206,7 @@ func TestPrepareSupervisorStartGateOpenFailureCreatesNoSnapshot(t *testing.T) {
 
 	prep, err := prepare(req)
 	if err == nil {
-		t.Fatal("prepareSupervisorStart succeeded over a corrupt admission state")
+		t.Fatal("prepare succeeded over a corrupt admission state")
 	}
 	if !strings.Contains(err.Error(), "open admission gate") {
 		t.Fatalf("error %q does not mention the admission gate", err)
@@ -252,7 +252,7 @@ func TestPrepareSupervisorStartAtomicPrepareFailureCreatesNothing(t *testing.T) 
 
 	prep, err := prepare(req)
 	if err == nil {
-		t.Fatal("prepareSupervisorStart succeeded over an overflowing sequence")
+		t.Fatal("prepare succeeded over an overflowing sequence")
 	}
 	if !strings.Contains(err.Error(), "sequence overflow") {
 		t.Fatalf("error %q does not mention the sequence overflow", err)
@@ -295,7 +295,7 @@ func TestPrepareSupervisorStartSnapshotCreateFailureLeavesZeroTickets(t *testing
 
 	prep, err := prepare(req)
 	if err == nil {
-		t.Fatal("prepareSupervisorStart succeeded although snapshot creation must fail")
+		t.Fatal("prepare succeeded although snapshot creation must fail")
 	}
 	if !strings.Contains(err.Error(), "create snapshot") {
 		t.Fatalf("error %q does not mention snapshot creation", err)
@@ -338,7 +338,7 @@ func TestSupervisorPreparationRollbackRemovesSnapshotAndTickets(t *testing.T) {
 
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(backgroundRoot, req.RunID, "snapshot.json")); err != nil {
 		t.Fatalf("snapshot missing before rollback: %v", err)
@@ -383,7 +383,7 @@ func TestSupervisorPreparationRollbackRemovalFailureStillCancelsTickets(t *testi
 
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	runDir := filepath.Join(backgroundRoot, req.RunID)
 	extra := filepath.Join(runDir, "unexpected.txt")
@@ -449,7 +449,7 @@ func TestSupervisorPreparationKeepsTheOwnerLockHeld(t *testing.T) {
 	req, backgroundRoot, _ := newStartRequestWithTempRoots(t)
 	prep, err := prepare(req)
 	if err != nil {
-		t.Fatalf("prepareSupervisorStart: %v", err)
+		t.Fatalf("prepare: %v", err)
 	}
 	runDir := filepath.Join(backgroundRoot, req.RunID)
 	// Finalizers run on their own goroutine after a collection, so the

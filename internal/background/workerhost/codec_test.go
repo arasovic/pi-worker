@@ -9,7 +9,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// validWorkerHostRequest returns one wire-valid execution request: a
+// validRequest returns one wire-valid execution request: a
 // positive worker identity, a real workspace, a provider/id model, no
 // thinking level, a non-blank prompt, a pi executable, and a positive
 // execution timeout.
@@ -33,12 +33,6 @@ func marshalAnyJSON(t *testing.T, v any) []byte {
 		t.Fatalf("marshal wire fixture: %v", err)
 	}
 	return data
-}
-
-// decodeWorkerHostRequestRaw is decodeWorkerHostRequest over raw bytes.
-func decodeWorkerHostRequestRaw(t *testing.T, data []byte) (request, error) {
-	t.Helper()
-	return decodeRequest(data)
 }
 
 // TestWorkerHostRequestRoundTrip verifies that a valid request encodes
@@ -208,7 +202,7 @@ func TestWorkerHostRequestDecodeRejectsMalformedDocuments(t *testing.T) {
 		PiExecutable:     "/usr/bin/pi",
 		ExecutionTimeout: "5m",
 	})
-	decoded, err := decodeWorkerHostRequestRaw(t, valid)
+	decoded, err := decodeRequest(valid)
 	if err != nil || decoded.workerID != 1 || decoded.model != "acme/m-1" || decoded.executionTimeout != 5*time.Minute {
 		t.Fatalf("valid wire document did not decode: %+v, %v", decoded, err)
 	}
@@ -253,14 +247,14 @@ func TestWorkerHostRequestDecodeRejectsMalformedDocuments(t *testing.T) {
 			}
 			if tt.name == "trailing data" {
 				data := append(marshalAnyJSON(t, m), []byte(" {}")...)
-				_, err := decodeWorkerHostRequestRaw(t, data)
+				_, err := decodeRequest(data)
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("decode = %v, want trailing-data failure", err)
 				}
 				return
 			}
 			tt.mutate(m)
-			_, err := decodeWorkerHostRequestRaw(t, marshalAnyJSON(t, m))
+			_, err := decodeRequest(marshalAnyJSON(t, m))
 			if err == nil {
 				t.Fatal("decode succeeded, want strict rejection")
 			}
@@ -270,7 +264,7 @@ func TestWorkerHostRequestDecodeRejectsMalformedDocuments(t *testing.T) {
 		})
 	}
 	// Invalid UTF-8 is rejected before JSON decoding.
-	if _, err := decodeWorkerHostRequestRaw(t, []byte{0xff, 0xfe, 0x00, 0x01}); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
+	if _, err := decodeRequest([]byte{0xff, 0xfe, 0x00, 0x01}); err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
 		t.Fatalf("invalid UTF-8 decode = %v", err)
 	}
 }

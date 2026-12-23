@@ -19,12 +19,12 @@ import (
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
-// workerHostRunTimeout bounds one request's executionTimeout in the
+// runTimeout bounds one request's executionTimeout in the
 // in-process handler tests: long enough for a correct run, short enough
 // that a hung run fails fast.
 const runTimeout = 30 * time.Second
 
-// readWorkerHostTerminalFrame reads response frames until the terminal
+// readResult reads response frames until the terminal
 // result frame, skipping process-start and activity notifications, and
 // returns it.
 func readResult(t *testing.T, fx *fixture) response {
@@ -415,7 +415,7 @@ func TestWorkerHostChildBrokenResponseTransportDoesNotPinCleanup(t *testing.T) {
 		t.Fatalf("fakepi %d is not alive while the run is in flight", piPID)
 	}
 
-	// Widen the barrier to the run's one activity frame. stuckPathScript
+	// Widen the barrier to the run's one activity frame. bgtest.StuckPath
 	// emits exactly one Pi event (agent_start) after the prompt response,
 	// and the accumulator reports on the event path, never on a timer, so
 	// it writes exactly one activity frame and then only the terminal
@@ -519,7 +519,7 @@ func TestWorkerHostChildBlockedResponseWriteDoesNotPinAfterOwnerLoss(t *testing.
 
 // TestWorkerHostSpawnedChildExecutesAndExitsCleanly is the cross-process
 // wiring test for the host-execute TestMain mode: a real spawned
-// roleWorkerHost child runs the production handler, receives the request
+// roleproc.WorkerHost child runs the production handler, receives the request
 // over the role pipes, forwards the process identity, sends the terminal
 // result, and exits voluntarily with code 0.
 func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
@@ -528,7 +528,7 @@ func TestWorkerHostSpawnedChildExecutesAndExitsCleanly(t *testing.T) {
 
 	p, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("roleproc.Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 

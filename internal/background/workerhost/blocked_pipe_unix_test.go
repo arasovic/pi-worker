@@ -70,7 +70,7 @@ func startRawHost(t *testing.T) (cmd *exec.Cmd, request, ownership *os.File) {
 // TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace is
 // the real-subprocess regression for the child transport cleanup
 // contract: a spawned host runs through ExtraFiles ->
-// openChildRolePipes -> serve while the parent leaves the
+// roleproc.OpenChild -> serve while the parent leaves the
 // response reader open and unread, and the run's terminal result is
 // larger than the pipe capacity (but far below the frame limit), so the
 // terminal write blocks. The parent closes only ownership — never
@@ -87,7 +87,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 
 	// Size the terminal explanation above the response pipe capacity.
 	// On Linux the capacity of a default pipe is measured with
-	// F_GETPIPE_SZ on a probe pipe (startRoleProcess pipes are equally
+	// F_GETPIPE_SZ on a probe pipe (roleproc.Start pipes are equally
 	// default pipes); elsewhere a fixed size far above the default
 	// capacity is used.
 	probeR, probeW, err := os.Pipe()
@@ -112,7 +112,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 
 	p, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
 	if err != nil {
-		t.Fatalf("startRoleProcess: %v", err)
+		t.Fatalf("roleproc.Start: %v", err)
 	}
 	t.Cleanup(func() { _ = p.Close() })
 
@@ -156,7 +156,7 @@ func TestWorkerHostSpawnedChildBlockedTerminalWriteSelfExitsWithinGrace(t *testi
 
 // TestWorkerHostSpawnedChildPartialRequestOwnerLossSelfExits is the
 // real-subprocess regression for the request read: a spawned host runs
-// through ExtraFiles -> openChildRolePipes -> serve, the
+// through ExtraFiles -> roleproc.OpenChild -> serve, the
 // parent sends a frame length prefix announcing a payload far larger
 // than the bytes actually sent, and leaves the request writer open, so
 // the host's request read can never complete on its own. Closing only

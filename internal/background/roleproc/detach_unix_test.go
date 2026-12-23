@@ -199,7 +199,7 @@ func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
 	p, pid := startRoleSleepProcess(t, Supervisor)
 
 	// Preclose the parent request writer behind Detach's back: the
-	// requestClosed flag stays false, so Detach attempts the close, gets
+	// request end still reads as open, so Detach attempts the close, gets
 	// os.ErrClosed, and must record the diagnostic.
 	if err := p.requests.file.Close(); err != nil {
 		t.Fatalf("preclose request writer: %v", err)
@@ -214,10 +214,10 @@ func TestRoleProcessDetachPreclosedParentHandle(t *testing.T) {
 		t.Fatalf("Detach error %q lacks the request-writer close diagnostic", detachErr)
 	}
 	if !p.requests.closed {
-		t.Fatal("requestClosed not set after the attempted close")
+		t.Fatal("request end not marked closed after the attempted close")
 	}
 	if p.requests.err == nil {
-		t.Fatal("requestCloseErr is nil, want cached close error")
+		t.Fatal("request end kept no error, want the cached close error")
 	}
 
 	// The other close was still attempted and succeeded...

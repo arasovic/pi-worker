@@ -45,7 +45,7 @@ func assertRoleProcessReaped(t *testing.T, p *Process) {
 // always yields a nil process and a non-nil error, without leaking
 // file descriptors.  When /dev/fd is readable the entry count is
 // checked before and after every invocation for both roles:
-// roleSupervisor uses two pipes (four ends) and roleWorkerHost adds
+// Supervisor uses two pipes (four ends) and WorkerHost adds
 // one more (six ends); both paths close everything on Start failure.
 func TestRoleProcessMissingExecutablePath(t *testing.T) {
 	const rounds = 32
@@ -89,7 +89,7 @@ func TestRoleProcessMissingExecutablePath(t *testing.T) {
 // TestRoleProcessOversized verifies that a payload exceeding the frame
 // limit is rejected without any data leaving the parent.  A worker-host
 // child is started, its frameLimit is lowered to 8, a 9-byte Send is
-// attempted (which must fail with errPrivateFrameTooLarge), and the
+// attempted (which must fail with ErrFrameTooLarge), and the
 // process is cleanly torn down.  Wait confirms ProcessState exited.
 func TestRoleProcessOversized(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
@@ -101,7 +101,7 @@ func TestRoleProcessOversized(t *testing.T) {
 	p.frameLimit = 8
 
 	if err := p.Send(make([]byte, 9)); err != ErrFrameTooLarge {
-		t.Fatalf("Send(9): got %v, want errPrivateFrameTooLarge", err)
+		t.Fatalf("Send(9): got %v, want ErrFrameTooLarge", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -222,7 +222,7 @@ func TestRoleProcessBlockedSendCleanup(t *testing.T) {
 // stuck waiting on a worker-host which never writes to its response pipe.
 // Both operations are bounded by a 5-second context deadline.  Successful
 // cleanup demonstrates that killing and reaping the exact child closes
-// its fd4 and releases Receive's receiveMu before Close calls closeResponse.
+// its fd4 and releases Receive's receiveMu before Close calls closeResponses.
 func TestRoleProcessBlockedReceiveCleanup(t *testing.T) {
 	p, err := Start(testExe(t), WorkerHost)
 	if err != nil {
