@@ -543,7 +543,7 @@ func TestRunsStatusAndWaitDefaultTimeoutIsDocumented(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %v: %v", args, err)
 		}
-		if opts.timeout != time.Minute || opts.command != "wait" {
+		if opts.timeout != time.Minute || opts.command.name != "wait" {
 			t.Fatalf("parse %v = %+v, want a one-minute wait", args, opts)
 		}
 	}

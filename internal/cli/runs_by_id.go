@@ -13,7 +13,7 @@ import (
 
 // showStatus reads one run's latest durable snapshot and returns at once. A run
 // still going exits 0; a finished one with the code of its result.
-func (a *app) showStatus(opts runsOptions) int {
+func (a *app) showStatus(_ context.Context, opts runsOptions) int {
 	if !a.env.supportsRuns() {
 		return a.fail(noBackgroundRuns)
 	}
@@ -99,7 +99,7 @@ func (a *app) printStillRunning(opts runsOptions, snap snapshot.Snapshot) int {
 
 // printInterrupted prints the last state of a run whose supervisor is gone.
 func (a *app) printInterrupted(opts runsOptions, snap snapshot.Snapshot) int {
-	note := fmt.Sprintf("pi-worker: runs %s %s: supervisor is no longer there; the run was interrupted and will not finish", opts.command, opts.runID)
+	note := fmt.Sprintf("pi-worker: runs %s %s: supervisor is no longer there; the run was interrupted and will not finish", opts.command.name, opts.runID)
 	if code := a.printSnapshot(opts.format, snap, note); code != exitOK {
 		return code
 	}
@@ -108,7 +108,7 @@ func (a *app) printInterrupted(opts runsOptions, snap snapshot.Snapshot) int {
 
 // cancelRun asks a run to stop and does not wait for it. Manager.Cancel signals
 // only a process whose creation time matches the recorded one.
-func (a *app) cancelRun(opts runsOptions) int {
+func (a *app) cancelRun(_ context.Context, opts runsOptions) int {
 	if !a.env.supportsRuns() {
 		return a.fail(noBackgroundRuns)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -22,8 +23,26 @@ const runsSchemaVersion = 1
 // touches the run.
 const defaultRunsWaitTimeout = 30 * time.Minute
 
+// runsCommand is one subcommand of "runs".
+type runsCommand struct {
+	name string
+	// takesID requires one run id.
+	takesID bool
+	// flags lists what it accepts besides --json.
+	flags []string
+	act   func(*app, context.Context, runsOptions) int
+}
+
+var runsCommands = []runsCommand{
+	{name: "list", act: (*app).listRuns},
+	{name: "prune", flags: []string{"--keep", "--yes"}, act: (*app).pruneRuns},
+	{name: "status", takesID: true, act: (*app).showStatus},
+	{name: "wait", takesID: true, flags: []string{"--debug", "--timeout"}, act: (*app).waitForRun},
+	{name: "cancel", takesID: true, act: (*app).cancelRun},
+}
+
 type runsOptions struct {
-	command string
+	command runsCommand
 	format  outputFormat
 	// debug streams the run's debug file while runs wait waits.
 	debug bool
@@ -42,20 +61,7 @@ func (a *app) parseRuns(args []string) (action, error) {
 	if err != nil {
 		return nil, err
 	}
-	return func(ctx context.Context) int {
-		switch opts.command {
-		case "list":
-			return a.listRuns(opts)
-		case "prune":
-			return a.pruneRuns(ctx, opts)
-		case "status":
-			return a.showStatus(opts)
-		case "wait":
-			return a.waitForRun(ctx, opts)
-		default:
-			return a.cancelRun(opts)
-		}
-	}, nil
+	return func(ctx context.Context) int { return opts.command.act(a, ctx, opts) }, nil
 }
 
 func parseRunsArgs(args []string) (runsOptions, error) {
@@ -63,15 +69,11 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 	if len(args) == 0 {
 		return opts, errors.New("runs requires a subcommand")
 	}
-	takesID := false
-	switch args[0] {
-	case "list", "prune":
-	case "status", "wait", "cancel":
-		takesID = true
-	default:
+	i := slices.IndexFunc(runsCommands, func(c runsCommand) bool { return c.name == args[0] })
+	if i < 0 {
 		return opts, fmt.Errorf("unknown runs command %q", args[0])
 	}
-	opts.command = args[0]
+	opts.command = runsCommands[i]
 
 	var ids []string
 	s := scanArgs(args[1:])
@@ -92,7 +94,7 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 		case "--timeout":
 			opts.timeout, err = s.timeout()
 		default:
-			if takesID && !strings.HasPrefix(s.arg, "-") {
+			if opts.command.takesID && !strings.HasPrefix(s.arg, "-") {
 				ids = append(ids, s.arg)
 				continue
 			}
@@ -102,19 +104,35 @@ func parseRunsArgs(args []string) (runsOptions, error) {
 			return opts, err
 		}
 	}
-	if err := checkRunsFlags(opts.command, s.seen); err != nil {
+	// Checked after the scan, so that a malformed flag is reported first.
+	if err := opts.command.checkFlags(s.seen); err != nil {
 		return opts, err
 	}
 	switch {
-	case !takesID:
+	case !opts.command.takesID:
 	case len(ids) == 0:
-		return opts, fmt.Errorf("runs %s requires a run id", opts.command)
+		return opts, fmt.Errorf("runs %s requires a run id", opts.command.name)
 	case len(ids) > 1:
-		return opts, fmt.Errorf("runs %s takes one run id, got %d", opts.command, len(ids))
+		return opts, fmt.Errorf("runs %s takes one run id, got %d", opts.command.name, len(ids))
 	default:
 		opts.runID = ids[0]
 	}
 	return opts, nil
+}
+
+// checkFlags refuses a flag the subcommand does not take. --keep is required
+// where it is taken, so that a prune always says how much it spares.
+func (c runsCommand) checkFlags(given map[string]bool) error {
+	for _, flag := range []string{"--debug", "--keep", "--yes", "--timeout"} {
+		takes := slices.Contains(c.flags, flag)
+		if given[flag] && !takes {
+			return fmt.Errorf("flag %s is not valid with runs %s", flag, c.name)
+		}
+		if flag == "--keep" && takes && !given[flag] {
+			return fmt.Errorf("runs %s requires --keep <n>", c.name)
+		}
+	}
+	return nil
 }
 
 func parseKeep(s *argScanner) (int, error) {
@@ -127,30 +145,6 @@ func parseKeep(s *argScanner) (int, error) {
 		return 0, fmt.Errorf("invalid keep %q: must be a non-negative integer", value)
 	}
 	return keep, nil
-}
-
-// checkRunsFlags refuses flags a subcommand does not take. It runs after the
-// scan, so that a malformed flag is reported first.
-func checkRunsFlags(command string, given map[string]bool) error {
-	if given["--debug"] && command != "wait" {
-		return fmt.Errorf("flag --debug is not valid with runs %s", command)
-	}
-	if command == "prune" && !given["--keep"] {
-		return errors.New("runs prune requires --keep <n>")
-	}
-	refused := map[string][]string{
-		"list":   {"--keep", "--yes", "--timeout"},
-		"prune":  {"--timeout"},
-		"status": {"--keep", "--yes", "--timeout"},
-		"wait":   {"--keep", "--yes"},
-		"cancel": {"--keep", "--yes", "--timeout"},
-	}
-	for _, flag := range refused[command] {
-		if given[flag] {
-			return fmt.Errorf("flag %s is not valid with runs %s", flag, command)
-		}
-	}
-	return nil
 }
 
 // openHistory returns the history of the runs on this machine, or the exit
@@ -169,7 +163,7 @@ func (a *app) openHistory() (*history.History, int) {
 
 // listRuns prints the inventory. It writes nothing: no watermark moves and no
 // interrupted-run warning is printed.
-func (a *app) listRuns(opts runsOptions) int {
+func (a *app) listRuns(_ context.Context, opts runsOptions) int {
 	runsOnDisk, code := a.openHistory()
 	if code != exitOK {
 		return code
