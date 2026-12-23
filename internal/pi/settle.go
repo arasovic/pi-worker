@@ -17,7 +17,7 @@ func (c *rpcClient) WaitSettled(ctx context.Context) error {
 		}
 		response, err := c.handleFrame(frame)
 		if err == nil && response != nil {
-			err = errUnexpectedResponse()
+			err = newProtocolError("unexpected response while waiting for agent_settled")
 		}
 		if err != nil {
 			return c.endTurn(err)
@@ -30,8 +30,4 @@ func (c *rpcClient) WaitSettled(ctx context.Context) error {
 func (c *rpcClient) endTurn(err error) error {
 	c.awaitingSettled = false
 	return err
-}
-
-func errUnexpectedResponse() error {
-	return newProtocolError("unexpected response while waiting for agent_settled")
 }

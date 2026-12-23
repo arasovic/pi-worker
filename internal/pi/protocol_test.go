@@ -21,10 +21,10 @@ func TestParseThinkingLevelAcceptsOnlyDocumentedValues(t *testing.T) {
 	}
 }
 
-func TestSendWritesOnlyTheNineDocumentedTypes(t *testing.T) {
+func TestSendWritesOnlyTheEightDocumentedTypes(t *testing.T) {
 	documented := []string{
 		"get_available_models", "set_model", "get_available_thinking_levels", "set_thinking_level",
-		"get_state", "prompt", "steer", "abort", "get_last_assistant_text",
+		"get_state", "prompt", "abort", "get_last_assistant_text",
 	}
 	var wire bytes.Buffer
 	client := &rpcClient{out: newFrameWriter(&wire)}
@@ -35,7 +35,7 @@ func TestSendWritesOnlyTheNineDocumentedTypes(t *testing.T) {
 		}
 	}
 	wire.Reset()
-	for _, kind := range []string{"bash", "clear_queue", "follow_up", "response", "event", "get_prompt_templates", "cycle_thinking_level", ""} {
+	for _, kind := range []string{"bash", "steer", "clear_queue", "follow_up", "response", "event", "get_prompt_templates", "cycle_thinking_level", ""} {
 		if _, err := client.send(request{Type: kind}); err == nil {
 			t.Errorf("send(%q) succeeded, want it refused", kind)
 		}

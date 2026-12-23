@@ -181,9 +181,9 @@ exports remain `.` and `./rpc-entry`; `./client` and `./experimental/plugin`
 remain source-only. In `dist/modes/rpc/rpc-types.d.ts` the only change is that
 successful `prompt`, `steer`, and `follow_up` responses now carry
 `data:{disposition}`: `started`, `queued`, or `handled` for `prompt`, and
-`queued` or `handled` for `steer` and `follow_up`. Pi Worker sends `prompt` and
-`steer` but never `follow_up`, and reads only `success` from those two
-responses, so the added data is ignored. The `handled` prompt path (extension
+`queued` or `handled` for `steer` and `follow_up`. Pi Worker sends `prompt` but
+neither `steer` nor `follow_up`, and reads only `success` from the response, so
+the added data is ignored. The `handled` prompt path (extension
 commands and extension `input` handlers) already existed in 0.87.0 and is not
 reachable under `--no-extensions`. 0.99.0 ships `mcp`, `codemode`,
 `tool-search`, and `llama.cpp` as built-in extensions, and `--no-extensions`
@@ -573,9 +573,9 @@ example. The v0 consumer projection follows this section.
 {"id":"bad-1","type":"response","command":"set_model","success":false,"error":"..."}
 ```
 
-The `steer` and `abort` shapes above are upstream observations now used only by
-Pi Worker's typed internal control methods during a supervised model turn;
-caller-supplied raw request shapes are never forwarded.
+Pi Worker sends `abort` only to stop a turn that reached its working deadline,
+before it asks for the wrap-up report. Caller-supplied raw request shapes are
+never forwarded.
 
 `set_model` requires an exact `provider` plus `modelId` that exists in the
 current available-model snapshot; otherwise it returns `success: false`.
@@ -664,7 +664,6 @@ response correlation, it emits only these request shapes:
 | `get_available_thinking_levels` | `type` |
 | `set_thinking_level` | `type`, `level: ThinkingLevel` |
 | `prompt` | `type`, `message: string` |
-| `steer` | `type`, `message: string` (non-empty) |
 | `abort` | `type` |
 | `get_last_assistant_text` | `type` |
 

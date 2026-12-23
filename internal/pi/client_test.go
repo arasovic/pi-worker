@@ -68,7 +68,6 @@ var rpcCalls = map[string]func(context.Context, *rpcClient) (any, error){
 	},
 	"get_state": func(ctx context.Context, c *rpcClient) (any, error) { return c.GetState(ctx) },
 	"prompt":    func(ctx context.Context, c *rpcClient) (any, error) { return nil, c.Prompt(ctx, "hello") },
-	"steer":     func(ctx context.Context, c *rpcClient) (any, error) { return nil, c.Steer(ctx, "change direction") },
 	"abort":     func(ctx context.Context, c *rpcClient) (any, error) { return nil, c.Abort(ctx) },
 	"get_last_assistant_text": func(ctx context.Context, c *rpcClient) (any, error) {
 		return c.GetLastAssistantText(ctx)
@@ -96,7 +95,6 @@ func TestClientReadsResponseData(t *testing.T) {
 			`{"model":{"provider":"acme","id":"m-1"},"thinkingLevel":"high","sessionFile":"/tmp/s.jsonl"}`,
 			sessionState{Model: model, ThinkingLevel: ThinkingHigh, SessionFile: "/tmp/s.jsonl"},
 		},
-		{"steer", "steer", "", nil},
 		{"abort", "abort", "", nil},
 		{"final text", "get_last_assistant_text", `{"text":"final answer"}`, "final answer"},
 		{"null text", "get_last_assistant_text", `{"text":null}`, ""},
@@ -168,7 +166,6 @@ func TestClientRejectionsAreTypedErrors(t *testing.T) {
 		{"set_thinking_level", "SECRET-UPSTREAM-DETAIL", "thinking level rejected: max"},
 		{"get_state", "boom", "pi not ready: get_state: boom"},
 		{"prompt", "boom", "task failed: prompt: boom"},
-		{"steer", "boom", "task failed: steer: boom"},
 		{"abort", "boom", "task failed: abort: boom"},
 		{"get_last_assistant_text", "boom", "task failed: get_last_assistant_text: boom"},
 		{"prompt", "", "task failed: prompt: pi returned no error detail"},
@@ -325,36 +322,26 @@ func (r *pumpBlockingReader) Close() error {
 }
 
 func TestClientCloseStopsThePumpAndEndsAWait(t *testing.T) {
-	tests := map[string]func(*rpcClient) error{
-		"WaitSettled": func(c *rpcClient) error { return c.WaitSettled(context.Background()) },
-		"WaitSettledControlled": func(c *rpcClient) error {
-			return c.WaitSettledControlled(context.Background(), nil)
-		},
+	reader := &pumpBlockingReader{started: make(chan struct{}), unblock: make(chan struct{})}
+	client := newRPCClient(io.Discard, reader, nil, nil)
+	<-reader.started
+	done := make(chan error, 1)
+	go func() { done <- client.WaitSettled(context.Background()) }()
+
+	for range 2 {
+		if err := client.Close(); err != nil {
+			t.Fatalf("Close = %v", err)
+		}
 	}
-	for name, wait := range tests {
-		t.Run(name, func(t *testing.T) {
-			reader := &pumpBlockingReader{started: make(chan struct{}), unblock: make(chan struct{})}
-			client := newRPCClient(io.Discard, reader, nil, nil)
-			<-reader.started
-			done := make(chan error, 1)
-			go func() { done <- wait(client) }()
 
-			for range 2 {
-				if err := client.Close(); err != nil {
-					t.Fatalf("Close = %v", err)
-				}
-			}
-
-			select {
-			case err := <-done:
-				var transportErr *transportError
-				if !errors.As(err, &transportErr) {
-					t.Errorf("%s = %v, want a transport error", name, err)
-				}
-			case <-time.After(time.Second):
-				t.Errorf("%s did not return after Close", name)
-			}
-		})
+	select {
+	case err := <-done:
+		var transportErr *transportError
+		if !errors.As(err, &transportErr) {
+			t.Errorf("WaitSettled = %v, want a transport error", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("WaitSettled did not return after Close")
 	}
 }
 
@@ -398,8 +385,6 @@ func TestClientRefusedRequestsWriteNothing(t *testing.T) {
 		call func() error
 		want string
 	}{
-		{"empty steer", func() error { return client.Steer(context.Background(), "") }, "task failed: steer message must be non-empty"},
-		{"steer after cancel", func() error { return client.Steer(cancelledContext(), "change") }, "context canceled"},
 		{"abort after cancel", func() error { return client.Abort(cancelledContext()) }, "context canceled"},
 		{"unknown thinking level", func() error { return client.SetThinkingLevel(context.Background(), "ultra") }, `invalid thinking level "ultra"`},
 	}

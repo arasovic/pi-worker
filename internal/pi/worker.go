@@ -45,7 +45,7 @@ func (w *defaultWorker) Run(ctx context.Context, req WorkerRequest) (result Work
 
 	work, cancel := w.workingContext(ctx)
 	defer cancel()
-	loop := turnLoop{client: started.client, controls: req.Controls, report: rep, debug: debug}
+	loop := turnLoop{client: started.client, report: rep, debug: debug}
 	return rep.complete(loop.run(ctx, work, req.Prompt))
 }
 

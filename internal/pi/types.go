@@ -42,8 +42,6 @@ type WorkerRequest struct {
 	OnProcessStart ProcessObserver
 	// OnActivity, when set, is told what the worker is doing while it runs.
 	OnActivity ActivityObserver
-	// Controls, when set, steers the model turn while it is in flight.
-	Controls <-chan WorkerControl
 }
 
 // Validate refuses a request that no pi process should be launched for.

@@ -63,8 +63,8 @@ type TaskError struct {
 
 func (e *TaskError) Error() string { return "task failed: " + e.Message }
 
-// Outbound RPC request types. rpcClient.send writes these nine and no other, so
-// direct RPC bash is out of reach.
+// Outbound RPC request types. rpcClient.send writes these eight and no other,
+// so direct RPC bash is out of reach.
 const (
 	requestGetAvailableModels         = "get_available_models"
 	requestSetModel                   = "set_model"
@@ -72,7 +72,6 @@ const (
 	requestSetThinkingLevel           = "set_thinking_level"
 	requestGetState                   = "get_state"
 	requestPrompt                     = "prompt"
-	requestSteer                      = "steer"
 	requestAbort                      = "abort"
 	requestGetLastAssistantText       = "get_last_assistant_text"
 )
@@ -84,7 +83,6 @@ var allowedRequestTypes = map[string]bool{
 	requestSetThinkingLevel:           true,
 	requestGetState:                   true,
 	requestPrompt:                     true,
-	requestSteer:                      true,
 	requestAbort:                      true,
 	requestGetLastAssistantText:       true,
 }

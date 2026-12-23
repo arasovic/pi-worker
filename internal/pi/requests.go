@@ -31,14 +31,9 @@ func (c *rpcClient) command(ctx context.Context, req request) (json.RawMessage, 
 		return nil, err
 	}
 	if !*response.Success {
-		return nil, typedRequestRejection(req.Type, response)
+		return nil, &TaskError{Message: req.Type + ": " + responseDetail(response)}
 	}
 	return response.Data, nil
-}
-
-// typedRequestRejection is the task failure for a rejected command.
-func typedRequestRejection(kind string, response *wireResponse) error {
-	return &TaskError{Message: kind + ": " + responseDetail(response)}
 }
 
 func responseDetail(response *wireResponse) string {

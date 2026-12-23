@@ -16,10 +16,9 @@ const continuationPrompt = "Your previous turn ended without a final answer. Con
 
 // turnLoop takes the model turns of a started session.
 type turnLoop struct {
-	client   *rpcClient
-	controls <-chan WorkerControl
-	report   *report
-	debug    *WorkerScope
+	client *rpcClient
+	report *report
+	debug  *WorkerScope
 }
 
 // run submits prompt and takes turns until one ends with a final answer, time
@@ -32,7 +31,7 @@ func (t *turnLoop) run(ctx, work context.Context, prompt string) WorkerResult {
 		if err := t.client.Prompt(ctx, prompt); err != nil {
 			return classify(ctx, err)
 		}
-		if err := t.settle(work); err != nil {
+		if err := t.client.WaitSettled(work); err != nil {
 			return t.interrupted(ctx, work, err)
 		}
 		text, err := t.client.GetLastAssistantText(ctx)
@@ -57,14 +56,6 @@ func (t *turnLoop) run(ctx, work context.Context, prompt string) WorkerResult {
 		prompt = continuationPrompt
 		t.debug.Log(debugContinuation, fmt.Sprintf("attempt=%d", t.report.continuations))
 	}
-}
-
-// settle waits for the submitted turn to finish.
-func (t *turnLoop) settle(ctx context.Context) error {
-	if t.controls == nil {
-		return t.client.WaitSettled(ctx)
-	}
-	return t.client.WaitSettledControlled(ctx, t.controls)
 }
 
 // isFinalAnswer reports whether the settled turn answered. Pi 1.6.0+ may

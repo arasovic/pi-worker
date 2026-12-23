@@ -37,7 +37,7 @@ func (w *defaultWorker) workingContext(ctx context.Context) (context.Context, co
 func (t *turnLoop) wrapUp(ctx, work context.Context) WorkerResult {
 	started := time.Now()
 	_ = t.client.Abort(ctx)
-	_ = t.settle(ctx)
+	_ = t.client.WaitSettled(ctx)
 	stopped := time.Since(started).Round(time.Millisecond)
 
 	earlierText := "none"
@@ -72,7 +72,7 @@ func (t *turnLoop) requestReport(ctx context.Context) string {
 	if err := t.client.Prompt(ctx, wrapUpPrompt); err != nil {
 		return "report prompt could not be sent"
 	}
-	err := t.settle(ctx)
+	err := t.client.WaitSettled(ctx)
 	took := time.Since(started).Round(time.Millisecond)
 	switch {
 	case t.report.transcript.textDeltaCount() == deltas:

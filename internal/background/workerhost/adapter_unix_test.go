@@ -274,7 +274,6 @@ func TestAdapterRefusesWithoutStartingAHost(t *testing.T) {
 		{"blank prompt", nil, func(r *pi.WorkerRequest) { r.Prompt = "  " }, pi.StatusFailed, "prompt must not be blank"},
 		{"no workspace", nil, func(r *pi.WorkerRequest) { r.Workspace = "" }, pi.StatusFailed, "workspace is required"},
 		{"bad model selector", nil, func(r *pi.WorkerRequest) { r.Model = "no-slash" }, pi.StatusFailed, `invalid model selector "no-slash": expected provider/model`},
-		{"controls", nil, func(r *pi.WorkerRequest) { r.Controls = make(chan pi.WorkerControl) }, pi.StatusFailed, "controls are not supported"},
 		{"too large", nil, func(r *pi.WorkerRequest) { r.Prompt = strings.Repeat("p", roleproc.FrameLimit+1) }, pi.StatusFailed, "exceeding the private frame limit"},
 		{"no deadline", context.Background(), nil, pi.StatusFailed, "an execution deadline is required"},
 		{"cancelled", cancelled, nil, pi.StatusCancelled, "cancelled: context canceled"},

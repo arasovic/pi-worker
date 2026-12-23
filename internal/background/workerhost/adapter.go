@@ -46,8 +46,7 @@ func NewAdapter(config Config) *Adapter {
 
 // Run runs req in a new worker host and returns the host's result. The deadline
 // of ctx becomes the execution timeout, so ctx must have one. A request the
-// worker could never run is refused without starting a host, and so are
-// controls, which a host does not support.
+// worker could never run is refused without starting a host.
 func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
 	// Checked first: where no host can run, a fault in the request is beside
 	// the point.
@@ -56,9 +55,6 @@ func (a *Adapter) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult
 	}
 	if err := req.Validate(); err != nil {
 		return failed(req.Model, pi.StatusFailed, "%v", err)
-	}
-	if req.Controls != nil {
-		return failed(req.Model, pi.StatusFailed, "worker host: controls are not supported")
 	}
 	timeout, status, err := timeLeft(ctx)
 	if err != nil {
