@@ -26,7 +26,6 @@ var (
 // process, which the start line must not copy.
 func TestRecordLinesOfOneRun(t *testing.T) {
 	const canary = "material-canary-9f3a"
-	const canaryHash = "de559d151efc76bb53731bfd773ad94f024a258a71f799ad3a5c9920159f1705"
 	runID := "20260830T041530Z-" + strconv.Itoa(os.Getpid()+1)
 	machine := newScriptedMachine()
 	var looked []int
@@ -35,15 +34,9 @@ func TestRecordLinesOfOneRun(t *testing.T) {
 		return 1724998530123, nil
 	}
 	machine.onDescendants = func([]pi.ProcessIdentity) [][]pi.ProcessIdentity { return nil }
+	tasks := []run.Task{{Prompt: "p", Model: "acme/m-1", Data: []run.DataFile{{Path: "x.md", Content: []byte(canary)}}}}
 	dir := t.TempDir()
-	// The cap of 4096 bytes falls inside a character of this prompt, and the
-	// content of the data file must never enter the record.
-	recorder, err := machine.start(dir, runID, recordStart.In(time.FixedZone("UTC+3", 3*60*60)), "/workspace", []run.Task{
-		{Prompt: "a" + strings.Repeat("\U0001D11E", 1250), Model: "acme/m-1", ThinkingLevel: pi.ThinkingMedium,
-			Data: []run.DataFile{{Path: "x.md", Content: []byte(canary)}}},
-		{Prompt: "p", Model: "acme/m-2", Writes: run.WriteDeclaration{Declared: true}},
-		{Prompt: "p", Model: "acme/m-3", Writes: run.WriteDeclaration{Declared: true, Paths: []string{"out.txt"}}},
-	})
+	recorder, err := machine.start(dir, runID, recordStart.In(time.FixedZone("UTC+3", 3*60*60)), "/workspace", tasks)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -63,6 +56,11 @@ func TestRecordLinesOfOneRun(t *testing.T) {
 		t.Fatalf("Finish: %v", err)
 	}
 
+	// What a record keeps of a task and of a result is up to package run.
+	projected, err := json.Marshal(run.ProjectTasks(tasks))
+	if err != nil {
+		t.Fatal(err)
+	}
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		t.Fatal(err)
@@ -73,11 +71,10 @@ func TestRecordLinesOfOneRun(t *testing.T) {
 	}
 	id := `"schemaVersion":1,"runId":"` + runID + `",`
 	assertJSON(t, lines[0], `{`+id+`"event":"start","startedAt":"2026-08-30T04:15:30Z","workspace":"/workspace",
-		"pid":`+strconv.Itoa(os.Getpid())+`,"createTime":1724998530123,"tasks":[
-		{"model":"acme/m-1","thinkingLevel":"medium","prompt":"a`+strings.Repeat("\U0001D11E", 1023)+`","promptTruncated":true,
-		 "writesDeclared":false,"data":[{"path":"x.md","byteCount":20,"sha256":"`+canaryHash+`"}]},
-		{"model":"acme/m-2","thinkingLevel":"","prompt":"p","promptTruncated":false,"writesDeclared":true},
-		{"model":"acme/m-3","thinkingLevel":"","prompt":"p","promptTruncated":false,"writesDeclared":true,"writes":["out.txt"]}]}`)
+		"pid":`+strconv.Itoa(os.Getpid())+`,"createTime":1724998530123,"tasks":`+string(projected)+`}`)
+	if strings.Contains(lines[0], canary) {
+		t.Errorf("the record carries the content of a data file: %s", lines[0])
+	}
 	assertJSON(t, lines[1], `{`+id+`"event":"worker","at":"2026-08-30T04:15:35Z","workerId":2,"pid":4832,"createTime":1724998530123}`)
 	assertJSON(t, lines[2], `{`+id+`"event":"descendant","at":"2026-08-30T04:15:36Z","workerId":2,"pid":4321,"createTime":1700000000123}`)
 	assertJSON(t, lines[3], `{`+id+`"event":"finish","finishedAt":"2026-08-30T04:15:40Z","result":`+string(encoded)+`}`)
