@@ -87,8 +87,8 @@ type TaskError struct {
 
 func (e *TaskError) Error() string { return "task failed: " + e.Message }
 
-// Outbound RPC request types. Pi-worker emits exactly these nine request
-// shapes and rejects every other RPC type, in particular direct RPC bash.
+// Outbound RPC request types. Client.send writes these nine and no other, so
+// direct RPC bash is out of reach.
 const (
 	requestGetAvailableModels         = "get_available_models"
 	requestSetModel                   = "set_model"
@@ -113,8 +113,7 @@ var allowedRequestTypes = map[string]bool{
 	requestGetLastAssistantText:       true,
 }
 
-// request is the closed outbound envelope. Only the nine documented request
-// types may be constructed; callers never supply raw RPC JSON.
+// request is the outbound envelope. Callers never supply raw RPC JSON.
 type request struct {
 	ID       string        `json:"id,omitempty"`
 	Type     string        `json:"type"`
@@ -122,15 +121,6 @@ type request struct {
 	ModelID  string        `json:"modelId,omitempty"`
 	Level    ThinkingLevel `json:"level,omitempty"`
 	Message  string        `json:"message,omitempty"`
-}
-
-// newRequest constructs a request of one of the nine documented types and
-// rejects every other RPC type, keeping the outbound surface closed.
-func newRequest(kind string) (request, error) {
-	if !allowedRequestTypes[kind] {
-		return request{}, fmt.Errorf("disallowed rpc request type %q", kind)
-	}
-	return request{Type: kind}, nil
 }
 
 // ModelProjection is the projection of one available-model catalog entry.

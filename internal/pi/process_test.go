@@ -220,19 +220,17 @@ func TestProcessCancellationTerminatesChild(t *testing.T) {
 }
 
 func TestProcessKillTreeSkipsAReapedChildIdentity(t *testing.T) {
-	originalTerminate := terminateProcess
 	called := false
-	terminateProcess = func(*childContainment, *os.Process) error {
-		called = true
-		return nil
-	}
-	t.Cleanup(func() { terminateProcess = originalTerminate })
 
 	proc := &Process{
 		started: true,
 		reaped:  true,
 		cmd:     &exec.Cmd{Process: &os.Process{Pid: 4242}},
 		cont:    &childContainment{},
+		terminate: func(*os.Process) error {
+			called = true
+			return nil
+		},
 	}
 	proc.killTree()
 
@@ -275,15 +273,13 @@ func TestProcessCloseIsIdempotent(t *testing.T) {
 }
 
 func TestProcessCloseKillsChildThatIgnoresEOF(t *testing.T) {
-	original := processCloseGrace
-	processCloseGrace = 50 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
 	t.Setenv("FAKEPI_HOLD", "1")
 
 	proc, err := NewProcess(fakePiBin, t.TempDir())
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
+	proc.closeGrace = 50 * time.Millisecond
 	if err := proc.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -329,9 +325,6 @@ func TestProcessCloseStartedWithoutContainmentDoesNotPanic(t *testing.T) {
 // race) and the child must be gone. Repeated iterations let -race exercise
 // the interleavings.
 func TestProcessCloseJoinsImmediateCancelCallback(t *testing.T) {
-	original := processCloseGrace
-	processCloseGrace = 100 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
 	t.Setenv("FAKEPI_HOLD", "1")
 
 	for i := 0; i < 5; i++ {
@@ -340,6 +333,7 @@ func TestProcessCloseJoinsImmediateCancelCallback(t *testing.T) {
 		if err != nil {
 			t.Fatalf("new process: %v", err)
 		}
+		proc.closeGrace = 100 * time.Millisecond
 		if err := proc.Start(ctx); err != nil {
 			t.Fatalf("start: %v", err)
 		}

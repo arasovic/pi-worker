@@ -479,7 +479,7 @@ func TestWorkerThinkingRejectionFallsBackOnlyWhenDefaultUnchanged(t *testing.T) 
 	tests := []struct {
 		name       string
 		finalLevel string
-		wantStatus string
+		wantStatus Status
 		wantPrompt bool
 	}{
 		{name: "unchanged default", finalLevel: "medium", wantStatus: StatusCompleted, wantPrompt: true},
@@ -1715,16 +1715,11 @@ func TestWorkerPartialExplanationUsesOneSharedUTF8ByteBudget(t *testing.T) {
 	}
 }
 
-// withTimeoutReserveFraction sets the worker's timeout reserve fraction for one
-// test and restores it in t.Cleanup. A fraction of 2 leaves a reserve that is
-// large compared to scheduler jitter under -race: the default 10 leaves only a
-// fraction of the parent context, so stopping the interrupted turn and sending
-// the wrap-up prompt can race the parent deadline on a slow, loaded runner.
-func withTimeoutReserveFraction(t *testing.T, fraction int) {
-	t.Helper()
-	original := timeoutReserveFraction
-	timeoutReserveFraction = fraction
-	t.Cleanup(func() { timeoutReserveFraction = original })
+// halfReserveWorker keeps half of the parent deadline for the wrap-up. The
+// default tenth is small enough for scheduler jitter under -race to eat it
+// before the wrap-up prompt is sent.
+func halfReserveWorker() *DefaultWorker {
+	return &DefaultWorker{executable: fakePiBin, reserveFraction: 2}
 }
 
 // TestWorkerSpendsReserveOnWrapUpReport covers the working deadline: the first
@@ -1759,15 +1754,13 @@ func TestWorkerSpendsReserveOnWrapUpReport(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		t.Fatal("test context has no deadline")
 	}
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1839,11 +1832,9 @@ func TestWorkerPromptCrossingWorkDeadlineGetsWrapUp(t *testing.T) {
 
 	warmFakePi(t)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1936,11 +1927,9 @@ func TestWorkerWrapUpSettlesWithoutReportText(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -1989,11 +1978,9 @@ func TestWorkerWrapUpLowersThinkingForReport(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2054,11 +2041,9 @@ func TestWorkerWrapUpKeepsThinkingWhenAlreadyLowest(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2104,11 +2089,9 @@ func TestWorkerWrapUpKeepsThinkingWhenSwitchRejected(t *testing.T) {
 	}
 	logPath := setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2152,11 +2135,9 @@ func TestWorkerWrapUpReportCutOffAtTimeLimit(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2204,11 +2185,9 @@ func TestWorkerWrapUpReportCutOffKeepsEarlierTextFlag(t *testing.T) {
 	}
 	setupFakePiEnv(t, scriptConfig)
 
-	withTimeoutReserveFraction(t, 2)
-
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),
@@ -2242,14 +2221,13 @@ func TestWorkerWrapUpPromptRejected(t *testing.T) {
 		{Event: json.RawMessage(`{"type":"agent_settled"}`)},
 		{Response: &script.Response{Success: true}},
 	}
-	withTimeoutReserveFraction(t, 2)
 
 	setupFakePiEnv(t, scriptConfig)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	start := time.Now()
-	result := New(fakePiBin).Run(ctx, WorkerRequest{
+	result := halfReserveWorker().Run(ctx, WorkerRequest{
 		Model:     "acme/m-1",
 		Prompt:    "go",
 		Workspace: t.TempDir(),

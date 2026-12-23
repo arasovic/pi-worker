@@ -134,13 +134,9 @@ func startCleanupOrderFixture(t *testing.T) cleanupOrderFixture {
 // when Process.Close snapshots and reaps the tree, and both the root and the
 // descendant are gone once the helper returns.
 func TestWorkerCleanupOrderProcessBeforeClient(t *testing.T) {
-	// Shorten Process.Close's bounded kill so the teardown is quick; the
-	// previous value is restored for the rest of the package.
-	original := processCloseGrace
-	processCloseGrace = 250 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
-
 	fixture := startCleanupOrderFixture(t)
+	// Shorten Process.Close's bounded kill so the teardown is quick.
+	fixture.proc.closeGrace = 250 * time.Millisecond
 
 	// The exact production teardown for one Process+Client pair.
 	closeProcessThenClient(fixture.proc, fixture.client)
@@ -167,12 +163,6 @@ func TestWorkerCleanupOrderProcessBeforeClient(t *testing.T) {
 // the root is still live when Process.Close snapshots and reaps the tree,
 // and the descendant is gone once List returns.
 func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
-	// Shorten Process.Close's bounded kill so the teardown is quick; the
-	// previous value is restored for the rest of the package.
-	original := processCloseGrace
-	processCloseGrace = 250 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
-
 	dir := t.TempDir()
 	gate := filepath.Join(dir, "gate")
 	pidFile := filepath.Join(dir, "descendant.pid")
@@ -197,11 +187,13 @@ func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
 	t.Setenv("FIXTURE_PIDFILE", pidFile)
 	t.Setenv("FIXTURE_GATE", gate)
 
-	originalStdout := catalogStdout
-	catalogStdout = func(proc *Process) io.ReadCloser {
-		return &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
+	subject := &catalog{
+		executable: scriptPath,
+		closeGrace: 250 * time.Millisecond,
+		stdout: func(proc *Process) io.ReadCloser {
+			return &gatedStdout{ReadCloser: proc.Stdout(), proc: proc, gate: gate}
+		},
 	}
-	t.Cleanup(func() { catalogStdout = originalStdout })
 
 	descendantPID := 0
 	t.Cleanup(func() {
@@ -213,7 +205,7 @@ func TestCatalogCleanupOrderProcessBeforeClient(t *testing.T) {
 		}
 	})
 
-	models, err := NewCatalog(scriptPath).List(context.Background(), CatalogRequest{Workspace: t.TempDir()})
+	models, err := subject.List(context.Background(), CatalogRequest{Workspace: t.TempDir()})
 	if err != nil {
 		t.Fatalf("list catalog: %v", err)
 	}

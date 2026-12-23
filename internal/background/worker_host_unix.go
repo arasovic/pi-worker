@@ -615,7 +615,7 @@ func (a *workerHostAdapter) execute(ctx context.Context, req pi.WorkerRequest, p
 // for a host that ended without a terminal frame classifies the outcome
 // from the drain's own cause rather than from whatever fired later.
 type hostDrainOrigin struct {
-	status string
+	status pi.Status
 	head   string
 	cause  error
 }

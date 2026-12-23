@@ -519,7 +519,7 @@ func TestRunAcceptedRunRecordsLaunchedWorkerWithItsOwnProcess(t *testing.T) {
 // every task with the status the fixture asked for, so one worker can settle
 // in failure while the others complete.
 type settledStatusWorker struct {
-	status func(workerID int) string
+	status func(workerID int) pi.Status
 }
 
 func (w settledStatusWorker) Run(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
@@ -539,10 +539,10 @@ func (w settledStatusWorker) Run(_ context.Context, req pi.WorkerRequest) pi.Wor
 func TestRunAcceptedRunReleasesEveryPreparedLease(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		status func(workerID int) string
+		status func(workerID int) pi.Status
 	}{
 		{name: "every worker completes", status: nil},
-		{name: "one worker fails", status: func(workerID int) string {
+		{name: "one worker fails", status: func(workerID int) pi.Status {
 			if workerID == 1 {
 				return pi.StatusFailed
 			}

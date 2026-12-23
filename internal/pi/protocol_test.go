@@ -44,20 +44,26 @@ func TestNewRequestAcceptsOnlyTheNineDocumentedTypes(t *testing.T) {
 		"abort",
 		"get_last_assistant_text",
 	}
+	var wire bytes.Buffer
+	client := &Client{out: NewFrameWriter(&wire)}
 	for _, kind := range documented {
-		req, err := newRequest(kind)
-		if err != nil {
-			t.Fatalf("newRequest(%q) = %v", kind, err)
+		wire.Reset()
+		if _, err := client.send(request{Type: kind}); err != nil {
+			t.Fatalf("send(%q) = %v", kind, err)
 		}
-		if req.Type != kind {
-			t.Fatalf("newRequest(%q).Type = %q", kind, req.Type)
+		if !strings.Contains(wire.String(), `"type":"`+kind+`"`) {
+			t.Fatalf("send(%q) wrote %q", kind, wire.String())
 		}
 	}
 	disallowed := []string{"bash", "clear_queue", "follow_up", "response", "event", "get_prompt_templates", "cycle_thinking_level", ""}
+	wire.Reset()
 	for _, kind := range disallowed {
-		if _, err := newRequest(kind); err == nil {
-			t.Fatalf("newRequest(%q) succeeded, want rejection", kind)
+		if _, err := client.send(request{Type: kind}); err == nil {
+			t.Fatalf("send(%q) succeeded, want rejection", kind)
 		}
+	}
+	if wire.Len() != 0 {
+		t.Fatalf("rejected requests reached the wire: %q", wire.String())
 	}
 }
 

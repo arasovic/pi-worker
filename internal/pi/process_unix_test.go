@@ -99,9 +99,6 @@ func TestProcessTreeTerminatedOnCancellation(t *testing.T) {
 // long-lived descendant must lose both processes when Close's grace period
 // expires.
 func TestProcessTreeTerminatedOnForcedClose(t *testing.T) {
-	original := processCloseGrace
-	processCloseGrace = 50 * time.Millisecond
-	t.Cleanup(func() { processCloseGrace = original })
 	t.Setenv("FAKEPI_HOLD", "1")
 	descendantPidFile := filepath.Join(t.TempDir(), "descendant.pid")
 	t.Setenv("FAKEPI_SPAWN_PIDFILE", descendantPidFile)
@@ -110,6 +107,7 @@ func TestProcessTreeTerminatedOnForcedClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
+	proc.closeGrace = 50 * time.Millisecond
 	if err := proc.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -189,15 +187,7 @@ func TestProcessCloseSkipsDescendantSnapshotAfterReapedChild(t *testing.T) {
 		t.Fatalf("write exit script: %v", err)
 	}
 
-	originalInspect := inspectDescendantTargets
 	inspectCalled := false
-	inspectDescendantTargets = func(_ descendantTarget) []descendantTarget {
-		inspectCalled = true
-		return nil
-	}
-	t.Cleanup(func() {
-		inspectDescendantTargets = originalInspect
-	})
 
 	proc, err := NewProcess(exitScript, t.TempDir())
 	if err != nil {
@@ -205,6 +195,10 @@ func TestProcessCloseSkipsDescendantSnapshotAfterReapedChild(t *testing.T) {
 	}
 	if err := proc.Start(context.Background()); err != nil {
 		t.Fatalf("start: %v", err)
+	}
+	proc.cont.inspect = func(descendantTarget) []descendantTarget {
+		inspectCalled = true
+		return nil
 	}
 	if err := proc.Wait(); err != nil {
 		t.Fatalf("wait: %v", err)

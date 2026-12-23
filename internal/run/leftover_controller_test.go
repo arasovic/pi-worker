@@ -32,7 +32,7 @@ func TestControllerSetsRunMarkerBeforeWorkersStart(t *testing.T) {
 }
 
 func TestControllerReportsLeftoverProcesses(t *testing.T) {
-	for _, status := range []string{pi.StatusCompleted, pi.StatusFailed} {
+	for _, status := range []pi.Status{pi.StatusCompleted, pi.StatusFailed} {
 		t.Run(string(status), func(t *testing.T) {
 			var helper *exec.Cmd
 			worker := &funcWorker{fn: func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {

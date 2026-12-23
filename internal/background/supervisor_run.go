@@ -593,7 +593,7 @@ func writeFailedTerminalSnapshot(observer *supervisorRunObserver, cause error) e
 	for i := range workers {
 		workers[i] = pi.WorkerResult{
 			Model:  running.Workers[i].Task.Model,
-			Status: string(WorkerError),
+			Status: pi.StatusError,
 			Error:  message,
 		}
 		if running.Workers[i].Task.WritesDeclared {
@@ -670,7 +670,7 @@ func terminalRunState(status contracts.RunStatus) (RunState, error) {
 
 // terminalWorkerState maps one worker result status onto the terminal
 // WorkerState, refusing anything a snapshot cannot carry.
-func terminalWorkerState(status string) (WorkerState, error) {
+func terminalWorkerState(status pi.Status) (WorkerState, error) {
 	switch state := WorkerState(status); state {
 	case WorkerCompleted, WorkerFailed, WorkerTimedOut, WorkerCancelled, WorkerUnavailable, WorkerError:
 		return state, nil

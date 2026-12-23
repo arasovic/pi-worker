@@ -36,15 +36,10 @@ type procRow struct {
 	createTime int64
 }
 
-// inspectDescendantTargets returns the (pid, creation-time) identities of
-// every live descendant of root, captured from one process-table snapshot.
-// It is a package variable so tests can force inspection failures and prove
-// cleanup stays fail-safe. On any inspection error or root identity mismatch
-// it returns nothing; the direct child is still terminated through its
-// reaped-aware os.Process handle.
-var inspectDescendantTargets = inspectDescendantTargetsImpl
-
-func inspectDescendantTargetsImpl(root descendantTarget) []descendantTarget {
+// inspectDescendantTargets returns the identities of every live descendant of
+// root from one process-table snapshot. It returns nothing when the table
+// cannot be read or root's identity no longer matches.
+func inspectDescendantTargets(root descendantTarget) []descendantTarget {
 	table, err := readProcTable()
 	if err != nil {
 		return nil

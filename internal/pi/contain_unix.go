@@ -21,10 +21,12 @@ import (
 // may too; both are outside the guarantee.
 type childContainment struct {
 	root descendantTarget
+	// inspect lists the live descendants of the root. Tests replace it.
+	inspect func(descendantTarget) []descendantTarget
 }
 
 func newChildContainment() (*childContainment, error) {
-	return &childContainment{}, nil
+	return &childContainment{inspect: inspectDescendantTargets}, nil
 }
 
 // preStart configures the command to start the child as the leader of a new
@@ -61,7 +63,7 @@ func (c *childContainment) terminate(proc *os.Process) error {
 	if proc == nil || proc.Pid <= 1 || c.root.pid != int32(proc.Pid) {
 		return fmt.Errorf("refusing to terminate invalid child identity")
 	}
-	targets := inspectDescendantTargets(c.root)
+	targets := c.inspect(c.root)
 	err := proc.Kill()
 	killDescendantTargets(targets)
 	return err
@@ -73,7 +75,7 @@ func (c *childContainment) snapshotDescendants(pid int) any {
 	if pid <= 1 || c.root.pid != int32(pid) {
 		return nil
 	}
-	return inspectDescendantTargets(c.root)
+	return c.inspect(c.root)
 }
 
 // terminateDescendants applies the pre-close lineage-based sweep for best-effort
