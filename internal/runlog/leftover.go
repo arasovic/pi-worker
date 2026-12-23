@@ -18,32 +18,6 @@ type Leftover struct {
 	PIDs  []int  `json:"pids"`
 }
 
-// workerFacts is the process identity of one worker line of a record:
-// the pid the worker launched paired with that process's creation
-// time. The pair is the identity — a pid alone is reused, so it cannot
-// name a process on its own — and the creation time doubles as the
-// group's age floor: nothing older than the worker can be its leftover.
-type workerFacts struct {
-	pid        int
-	createTime int64
-}
-
-// liveProcesses is the private dependency-injection seam for the
-// process-table sweep. Tests replace it with a scripted table so the
-// records they write stay hermetic; the production value consults the
-// real process table once per call. Leftovers only ever calls it after
-// a settled candidate exists — the sweep is lazy.
-var liveProcesses = defaultLiveProcesses
-
-// liveProcess is one entry in the process-table snapshot. An unreadable
-// entry carries only its pid; its other fields are not evidence.
-type liveProcess struct {
-	pid        int
-	pgid       int
-	createTime int64
-	unreadable bool
-}
-
 // Leftovers returns one entry per settled run whose recorded worker
 // groups still hold live members: processes that ran under the run and
 // are still running although nothing the run started is supervised
@@ -413,17 +387,4 @@ func wholeSecondEnd(millis int64) int64 {
 		return 0
 	}
 	return time.UnixMilli(millis).Truncate(time.Second).Add(time.Second - time.Millisecond).UnixMilli()
-}
-
-// usableCreateTime is the one rule that decides whether a creation
-// time is evidence at all, applied to recorded workers, process-table
-// rows, and both sides of recordProcessAlive's comparison: the
-// Unix-second component must be positive — no real process was
-// created inside the first second of the epoch, and a sub-second
-// value such as 1 must not be estimated into a machine uptime — and
-// the value must be no later than the instant the caller measured.
-// Either side failing it leaves that comparison unreported,
-// resolving toward alive.
-func usableCreateTime(createTime, now int64) bool {
-	return time.UnixMilli(createTime).Unix() > 0 && createTime <= now
 }

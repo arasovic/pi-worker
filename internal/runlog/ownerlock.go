@@ -16,19 +16,3 @@ const (
 	// LockAbsent: the run directory has no owner lock file.
 	LockAbsent
 )
-
-// OwnerAlive reports whether the process owning the run in runDir is
-// still there. When the run directory has an owner lock file, the lock
-// alone decides: held or unknown is alive, free is dead. Without one —
-// a run written before the lock existed — the recorded pid and
-// creation time decide, by the same rule the record readers use.
-func OwnerAlive(runDir string, pid int, createTime int64) bool {
-	switch ProbeOwnerLock(runDir) {
-	case LockFree:
-		return false
-	case LockAbsent:
-		return recordProcessAlive(pid, createTime)
-	default:
-		return true
-	}
-}
