@@ -116,10 +116,11 @@ func TestTranscriptKeepsTheNewestTextWithinItsBudget(t *testing.T) {
 		name           string
 		earlier, later int // chunks in two messages
 		want           int // bytes of the snapshot
+		capacity       int // most bytes of storage
 	}{
-		{"the newer message evicts the older one", half, half + 1, (half + 1) * len(chunk)},
-		{"a message over the budget loses its start", 0, over, maxFrameBytes - 2},
-		{"a short message takes little memory", 1, 1, len(chunk)},
+		{"the newer message evicts the older one", half, half + 1, (half + 1) * len(chunk), maxFrameBytes},
+		{"a message over the budget loses its start", 0, over, maxFrameBytes - 2, maxFrameBytes},
+		{"short messages take little memory", 1, 1, len(chunk), 4 * len(chunk)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -133,9 +134,8 @@ func TestTranscriptKeepsTheNewestTextWithinItsBudget(t *testing.T) {
 			if got := a.snapshot(); len(got) != tt.want || !utf8.ValidString(got) {
 				t.Errorf("snapshot = %d bytes, valid %v, want %d", len(got), utf8.ValidString(got), tt.want)
 			}
-			limit := min(maxFrameBytes, 4*(tt.earlier+tt.later)*len(chunk))
-			if cap(a.storage) > limit {
-				t.Errorf("storage capacity = %d, want at most %d", cap(a.storage), limit)
+			if cap(a.storage) > tt.capacity {
+				t.Errorf("storage capacity = %d, want at most %d", cap(a.storage), tt.capacity)
 			}
 		})
 	}
