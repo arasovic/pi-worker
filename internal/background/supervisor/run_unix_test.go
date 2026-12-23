@@ -117,6 +117,26 @@ func TestRunWithStoresTheTerminalSnapshot(t *testing.T) {
 	requireNoTickets(t, req.AdmissionRoot)
 }
 
+func TestRunWithStoresAPartialRun(t *testing.T) {
+	stored := acceptedRun(t, nil)
+	worker := workerFunc(func(task pi.WorkerRequest) pi.WorkerResult {
+		result := completed(task)
+		if task.WorkerID == 2 {
+			result.Status = pi.StatusFailed
+		}
+		return result
+	})
+	if err := newServer(os.Stderr).runWith(context.Background(), worker, stored); err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	snap := terminal(t, stored)
+	if snap.State != snapshot.RunPartial || *snap.Outcome != contracts.OutcomePartial ||
+		snap.Workers[0].State != snapshot.WorkerCompleted || snap.Workers[1].State != snapshot.WorkerFailed {
+		t.Errorf("snapshot = %+v, want a partial run with worker 2 failed", snap)
+	}
+	requireNoTickets(t, stored.request.AdmissionRoot)
+}
+
 // The controller's error is the only line that says what was wrong with a
 // mistyped --verify command.
 func TestRunWithKeepsTheControllerError(t *testing.T) {
