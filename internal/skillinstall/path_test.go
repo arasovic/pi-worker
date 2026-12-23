@@ -1,41 +1,25 @@
 package skillinstall
 
 import (
-	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/arasovic/pi-worker/internal/config"
 )
 
+// The npm installer writes the receipt to the same place.
 func TestUserReceiptPath(t *testing.T) {
 	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatalf("MkdirAll(%q): %v", home, err)
-	}
-	t.Setenv("HOME", home)
-	if runtime.GOOS == "linux" {
-		t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "xdg"))
+	userDir, err := config.UserDir()
+	if err != nil {
+		t.Fatalf("config.UserDir() error = %v", err)
 	}
 
 	got, err := UserReceiptPath()
-	if err != nil {
-		t.Fatalf("UserReceiptPath(): %v", err)
-	}
-	if filepath.Base(got) != "skill-install.json" {
-		t.Fatalf("UserReceiptPath() file = %q, want %q", filepath.Base(got), "skill-install.json")
-	}
-	userDir, err := config.UserDir()
-	if err != nil {
-		t.Fatalf("config.UserDir(): %v", err)
-	}
-	if filepath.Dir(got) != filepath.Clean(userDir) {
-		t.Fatalf("UserReceiptPath() = %q, expected to live in %q", got, userDir)
-	}
-	if !strings.HasSuffix(filepath.Clean(got), filepath.Join("pi-worker", "skill-install.json")) {
-		t.Fatalf("UserReceiptPath() = %q, want sibling under pi-worker", got)
+	want := filepath.Join(userDir, "skill-install.json")
+	if err != nil || got != want || filepath.Base(userDir) != "pi-worker" {
+		t.Fatalf("UserReceiptPath() = %q, %v, want %q in a pi-worker directory", got, err, want)
 	}
 }
