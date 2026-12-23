@@ -785,3 +785,32 @@ func TestUserPath(t *testing.T) {
 		t.Fatalf("UserPath() = %q, want suffix %q", path, wantSuffix)
 	}
 }
+
+func TestLoadOrEmptyAndUpdate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	cfg, err := LoadOrEmpty(path)
+	if err != nil || cfg != Empty() {
+		t.Fatalf("LoadOrEmpty(missing) = %+v, %v, want the empty configuration", cfg, err)
+	}
+	if err := Update(path, func(c *Config) { c.MaxModelWorkers = 5 }); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(path, func(c *Config) { c.DefaultModel = "acme/m-1" }); err != nil {
+		t.Fatal(err)
+	}
+	want := Empty()
+	want.MaxModelWorkers, want.DefaultModel = 5, "acme/m-1"
+	if cfg, err = LoadOrEmpty(path); err != nil || cfg != want {
+		t.Fatalf("after two updates = %+v, %v, want %+v", cfg, err, want)
+	}
+
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrEmpty(path); err == nil {
+		t.Fatal("LoadOrEmpty(broken file) = nil error")
+	}
+	if err := Update(path, func(*Config) { t.Fatal("applied to a broken file") }); err == nil {
+		t.Fatal("Update(broken file) = nil error")
+	}
+}

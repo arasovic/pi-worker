@@ -43,6 +43,28 @@ func Load(path string) (Config, error) {
 	return loadFile(path, f)
 }
 
+// LoadOrEmpty is Load with a missing file read as the empty configuration.
+func LoadOrEmpty(path string) (Config, error) {
+	cfg, err := Load(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Empty(), nil
+	}
+	return cfg, err
+}
+
+// Update saves the configuration at path with apply's change. It reads the
+// file immediately before writing, so that a change made since the caller last
+// looked is kept. Nothing locks the two steps: of two updates in the same
+// instant, one can be lost.
+func Update(path string, apply func(*Config)) error {
+	cfg, err := LoadOrEmpty(path)
+	if err != nil {
+		return err
+	}
+	apply(&cfg)
+	return Save(path, cfg)
+}
+
 // openConfig opens the configuration document at path for reading. A final
 // component that is a dangling symbolic link is refused with the wrapped
 // dangling-link error — the file can never be read, so the open answers
