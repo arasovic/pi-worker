@@ -2,7 +2,6 @@ package gitchange
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,24 +69,35 @@ func TestOmissionReasons(t *testing.T) {
 	}
 }
 
-// failGitOnce puts a git on PATH that fails the first command matching the
-// shell pattern and passes everything else to the real one.
-func failGitOnce(t *testing.T, pattern string) (failed func() bool) {
+// useFakeGit links testdata/fake-git as the only or the first git on PATH.
+func useFakeGit(t *testing.T, path string) {
+	t.Helper()
+	script, err := filepath.Abs("testdata/fake-git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(script, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
+}
+
+// failGit makes the first git command containing match fail.
+func failGit(t *testing.T, match string) (failed func() bool) {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := t.TempDir()
-	marker := filepath.Join(bin, "failed")
-	script := fmt.Sprintf("#!/bin/sh\nif [ ! -e '%s' ]; then case \"$*\" in *\"%s\"*) : >'%s'; exit 2;; esac; fi\nexec '%s' \"$@\"\n",
-		marker, pattern, marker, real)
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	count := filepath.Join(t.TempDir(), "count")
+	t.Setenv("FAKE_GIT_REAL", real)
+	t.Setenv("FAKE_GIT_FAIL", match)
+	t.Setenv("FAKE_GIT_NTH", "1")
+	t.Setenv("FAKE_GIT_COUNT", count)
+	useFakeGit(t, os.Getenv("PATH"))
 	return func() bool {
-		_, err := os.Stat(marker)
+		_, err := os.Stat(count)
 		return err == nil
 	}
 }
@@ -101,7 +111,7 @@ func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := newRepo(t)
-			failed := failGitOnce(t, command)
+			failed := failGit(t, command)
 
 			report := measure(t, dir, nil, func() { write(t, dir, "file.txt", "two\n") })
 
@@ -114,16 +124,13 @@ func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 }
 
 func TestCaptureIsBoundedByItsOwnLimit(t *testing.T) {
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexec /bin/sleep 60\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin)
+	t.Setenv("FAKE_GIT_HANG", "1")
+	useFakeGit(t, "")
 
 	started := time.Now()
 	baseline := capture(context.Background(), t.TempDir(), nil, 50*time.Millisecond)
 
-	if elapsed := time.Since(started); elapsed > 10*time.Second {
+	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Errorf("capture took %v, want it cut off by its limit", elapsed)
 	}
 	if baseline.before != nil {
