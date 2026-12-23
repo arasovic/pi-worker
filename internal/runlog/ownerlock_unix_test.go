@@ -188,9 +188,10 @@ func TestTryLockOwnerFailsWhileHeld(t *testing.T) {
 }
 
 // TestOwnerAliveLockDecidesBeforePid asserts the lock, when its file
-// exists, overrules the pid: the pidAlive seam is scripted to the
+// exists, overrules the pid: the Exists seam is scripted to the
 // opposite answer in each case.
 func TestOwnerAliveLockDecidesBeforePid(t *testing.T) {
+	machine := newScriptedMachine()
 	const pid = 4242
 
 	held := t.TempDir()
@@ -199,8 +200,8 @@ func TestOwnerAliveLockDecidesBeforePid(t *testing.T) {
 		t.Fatalf("AcquireOwnerLock: %v", err)
 	}
 	defer f.Close()
-	withPidAlive(t, func(int32) (bool, error) { return false, nil })
-	if !OwnerAlive(held, pid, 0) {
+	machine.onExists = func(int) (bool, error) { return false, nil }
+	if !machine.reader(held).ownerAlive(held, pid, 0) {
 		t.Fatal("OwnerAlive with lock held and pid dead = false, want true")
 	}
 
@@ -210,18 +211,19 @@ func TestOwnerAliveLockDecidesBeforePid(t *testing.T) {
 		t.Fatalf("AcquireOwnerLock: %v", err)
 	}
 	g.Close()
-	withPidAlive(t, func(int32) (bool, error) { return true, nil })
-	if OwnerAlive(free, pid, 0) {
+	machine.onExists = func(int) (bool, error) { return true, nil }
+	if machine.reader(free).ownerAlive(free, pid, 0) {
 		t.Fatal("OwnerAlive with lock free and pid alive = true, want false")
 	}
 }
 
 func TestOwnerAliveWithoutLockFileUsesPidRule(t *testing.T) {
+	machine := newScriptedMachine()
 	const pid = 4242
 	dir := t.TempDir()
 	for _, alive := range []bool{true, false} {
-		withPidAlive(t, func(int32) (bool, error) { return alive, nil })
-		if got := OwnerAlive(dir, pid, 0); got != alive {
+		machine.onExists = func(int) (bool, error) { return alive, nil }
+		if got := machine.reader(dir).ownerAlive(dir, pid, 0); got != alive {
 			t.Fatalf("OwnerAlive without lock file, pid alive=%v = %v", alive, got)
 		}
 	}

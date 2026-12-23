@@ -21,7 +21,7 @@ func (a *app) warnBeforeStart(ctx context.Context, tasks []run.Task) {
 	// here.
 	if dir, err := a.env.recordsDir(); err == nil {
 		a.warnInterruptedRuns(dir)
-		a.warnLeftoverProcesses(dir)
+		a.warnSurvivingProcesses(dir)
 	}
 }
 
@@ -69,21 +69,21 @@ func (a *app) warnInterruptedRuns(dir string) {
 	}
 }
 
-// warnLeftoverProcesses names earlier settled runs whose processes may still be
+// warnSurvivingProcesses names earlier settled runs whose processes may still be
 // running. The scan cannot prove the link, so the line says "may". It repeats
 // on every run while a process lives; pi-worker never kills it.
-func (a *app) warnLeftoverProcesses(dir string) {
-	leftovers, err := a.env.leftovers(dir)
+func (a *app) warnSurvivingProcesses(dir string) {
+	runs, err := a.env.survivors(dir)
 	if err != nil {
 		fmt.Fprintf(a.stderr, "pi-worker: warning: leftover-process check unavailable: %v\n", err)
 	}
 	found := 0
-	for _, leftover := range leftovers {
-		if len(leftover.PIDs) == 0 {
+	for _, ended := range runs {
+		if len(ended.PIDs) == 0 {
 			continue
 		}
 		if found++; found <= shownEarlierRuns {
-			fmt.Fprintf(a.stderr, "pi-worker: warning: an earlier run may have left processes running: %s (pids %s)\n", leftover.Path, pidList(leftover.PIDs))
+			fmt.Fprintf(a.stderr, "pi-worker: warning: an earlier run may have left processes running: %s (pids %s)\n", ended.Path, pidList(ended.PIDs))
 		}
 	}
 	if more := found - shownEarlierRuns; more > 0 {

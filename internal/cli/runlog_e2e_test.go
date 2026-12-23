@@ -433,8 +433,8 @@ func TestRunWarnsAboutLeftoverProcessesEndToEnd(t *testing.T) {
 	logDir := t.TempDir()
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
 	recordPath := filepath.Join(logDir, "20260830T101500Z-1.jsonl")
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: []int{4111, 4112}}}, nil
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: []int{4111, 4112}}}, nil
 	}
 
 	code, stdout, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go", "--json"}, "")
@@ -460,15 +460,15 @@ func TestRunWarnsFiveLeftoverRunsPlusCountEndToEnd(t *testing.T) {
 	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
-	leftovers := make([]runlog.Leftover, 0, 6)
+	leftovers := make([]runlog.RunSurvivors, 0, 6)
 	for i := 0; i < 6; i++ {
-		leftovers = append(leftovers, runlog.Leftover{
+		leftovers = append(leftovers, runlog.RunSurvivors{
 			RunID: fmt.Sprintf("20260830T10%02d00Z-%d", i+10, i),
 			Path:  filepath.Join(logDir, fmt.Sprintf("20260830T10%02d00Z-%d.jsonl", i+10, i)),
 			PIDs:  []int{4100 + i},
 		})
 	}
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return leftovers, nil }
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) { return leftovers, nil }
 
 	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
@@ -499,8 +499,8 @@ func TestRunWarnsCapsLeftoverPidsAtTenEndToEnd(t *testing.T) {
 	for i := range pids {
 		pids[i] = i + 1
 	}
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: pids}}, nil
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: recordPath, PIDs: pids}}, nil
 	}
 
 	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
@@ -524,7 +524,7 @@ func TestRunLeftoverCheckFailureWarnsAndContinues(t *testing.T) {
 	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return nil, errors.New("process table unreadable") }
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) { return nil, errors.New("process table unreadable") }
 
 	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
@@ -547,7 +547,7 @@ func TestRunSilentWithNoLeftoversEndToEnd(t *testing.T) {
 	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) { return nil, nil }
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) { return nil, nil }
 
 	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")
 	if code != 0 {
@@ -569,8 +569,8 @@ func TestRunSilentAboutLeftoverWithNoPidsEndToEnd(t *testing.T) {
 	cli.useFakePi(t, backgroundHappyScript("done"))
 	logDir := t.TempDir()
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T101500Z-1", Path: filepath.Join(logDir, "20260830T101500Z-1.jsonl")}}, nil
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T101500Z-1", Path: filepath.Join(logDir, "20260830T101500Z-1.jsonl")}}, nil
 	}
 
 	code, _, stderr := cli.run(t, []string{"run", "--model", "acme/m-1", "--task", "go"}, "")

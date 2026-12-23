@@ -14,8 +14,8 @@ func AcquireOwnerLock(string) (*os.File, error) {
 	return nil, errors.ErrUnsupported
 }
 
-// ProbeOwnerLock cannot test the lock on this platform: a lock file
-// that exists reads as unknown, which readers treat as alive.
+// ProbeOwnerLock cannot test the lock on this platform, so a lock file that
+// exists reads as unknown.
 func ProbeOwnerLock(runDir string) LockState {
 	_, err := os.Lstat(filepath.Join(runDir, OwnerLockName))
 	if errors.Is(err, fs.ErrNotExist) {

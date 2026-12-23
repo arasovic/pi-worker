@@ -36,13 +36,14 @@ func releasedOwnerLock(t *testing.T, runDir string) {
 // supervisor pid is dead: it is not reported and stops the watermark,
 // while the newer interrupted run behind it is still found.
 func TestInterruptedRunDirLockHeldIsRunning(t *testing.T) {
-	withPidAlive(t, func(int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	runDir := writeRunDir(t, dir, "20260830T101500Z-1", true, 4242, false, false)
 	holdOwnerLock(t, runDir)
 	newer := writeRecord(t, dir, "20260830T102000Z-2", 4243, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -70,39 +71,40 @@ func writeLeftoverRunDir(t *testing.T, dir, runID string, startPID int, workers 
 	return runDir, path
 }
 
-// TestLeftoversRunDirSettledByOwnerLock asserts a run directory's
+// TestSurvivorsRunDirSettledByOwnerLock asserts a run directory's
 // record is settled by its owner lock, not its start line's pid: a free
 // lock reports the leftover although the pid is alive, and a held lock
 // reports nothing although the pid is dead.
-func TestLeftoversRunDirSettledByOwnerLock(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{{pid: 5010, pgid: 5001, createTime: 1500}}, nil)
+func TestSurvivorsRunDirSettledByOwnerLock(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{{pid: 5010, pgid: 5001, createTime: 1500}}, nil)
 	const runID = "20260830T101500Z-1"
 
 	t.Run("lock free", func(t *testing.T) {
-		withPidAlive(t, func(int32) (bool, error) { return true, nil })
+		machine.onExists = func(int) (bool, error) { return true, nil }
 		dir := t.TempDir()
 		runDir, _ := writeLeftoverRunDir(t, dir, runID, 4242, workerSpec{pid: 5001, createTime: 1000})
 		releasedOwnerLock(t, runDir)
 
-		leftovers, err := Leftovers(dir)
+		leftovers, err := machine.reader(dir).Survivors()
 		if err != nil {
-			t.Fatalf("Leftovers: %v", err)
+			t.Fatalf("Survivors: %v", err)
 		}
-		want := []Leftover{{RunID: runID, Path: runDir, PIDs: []int{5010}}}
+		want := []RunSurvivors{{RunID: runID, Path: runDir, PIDs: []int{5010}}}
 		if !reflect.DeepEqual(leftovers, want) {
 			t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 		}
 	})
 
 	t.Run("lock held", func(t *testing.T) {
-		withPidAlive(t, func(int32) (bool, error) { return false, nil })
+		machine.onExists = func(int) (bool, error) { return false, nil }
 		dir := t.TempDir()
 		runDir, _ := writeLeftoverRunDir(t, dir, runID, 4242, workerSpec{pid: 5001, createTime: 1000})
 		holdOwnerLock(t, runDir)
 
-		leftovers, err := Leftovers(dir)
+		leftovers, err := machine.reader(dir).Survivors()
 		if err != nil {
-			t.Fatalf("Leftovers: %v", err)
+			t.Fatalf("Survivors: %v", err)
 		}
 		if len(leftovers) != 0 {
 			t.Fatalf("leftovers = %#v, want none while the owner lock is held", leftovers)

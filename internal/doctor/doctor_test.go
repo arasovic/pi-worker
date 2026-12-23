@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
 )
 
 const seededSecret = "seeded-credential-value"
@@ -27,11 +27,9 @@ func readyDependencies() Dependencies {
 		LoadConfig: func() (config.Config, error) {
 			return config.Config{SchemaVersion: 1, DefaultModel: "acme/model"}, nil
 		},
-		Catalog:   &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
-		Workspace: func() (string, error) { return ".", nil },
-		GitInspector: &gitInspectorFake{
-			state: &run.GitState{Head: "deadbeef", Branch: "main"},
-		},
+		CatalogFactory: fixedCatalog(&catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}),
+		Workspace:      func() (string, error) { return ".", nil },
+		InspectGit:     (&gitInspectorFake{state: &gitchange.State{Head: "deadbeef", Branch: "main"}}).Inspect,
 	}
 }
 
@@ -67,7 +65,7 @@ func TestRunReportsMissingExecutableAsFailed(t *testing.T) {
 	deps := readyDependencies()
 	deps.Lookup = func(string) (string, error) { return "", errors.New("missing " + seededEnvironment) }
 	catalog := &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	deps.Catalog = catalog
+	deps.CatalogFactory = fixedCatalog(catalog)
 	result, err := Run(context.Background(), deps)
 	if err != nil || result.Ready || len(result.Checks) != 6 || result.Checks[0].Status != CheckFailed || result.Checks[3].Status != CheckFailed || result.Checks[4].Status != CheckFailed {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -191,7 +189,7 @@ func TestRunNeverFlattensMalformedConfigToWarning(t *testing.T) {
 
 func TestRunReportsEmptyCatalogAsFailed(t *testing.T) {
 	deps := readyDependencies()
-	deps.Catalog = &catalogFake{}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{})
 	result, err := Run(context.Background(), deps)
 	if err != nil || result.Ready || result.Checks[3].Status != CheckFailed {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -209,7 +207,7 @@ func TestRunChecksConfiguredDefaultAgainstCatalog(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			deps := readyDependencies()
-			deps.Catalog = &catalogFake{models: test.models}
+			deps.CatalogFactory = fixedCatalog(&catalogFake{models: test.models})
 			result, err := Run(context.Background(), deps)
 			if err != nil || result.Checks[4].Status != test.want {
 				t.Fatalf("result = %#v, err = %v", result, err)
@@ -230,7 +228,7 @@ func TestRunRejectsDefaultThatRunnableSelectorGrammarCannotAddress(t *testing.T)
 	deps.LoadConfig = func() (config.Config, error) {
 		return config.Config{SchemaVersion: 1, DefaultModel: selector}, nil
 	}
-	deps.Catalog = &catalogFake{models: []pi.ModelProjection{model}}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{models: []pi.ModelProjection{model}})
 	result, err := Run(context.Background(), deps)
 	if err != nil {
 		t.Fatalf("Run error = %v", err)
@@ -263,7 +261,7 @@ func TestRunReportsConfigStatusInDefaultModelCheck(t *testing.T) {
 
 func TestRunClassifiesCatalogProtocolAsInternal(t *testing.T) {
 	deps := readyDependencies()
-	deps.Catalog = &catalogFake{err: &pi.ProtocolError{Message: "bad " + seededSecret}}
+	deps.CatalogFactory = fixedCatalog(&catalogFake{err: &pi.ProtocolError{Message: "bad " + seededSecret}})
 	_, err := Run(context.Background(), deps)
 	if FailureKindOf(err) != FailureInternal {
 		t.Fatalf("FailureKindOf(%v) = %q", err, FailureKindOf(err))
@@ -289,7 +287,7 @@ func TestRunCancellationAndTimeoutTakePrecedence(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			deps := readyDependencies()
-			deps.Catalog = &catalogFake{err: &pi.ProtocolError{Message: "bad"}}
+			deps.CatalogFactory = fixedCatalog(&catalogFake{err: &pi.ProtocolError{Message: "bad"}})
 			_, err := Run(test.ctx, deps)
 			if FailureKindOf(err) != test.want {
 				t.Fatalf("FailureKindOf(%v) = %q, want %q", err, FailureKindOf(err), test.want)
@@ -301,7 +299,7 @@ func TestRunCancellationAndTimeoutTakePrecedence(t *testing.T) {
 func TestRunCatalogSendsNoPromptRequest(t *testing.T) {
 	catalog := &catalogFake{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
 	deps := readyDependencies()
-	deps.Catalog = catalog
+	deps.CatalogFactory = fixedCatalog(catalog)
 	if _, err := Run(context.Background(), deps); err != nil {
 		t.Fatal(err)
 	}
@@ -326,13 +324,13 @@ func (f *catalogFake) List(context.Context, pi.CatalogRequest) ([]pi.ModelProjec
 // state and error, so the doctor workspace check can be pinned without
 // running git.
 type gitInspectorFake struct {
-	state *run.GitState
+	state *gitchange.State
 	err   error
 	dir   string
 	calls int
 }
 
-func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*run.GitState, error) {
+func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*gitchange.State, error) {
 	g.calls++
 	g.dir = dir
 	return g.state, g.err
@@ -340,8 +338,8 @@ func (g *gitInspectorFake) Inspect(_ context.Context, dir string) (*run.GitState
 
 func TestRunWorkspaceCheckConfirmsGitWorkTree(t *testing.T) {
 	deps := readyDependencies()
-	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
-	deps.GitInspector = inspector
+	inspector := &gitInspectorFake{state: &gitchange.State{Head: "deadbeef"}}
+	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckOK || !strings.Contains(result.Checks[5].Message, "confirmed git work tree") {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -356,7 +354,7 @@ func TestRunWorkspaceCheckUnconfirmedWorkTreeIsWarningAndReady(t *testing.T) {
 	// A nil state with no error is Inspect's collapse of every way a work
 	// tree cannot be confirmed: not inside one, git missing, or a
 	// transient guard failure.
-	deps.GitInspector = &gitInspectorFake{}
+	deps.InspectGit = (&gitInspectorFake{}).Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -373,7 +371,7 @@ func TestRunWorkspaceCheckErrorAfterGuardIsWarningAndReady(t *testing.T) {
 	// An error can only come from a command after the guard, so the work
 	// tree was confirmed; the message must never read as an unconfirmed
 	// work tree.
-	deps.GitInspector = &gitInspectorFake{state: &run.GitState{}, err: errors.New("git status: exit status 1")}
+	deps.InspectGit = (&gitInspectorFake{state: &gitchange.State{}, err: errors.New("git status: exit status 1")}).Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -385,7 +383,7 @@ func TestRunWorkspaceCheckErrorAfterGuardIsWarningAndReady(t *testing.T) {
 
 func TestRunWorkspaceCheckWithoutInspectorIsWarningAndReady(t *testing.T) {
 	deps := readyDependencies()
-	deps.GitInspector = nil
+	deps.InspectGit = nil
 	result, err := Run(context.Background(), deps)
 	if err != nil || !result.Ready || result.Checks[5].Status != CheckWarning || len(result.Checks) != 6 {
 		t.Fatalf("result = %#v, err = %v", result, err)
@@ -395,8 +393,8 @@ func TestRunWorkspaceCheckWithoutInspectorIsWarningAndReady(t *testing.T) {
 func TestRunWorkspaceCheckDoesNotAskWithoutAWorkspace(t *testing.T) {
 	deps := readyDependencies()
 	deps.Workspace = nil
-	inspector := &gitInspectorFake{state: &run.GitState{Head: "deadbeef"}}
-	deps.GitInspector = inspector
+	inspector := &gitInspectorFake{state: &gitchange.State{Head: "deadbeef"}}
+	deps.InspectGit = inspector.Inspect
 	result, err := Run(context.Background(), deps)
 	if err != nil {
 		// The catalog cannot run without a workspace and doctor inherits
@@ -454,4 +452,8 @@ func cancelledContext() context.Context {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	return ctx
+}
+
+func fixedCatalog(catalog pi.ModelCatalog) func(string) pi.ModelCatalog {
+	return func(string) pi.ModelCatalog { return catalog }
 }

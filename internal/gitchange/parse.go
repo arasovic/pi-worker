@@ -1,0 +1,109 @@
+package gitchange
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// nulSplit returns the fields of git's -z output, which carries paths
+// literally.
+func nulSplit(out string) []string {
+	var parts []string
+	for _, part := range strings.Split(out, "\x00") {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
+// nonEmptyLines splits on newlines without a line length limit, so a very long
+// stash subject does not cut the list short.
+func nonEmptyLines(out string) []string {
+	lines := []string{}
+	for _, line := range strings.Split(out, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			lines = append(lines, trimmed)
+		}
+	}
+	return lines
+}
+
+// parseNumstatTracked reads git diff --numstat --no-renames -z, one
+// "added TAB deleted TAB path" record per path.
+func parseNumstatTracked(out string) ([]FileChange, error) {
+	tracked := []FileChange{}
+	for _, record := range nulSplit(out) {
+		f, err := parseNumstatRecord(record)
+		if err != nil {
+			return nil, fmt.Errorf("diff record %q: %w", record, err)
+		}
+		if f.Path == "" {
+			return nil, fmt.Errorf("diff record %q: missing path", record)
+		}
+		tracked = append(tracked, f)
+	}
+	return tracked, nil
+}
+
+// parseNumstatNoIndex reads the two-path form. The counts come first, then the
+// two compared paths as fields of their own. The second is the file.
+func parseNumstatNoIndex(out string) (FileChange, error) {
+	fields := strings.Split(out, "\x00")
+	if len(fields) < 3 || fields[0] == "" {
+		return FileChange{}, fmt.Errorf("unparseable no-index record")
+	}
+	f, err := parseNumstatRecord(fields[0])
+	if err != nil {
+		return FileChange{}, err
+	}
+	if f.Path != "" {
+		return FileChange{}, fmt.Errorf("unexpected count tail %q", f.Path)
+	}
+	if f.Path = fields[len(fields)-2]; f.Path == "" {
+		return FileChange{}, fmt.Errorf("missing compared path")
+	}
+	return f, nil
+}
+
+// parseNumstatRecord splits one record. git prints "-" for both counts of a
+// binary file.
+func parseNumstatRecord(record string) (FileChange, error) {
+	added, rest, ok := strings.Cut(record, "\t")
+	if !ok {
+		return FileChange{}, fmt.Errorf("missing added count")
+	}
+	deleted, path, ok := strings.Cut(rest, "\t")
+	if !ok {
+		return FileChange{}, fmt.Errorf("missing deleted count")
+	}
+	f := FileChange{Path: path}
+	if added == "-" && deleted == "-" {
+		f.Binary = true
+		return f, nil
+	}
+	var err error
+	if f.Added, err = strconv.Atoi(added); err != nil {
+		return FileChange{}, fmt.Errorf("added count %q", added)
+	}
+	if f.Deleted, err = strconv.Atoi(deleted); err != nil {
+		return FileChange{}, fmt.Errorf("deleted count %q", deleted)
+	}
+	return f, nil
+}
+
+// parseIndexMarkers reports whether git ls-files -v -z marks any entry as
+// skip-worktree (S) or assume-unchanged (a lower case letter). git may then
+// skip comparing that file.
+func parseIndexMarkers(out string) (bool, error) {
+	for _, record := range nulSplit(out) {
+		if len(record) < 3 || record[1] != ' ' {
+			return false, fmt.Errorf("malformed ls-files record %q", record)
+		}
+		if record[0] == 'S' || (record[0] >= 'a' && record[0] <= 'z') {
+			return true, nil
+		}
+	}
+	return false, nil
+}

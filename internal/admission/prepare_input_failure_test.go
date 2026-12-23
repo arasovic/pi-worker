@@ -17,8 +17,8 @@ func TestPrepareBatchValidationErrors(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 5)
 	stateBefore := readStateForTest(t, root)
-	nIDs := installSequentialTicketIDs(t, "VB-")
-	sc := installSaveCounter(t)
+	nIDs := installSequentialTicketIDs(g, "VB-")
+	sc := installSaveCounter(g)
 
 	tests := []struct {
 		label string
@@ -47,7 +47,7 @@ func TestPrepareBatchValidationErrors(t *testing.T) {
 			t.Errorf("Prepare(%s): nIDs=%d, want 0", tt.label, c)
 		}
 		if c := sc(); c != 0 {
-			t.Errorf("Prepare(%s): saveGateState calls = %d, want 0", tt.label, c)
+			t.Errorf("Prepare(%s): save calls = %d, want 0", tt.label, c)
 		}
 		// State must be exactly unchanged.
 		assertNoChange(t, readStateForTest(t, root), stateBefore)
@@ -63,7 +63,7 @@ func TestPrepareNewTicketIDFailure(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 5)
 	stateBefore := readStateForTest(t, root)
-	sc := installSaveCounter(t)
+	sc := installSaveCounter(g)
 
 	batch := []Request{
 		{RunID: "r", WorkerID: 1},
@@ -77,7 +77,7 @@ func TestPrepareNewTicketIDFailure(t *testing.T) {
 
 	for _, pos := range failAt {
 		nCalled := 0
-		newTicketID = func() (string, error) {
+		g.newTicketID = func() (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			nCalled++
@@ -101,13 +101,13 @@ func TestPrepareNewTicketIDFailure(t *testing.T) {
 			t.Errorf("failAt=%d: error=%q missing '%s' prefix", pos, err, prefix)
 		}
 		if c := sc(); c != 0 {
-			t.Errorf("failAt=%d: saveGateState calls = %d, want 0", pos, c)
+			t.Errorf("failAt=%d: save calls = %d, want 0", pos, c)
 		}
 		st := readStateForTest(t, root)
 		assertNoChange(t, st, stateBefore)
 	}
 
-	newTicketID = defaultNewTicketID
+	g.newTicketID = randomTicketID
 }
 
 // TestPrepareDuplicateGeneratedIDs verifies that when the ticket-ID
@@ -119,11 +119,10 @@ func TestPrepareDuplicateGeneratedIDs(t *testing.T) {
 	g, _ := openGateForTest(t, root, 5)
 	stateBefore := readStateForTest(t, root)
 	const dupID = "same-id"
-	sc := installSaveCounter(t)
+	sc := installSaveCounter(g)
 
-	prev := newTicketID
 	var mu sync.Mutex
-	newTicketID = func() (string, error) {
+	g.newTicketID = func() (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		// Always return the same ID to force collision on every call.
@@ -138,7 +137,7 @@ func TestPrepareDuplicateGeneratedIDs(t *testing.T) {
 		t.Errorf("handles=%v, want nil", handles)
 	}
 	if c := sc(); c != 0 {
-		t.Fatalf("saveGateState calls = %d, want 0", c)
+		t.Fatalf("save calls = %d, want 0", c)
 	}
 	if err == nil {
 		t.Fatal("got nil, want error")
@@ -150,8 +149,7 @@ func TestPrepareDuplicateGeneratedIDs(t *testing.T) {
 	assertNoChange(t, readStateForTest(t, root), stateBefore)
 
 	if c := sc(); c != 0 {
-		t.Errorf("post-error: saveGateState calls = %d, want 0", c)
+		t.Errorf("post-error: save calls = %d, want 0", c)
 	}
 
-	newTicketID = prev
 }

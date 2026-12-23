@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/contracts"
 )
 
@@ -15,7 +15,7 @@ import (
 // run in the foreground — while a start failure with no such classification
 // stays internal.
 func TestBackgroundStartExitCodeOversizedRequestIsUsage(t *testing.T) {
-	oversized := fmt.Errorf("start: %w", background.ErrStartRequestTooLarge)
+	oversized := fmt.Errorf("start: %w", supervisor.ErrRequestTooLarge)
 	if got, want := startExitCode(oversized), 2; got != want {
 		t.Fatalf("oversized start exit code = %d, want %d", got, want)
 	}

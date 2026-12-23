@@ -2,9 +2,7 @@
 
 package runlog
 
-// openNonBlock is zero on the platforms this fallback file builds
-// for: those whose syscall package does not carry the flag, and windows — which has the flag but no named
-// pipes reachable through a filesystem path — so the record open
-// stays blocking there: the one ceiling readRecordFile's comment
-// names.
+// openNonBlock is zero where syscall has no such flag, and on Windows, which has
+// no named pipes in the file system. Elsewhere a planted pipe would block a
+// reader.
 const openNonBlock = 0

@@ -1,0 +1,191 @@
+//go:build darwin || linux
+
+package workerhost
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/roleproc"
+	"github.com/arasovic/pi-worker/internal/pi"
+	"golang.org/x/sys/unix"
+)
+
+// errWorkerHostKillFailure is the error the adapter child's failing kill
+// seam returns while the seam's fail flag is set.
+var errWorkerHostKillFailure = errors.New("forced kill failure")
+
+// failingWorkerHostKill makes the kill of one adapter's host fail while fail is
+// set. pid and fail are atomic because the adapter's goroutine writes them while
+// the test reads them.
+type failingWorkerHostKill struct {
+	fail    atomic.Bool
+	pid     atomic.Int64
+	spawned chan struct{} // buffered; one signal once the child is recorded
+}
+
+// installFailingWorkerHostKill wraps a's start. The cleanup kills and reaps the
+// host, so one kept alive on purpose does not outlive the test.
+func installFailingWorkerHostKill(t *testing.T, a *Adapter) *failingWorkerHostKill {
+	t.Helper()
+	seam := &failingWorkerHostKill{spawned: make(chan struct{}, 1)}
+	seam.fail.Store(true)
+
+	start := a.start
+	a.start = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
+		p, err := start(executable, r)
+		if err != nil {
+			return p, err
+		}
+		seam.pid.Store(int64(p.PID()))
+		kill := p.KillSignal
+		p.KillSignal = func() error {
+			if seam.fail.Load() {
+				return errWorkerHostKillFailure
+			}
+			return kill()
+		}
+		select {
+		case seam.spawned <- struct{}{}:
+		default:
+		}
+		return p, nil
+	}
+
+	t.Cleanup(func() {
+		// The kill must never fail again: the adapter's own deferred Close
+		// and the raw syscalls below really end the child from here on.
+		seam.fail.Store(false)
+		pid := int(seam.pid.Load())
+		if pid == 0 {
+			return
+		}
+		// Raw syscalls reach the exact child whether or not the adapter
+		// already reaped it, and they never go through the seam.
+		if killErr := unix.Kill(pid, unix.SIGKILL); killErr != nil && !errors.Is(killErr, unix.ESRCH) {
+			t.Errorf("cleanup kill worker host %d: %v", pid, killErr)
+		}
+		if _, waitErr := unix.Wait4(pid, nil, 0, nil); waitErr != nil && !errors.Is(waitErr, unix.ECHILD) {
+			t.Errorf("cleanup reap worker host %d: %v", pid, waitErr)
+		}
+		bgtest.WaitProcessGone(t, pid)
+	})
+	return seam
+}
+
+// waitWorkerHostSpawn waits for the seam to record the adapter's child, so
+// the recorded pid is visible to the test goroutine.
+func waitWorkerHostSpawn(t *testing.T, seam *failingWorkerHostKill) {
+	t.Helper()
+	select {
+	case <-seam.spawned:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the adapter's worker host child was not spawned within the bounded wait")
+	}
+}
+
+// requireUnkilledHostResult asserts one result reporting a fallback kill
+// that failed: the host could not be killed and may still be running, with
+// its Pi cleanup outcome uncertain — never a completed force-kill.
+func requireUnkilledHostResult(t *testing.T, result pi.WorkerResult) {
+	t.Helper()
+	for _, want := range []string{"could not be killed", "may still be running", "uncertain"} {
+		if !strings.Contains(result.Error, want) {
+			t.Fatalf("error %q does not report %q", result.Error, want)
+		}
+	}
+	if strings.Contains(result.Error, "force-killed") {
+		t.Fatalf("result %q claims a completed force-kill the failed kill never performed", result.Error)
+	}
+}
+
+// TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty requires that Run
+// returns when a draining host cannot be killed. Only closing this side of the
+// pipe releases the pending Receive.
+func TestWorkerHostAdapterDrainTimerFailedKillReportsUncertainty(t *testing.T) {
+	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 400 * time.Millisecond
+	seam := installFailingWorkerHostKill(t, a)
+	t.Setenv(stuckEnv, "1")
+	stuckPIDPath := filepath.Join(t.TempDir(), "stuck-host.pid")
+	t.Setenv(stuckPIDFileEnv, stuckPIDPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	runDone := make(chan pi.WorkerResult, 1)
+	go func() {
+		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
+	}()
+	waitWorkerHostSpawn(t, seam)
+	stuckPID := bgtest.ReadPIDFile(t, stuckPIDPath)
+	if hostPID := int(seam.pid.Load()); stuckPID != hostPID {
+		t.Fatalf("stuck host pid = %d, want the adapter's own child %d", stuckPID, hostPID)
+	}
+	if !bgtest.ProcessAlive(stuckPID) {
+		t.Fatalf("stuck host %d is not alive after start", stuckPID)
+	}
+	// No kill cleanup is registered here on purpose: the seam cleanup
+	// already SIGKILLs this exact pid, reaps it and verifies it is gone.
+	// A body cleanup that only killed would leave a zombie the adapter
+	// never reaped — its own Close went through the failing seam.
+	time.Sleep(150 * time.Millisecond)
+	cancel()
+
+	select {
+	case result := <-runDone:
+		if result.Status != pi.StatusCancelled {
+			t.Fatalf("result = %+v, want cancelled", result)
+		}
+		requireUnkilledHostResult(t, result)
+	case <-time.After(15 * time.Second):
+		t.Fatal("adapter Run did not return after the bounded fallback with a failed kill")
+	}
+}
+
+// TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty runs a host that
+// closes its response pipe and lives on. When the kill fails, reap must not
+// wait for an exit, and the result says the host may still be running. The
+// context is never cancelled, so that the receive path is the one taken.
+func TestWorkerHostAdapterReceiveEOFFailedKillReportsUncertainty(t *testing.T) {
+	a := NewAdapter(Config{RoleExecutable: testExe(t), PiExecutable: "/unused/pi"})
+	a.cleanupBound = 400 * time.Millisecond
+	seam := installFailingWorkerHostKill(t, a)
+	t.Setenv(closedResponseEnv, "1")
+	hostPIDPath := filepath.Join(t.TempDir(), "live-host.pid")
+	t.Setenv(stuckPIDFileEnv, hostPIDPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	runDone := make(chan pi.WorkerResult, 1)
+	go func() {
+		runDone <- a.Run(ctx, adapterRequest(t.TempDir()))
+	}()
+	waitWorkerHostSpawn(t, seam)
+	hostPID := int(seam.pid.Load())
+	if pidFile := bgtest.ReadPIDFile(t, hostPIDPath); pidFile != hostPID {
+		t.Fatalf("recorded host pid = %d, want the adapter's own child %d", pidFile, hostPID)
+	}
+	if !bgtest.ProcessAlive(hostPID) {
+		t.Fatalf("live host %d is not alive after closing its response writer", hostPID)
+	}
+	// No kill cleanup is registered here on purpose: the seam cleanup
+	// already SIGKILLs this exact pid, reaps it and verifies it is gone.
+
+	select {
+	case result := <-runDone:
+		if result.Status != pi.StatusError {
+			t.Fatalf("result = %+v, want the receive-error status", result)
+		}
+		if !strings.Contains(result.Error, "read worker host response") {
+			t.Fatalf("error %q does not report the response EOF that started the reap", result.Error)
+		}
+		requireUnkilledHostResult(t, result)
+	case <-time.After(15 * time.Second):
+		t.Fatal("adapter Run did not return after the bounded reap with a failed kill")
+	}
+}

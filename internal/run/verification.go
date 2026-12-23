@@ -2,6 +2,7 @@ package run
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,10 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// Verification is the outcome of one run-level check command executed in
-// the workspace after a completed run. A passing verification carries
-// only the argv and a zero exit code: the excerpt, its truncation flag,
-// and the full log path exist only for failing commands.
+// Verification is the outcome of the check command. Output, Truncated and LogFile
+// are set only when it failed.
 type Verification struct {
 	Argv      []string `json:"argv"`
 	ExitCode  int      `json:"exitCode"`
@@ -23,18 +22,16 @@ type Verification struct {
 	LogFile   string   `json:"logFile,omitempty"`
 }
 
-// verifyHeadBytes and verifyTailBytes bound the excerpt of a long
-// failing capture: the first 2 KiB and the last 6 KiB, so a caller sees
-// both the first failure and the final state of the output.
+// The excerpt of a long failing output keeps its start and its end, to show
+// both the first failure and the final state.
 const (
 	verifyHeadBytes = 2 * 1024
 	verifyTailBytes = 6 * 1024
 )
 
-// verifyWaitDelay bounds how long output from processes the check left
-// running is still collected after the check exits or its context ends;
-// tests override it.
-var verifyWaitDelay = 5 * time.Second
+// defaultVerifyWaitDelay bounds how long output is still collected from
+// processes a check left running, after it exits or its context ends.
+const defaultVerifyWaitDelay = 5 * time.Second
 
 // Verifier runs one command in a workspace directory and reports the
 // process outcome.
@@ -42,31 +39,23 @@ type Verifier interface {
 	Verify(ctx context.Context, dir string, argv []string) (Verification, error)
 }
 
-// DefaultVerifier executes commands directly with os/exec: no shell and
+// defaultVerifier executes commands directly with os/exec, with no shell and
 // no assembled command strings.
-type DefaultVerifier struct{}
+type defaultVerifier struct {
+	waitDelay time.Duration // zero means defaultVerifyWaitDelay
+}
 
 // NewDefaultVerifier returns the os/exec-backed verifier.
 func NewDefaultVerifier() Verifier {
-	return &DefaultVerifier{}
+	return &defaultVerifier{}
 }
 
-// Verify runs argv in dir via exec.CommandContext with the parent
-// context, capturing combined stdout and stderr in order, and reports
-// the exit code. A start failure such as a missing command is returned
-// as an error rather than a normal non-zero exit, and so is a context
-// that expires or is cancelled while the command runs: the wrapped
-// context error stays recoverable with errors.Is, so a caller can tell
-// an interrupted run from a failing check. A failing capture longer
-// than the excerpt budget is reduced to its first 2 KiB and last 6 KiB
-// with the elided middle marked, and the full capture is written to a
-// pi-worker-verify-*.log file in the system temp directory; pi-worker
-// leaves that file to the OS temp policy. A log-write failure such as
-// an unwritable temp directory leaves LogFile empty without failing the
-// verification. Output from processes the check leaves running is
-// collected for at most the verifyWaitDelay wait bound after the check
-// exits or its context ends.
-func (v *DefaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
+// Verify runs argv in dir, without a shell, and collects stdout and stderr in
+// order. A command that cannot start is an error. So is a context that ends while
+// it runs, wrapped so that the caller can tell an interrupted run from a failing
+// check. A long failing output is shortened and written whole to a
+// pi-worker-verify-*.log file, which is left to the OS to clean up.
+func (v *defaultVerifier) Verify(ctx context.Context, dir string, argv []string) (Verification, error) {
 	if len(argv) == 0 {
 		return Verification{}, fmt.Errorf("verification command is empty")
 	}
@@ -75,16 +64,15 @@ func (v *DefaultVerifier) Verify(ctx context.Context, dir string, argv []string)
 	capture := newVerifyCapture()
 	cmd.Stdout = capture
 	cmd.Stderr = capture
-	cmd.WaitDelay = verifyWaitDelay
+	cmd.WaitDelay = cmp.Or(v.waitDelay, defaultVerifyWaitDelay)
 	err := cmd.Run()
 	verification := Verification{Argv: argv}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		capture.discardLog()
 		return verification, fmt.Errorf("verification context: %w", ctxErr)
 	}
-	// ErrWaitDelay means the check exited 0 but left a process holding
-	// the output pipe; the check's answer is its own exit code, so this
-	// is a passing check.
+	// ErrWaitDelay means the check exited 0 but left a process holding the output
+	// pipe. The answer of a check is its own exit code, so it passed.
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
@@ -232,10 +220,8 @@ func (c *verifyCapture) excerpt() string {
 }
 
 // formatVerifyExcerpt keeps the first 2 KiB and the last 6 KiB of a long
-// capture, moving each cut to a rune boundary so no multi-byte
-// character is split, and marks the elided middle with the dropped byte
-// count. The byte budgets are upper bounds: the head and the tail may
-// come out a few bytes short of their budgets, never longer.
+// capture and marks the elided middle with the dropped byte count. Cuts move to
+// rune boundaries, so head and tail may be a few bytes short, never longer.
 func formatVerifyExcerpt(head, tail []byte, total int64) string {
 	headEnd := verifyHeadBytes
 	for headEnd > 0 && !utf8.RuneStart(head[headEnd]) {

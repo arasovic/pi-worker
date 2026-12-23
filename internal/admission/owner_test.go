@@ -5,36 +5,22 @@ import (
 	"testing"
 )
 
-// --- seam helpers ---
-
-func withOwnerGetpid(t *testing.T, pid int) {
-	t.Helper()
-	orig := ownerGetpid
-	ownerGetpid = func() int { return pid }
-	t.Cleanup(func() { ownerGetpid = orig })
+func existsAs(exists bool, err error) func(int) (bool, error) {
+	return func(int) (bool, error) { return exists, err }
 }
 
-func withPidExists(t *testing.T, fn func(int) (bool, error)) {
-	t.Helper()
-	orig := pidExists
-	pidExists = fn
-	t.Cleanup(func() { pidExists = orig })
+func createdAt(createTime int64, err error) func(int) (int64, error) {
+	return func(int) (int64, error) { return createTime, err }
 }
 
-func withPidCreateTime(t *testing.T, fn func(int) (int64, error)) {
-	t.Helper()
-	orig := pidCreateTime
-	pidCreateTime = fn
-	t.Cleanup(func() { pidCreateTime = orig })
-}
-
-// --- currentOwner tests ---
+// --- current tests ---
 
 func TestCurrentOwnerValid(t *testing.T) {
-	withPidCreateTime(t, func(_ int) (int64, error) { return 1000, nil })
-	owner, err := currentOwner()
+	procs := systemProcesses()
+	procs.createTime = createdAt(1000, nil)
+	owner, err := procs.current()
 	if err != nil {
-		t.Fatalf("currentOwner() error: %v", err)
+		t.Fatalf("current() error: %v", err)
 	}
 	if owner.PID <= 0 {
 		t.Errorf("PID = %d, want positive", owner.PID)
@@ -45,98 +31,90 @@ func TestCurrentOwnerValid(t *testing.T) {
 }
 
 func TestCurrentOwnerLookupError(t *testing.T) {
-	withPidCreateTime(t, func(_ int) (int64, error) { return 0, fmt.Errorf("no process") })
-	_, err := currentOwner()
-	if err == nil {
-		t.Fatal("currentOwner() = nil, want error")
+	procs := systemProcesses()
+	procs.createTime = createdAt(0, fmt.Errorf("no process"))
+	if _, err := procs.current(); err == nil {
+		t.Fatal("current() = nil, want error")
 	}
 }
 
 func TestCurrentOwnerZeroCreateTime(t *testing.T) {
-	withPidCreateTime(t, func(_ int) (int64, error) { return 0, nil })
-	_, err := currentOwner()
-	if err == nil {
-		t.Fatal("currentOwner() = nil, want error for zero createTime")
+	procs := systemProcesses()
+	procs.createTime = createdAt(0, nil)
+	if _, err := procs.current(); err == nil {
+		t.Fatal("current() = nil, want error for zero createTime")
 	}
 }
 
 func TestCurrentOwnerNegativeCreateTime(t *testing.T) {
-	withPidCreateTime(t, func(_ int) (int64, error) { return -1, nil })
-	_, err := currentOwner()
-	if err == nil {
-		t.Fatal("currentOwner() = nil, want error for negative createTime")
+	procs := systemProcesses()
+	procs.createTime = createdAt(-1, nil)
+	if _, err := procs.current(); err == nil {
+		t.Fatal("current() = nil, want error for negative createTime")
 	}
 }
 
-// --- ownerStatus tests ---
+// --- status tests ---
 
 func TestOwnerStatusSame(t *testing.T) {
-	id := ownerIdentity{PID: 100, CreateTime: 1000}
-	withPidExists(t, func(pid int) (bool, error) { return pid == 100, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) {
-		if pid == 100 {
-			return 1000, nil
-		}
-		return 0, fmt.Errorf("unknown pid %d", pid)
-	})
-	if got := ownerStatus(id); got != ownerSame {
-		t.Errorf("ownerStatus(same) = %v, want ownerSame", got)
+	procs := processes{
+		exists: func(pid int) (bool, error) { return pid == 100, nil },
+		createTime: func(pid int) (int64, error) {
+			if pid == 100 {
+				return 1000, nil
+			}
+			return 0, fmt.Errorf("unknown pid %d", pid)
+		},
+	}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerSame {
+		t.Errorf("status(same) = %v, want ownerSame", got)
 	}
 }
 
 func TestOwnerStatusAbsentPID(t *testing.T) {
-	id := ownerIdentity{PID: 100, CreateTime: 1000}
-	withPidExists(t, func(_ int) (bool, error) { return false, nil })
-	withPidCreateTime(t, func(_ int) (int64, error) {
-		return 0, fmt.Errorf("no such process")
-	})
-	if got := ownerStatus(id); got != ownerStale {
-		t.Errorf("ownerStatus(absent) = %v, want ownerStale", got)
+	procs := processes{exists: existsAs(false, nil), createTime: createdAt(0, fmt.Errorf("no such process"))}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerStale {
+		t.Errorf("status(absent) = %v, want ownerStale", got)
 	}
 }
 
 func TestOwnerStatusPIDReuse(t *testing.T) {
 	// PID exists but with a different creation time (PID reuse).
-	id := ownerIdentity{PID: 100, CreateTime: 1000}
-	withPidExists(t, func(_ int) (bool, error) { return true, nil })
-	withPidCreateTime(t, func(_ int) (int64, error) { return 9999, nil })
-	if got := ownerStatus(id); got != ownerStale {
-		t.Errorf("ownerStatus(reused PID) = %v, want ownerStale", got)
+	procs := processes{exists: existsAs(true, nil), createTime: createdAt(9999, nil)}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerStale {
+		t.Errorf("status(reused PID) = %v, want ownerStale", got)
 	}
 }
 
 func TestOwnerStatusExistsError(t *testing.T) {
-	id := ownerIdentity{PID: 100, CreateTime: 1000}
-	withPidExists(t, func(_ int) (bool, error) { return false, fmt.Errorf("perm denied") })
-	if got := ownerStatus(id); got != ownerUncertain {
-		t.Errorf("ownerStatus(exists error) = %v, want ownerUncertain", got)
+	procs := processes{exists: existsAs(false, fmt.Errorf("perm denied"))}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerUncertain {
+		t.Errorf("status(exists error) = %v, want ownerUncertain", got)
 	}
 }
 
 func TestOwnerStatusCreateTimeError(t *testing.T) {
-	id := ownerIdentity{PID: 100, CreateTime: 1000}
-	withPidExists(t, func(_ int) (bool, error) { return true, nil })
-	withPidCreateTime(t, func(_ int) (int64, error) { return 0, fmt.Errorf("err") })
-	if got := ownerStatus(id); got != ownerUncertain {
-		t.Errorf("ownerStatus(createTime error) = %v, want ownerUncertain", got)
+	procs := processes{exists: existsAs(true, nil), createTime: createdAt(0, fmt.Errorf("err"))}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 1000}); got != ownerUncertain {
+		t.Errorf("status(createTime error) = %v, want ownerUncertain", got)
 	}
 }
 
 func TestOwnerStatusInvalidStoredIdentity(t *testing.T) {
 	tests := []struct {
 		name   string
-		stored ownerIdentity
+		stored OwnerIdentity
 	}{
-		{"zero PID", ownerIdentity{PID: 0, CreateTime: 1000}},
-		{"negative PID", ownerIdentity{PID: -1, CreateTime: 1000}},
-		{"zero CreateTime", ownerIdentity{PID: 100, CreateTime: 0}},
-		{"negative CreateTime", ownerIdentity{PID: 100, CreateTime: -1}},
-		{"both zero", ownerIdentity{}},
+		{"zero PID", OwnerIdentity{PID: 0, CreateTime: 1000}},
+		{"negative PID", OwnerIdentity{PID: -1, CreateTime: 1000}},
+		{"zero CreateTime", OwnerIdentity{PID: 100, CreateTime: 0}},
+		{"negative CreateTime", OwnerIdentity{PID: 100, CreateTime: -1}},
+		{"both zero", OwnerIdentity{}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ownerStatus(tt.stored); got != ownerUncertain {
-				t.Errorf("ownerStatus(%+v) = %v, want ownerUncertain", tt.stored, got)
+			if got := systemProcesses().status(tt.stored); got != ownerUncertain {
+				t.Errorf("status(%+v) = %v, want ownerUncertain", tt.stored, got)
 			}
 		})
 	}
@@ -144,11 +122,9 @@ func TestOwnerStatusInvalidStoredIdentity(t *testing.T) {
 
 func TestOwnerStatusUncertainNeverStale(t *testing.T) {
 	// An invalid stored identity must never be classified as stale,
-	// even when pidExists returns true.
-	id := ownerIdentity{PID: 100, CreateTime: 0}
-	withPidExists(t, func(_ int) (bool, error) { return true, nil })
-	withPidCreateTime(t, func(_ int) (int64, error) { return 1000, nil })
-	if got := ownerStatus(id); got == ownerStale {
-		t.Errorf("ownerStatus(invalid stored) = %v, must not be ownerStale", got)
+	// even when the process table has the pid.
+	procs := processes{exists: existsAs(true, nil), createTime: createdAt(1000, nil)}
+	if got := procs.status(OwnerIdentity{PID: 100, CreateTime: 0}); got == ownerStale {
+		t.Errorf("status(invalid stored) = %v, must not be ownerStale", got)
 	}
 }

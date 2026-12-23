@@ -4,31 +4,12 @@ package runlog
 type LockState int
 
 const (
-	// LockUnknown: the probe could not tell — the file could not be
-	// opened or locked for a reason other than absence or contention.
-	// Readers treat it as alive.
+	// LockUnknown means that the probe could not tell. Readers treat it as alive.
 	LockUnknown LockState = iota
-	// LockHeld: another process holds the owner lock.
+	// LockHeld means that a process holds the lock.
 	LockHeld
-	// LockFree: the lock file exists and nobody holds it; the owner
-	// is gone.
+	// LockFree means that the lock file has no holder, so the owner is gone.
 	LockFree
-	// LockAbsent: the run directory has no owner lock file.
+	// LockAbsent means that the run directory has no lock file.
 	LockAbsent
 )
-
-// OwnerAlive reports whether the process owning the run in runDir is
-// still there. When the run directory has an owner lock file, the lock
-// alone decides: held or unknown is alive, free is dead. Without one —
-// a run written before the lock existed — the recorded pid and
-// creation time decide, by the same rule the record readers use.
-func OwnerAlive(runDir string, pid int, createTime int64) bool {
-	switch ProbeOwnerLock(runDir) {
-	case LockFree:
-		return false
-	case LockAbsent:
-		return recordProcessAlive(pid, createTime)
-	default:
-		return true
-	}
-}

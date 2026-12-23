@@ -40,9 +40,9 @@ func selectRuns(found inventory, keep int) selection {
 	for _, run := range found.runs[chosen.kept.KeptNewest:] {
 		artifacts := found.artifacts[run.RunID]
 		switch {
-		case slices.ContainsFunc(artifacts, func(a artifact) bool { return a.Outcome == "running" }):
+		case slices.ContainsFunc(artifacts, func(a artifact) bool { return a.Outcome == runlog.OutcomeRunning }):
 			chosen.kept.KeptRunning = append(chosen.kept.KeptRunning, run.RunID)
-		case slices.ContainsFunc(artifacts, func(a artifact) bool { return a.Outcome == "unknown" && recentlyModified(a.Path) }):
+		case slices.ContainsFunc(artifacts, func(a artifact) bool { return a.Outcome == runlog.OutcomeUnknown && recentlyModified(a.Path) }):
 			chosen.kept.KeptUnreadable = append(chosen.kept.KeptUnreadable, run.RunID)
 		default:
 			chosen.toDelete = append(chosen.toDelete, run)

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -18,42 +19,38 @@ import (
 // TestManagerCancelTerminalSnapshotDoesNotSignal proves that a terminal
 // snapshot is returned as-is without consulting or signalling its supervisor.
 func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
-	created, err := supervisorPidCreateTime(os.Getpid())
-	if err != nil {
-		t.Fatalf("observe test process: %v", err)
-	}
+	identity := liveIdentity(t)
 
-	snap, err := NewSnapshot(
-		makeRunID(fixtureTime),
-		fixtureTime,
-		t.TempDir(),
-		ProcessIdentity{PID: os.Getpid(), CreateTime: created},
-		[]run.Task{fixtureTask()},
-		time.Minute,
-		nil,
-	)
+	snap, err := snapshot.New(snapshot.Acceptance{
+		RunID:            makeRunID(fixtureTime),
+		AcceptedAt:       fixtureTime,
+		Workspace:        t.TempDir(),
+		Supervisor:       identity,
+		Tasks:            []run.Task{fixtureTask()},
+		ExecutionTimeout: time.Minute,
+	})
 	if err != nil {
 		t.Fatalf("build snapshot: %v", err)
 	}
 	finishedAt := fixtureTime.Add(time.Second)
-	snap.State = RunCompleted
+	snap.State = snapshot.RunCompleted
 	snap.Terminal = true
 	snap.UpdatedAt = finishedAt
 	snap.Status = ptrRunStatus(contracts.RunCompleted)
 	outcome := contracts.OutcomeCompleted
 	snap.Outcome = &outcome
-	snap.Workers[0].State = WorkerCompleted
+	snap.Workers[0].State = snapshot.WorkerCompleted
 	snap.Workers[0].FinishedAt = &finishedAt
 	if err := snap.Validate(); err != nil {
 		t.Fatalf("build terminal snapshot: %v", err)
 	}
 
 	root := t.TempDir()
-	store, err := NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
-	if err := createUnlockedSnapshot(store, snap); err != nil {
+	if err := createUnlockedSnapshot(store, root, snap); err != nil {
 		t.Fatalf("store terminal snapshot: %v", err)
 	}
 	manager, err := NewManager(root, "", t.TempDir(), 1)
@@ -61,13 +58,7 @@ func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
 		t.Fatalf("NewManager: %v", err)
 	}
 
-	oldSignal := supervisorSignal
-	called := 0
-	supervisorSignal = func(pid int) error {
-		called++
-		return nil
-	}
-	t.Cleanup(func() { supervisorSignal = oldSignal })
+	called := countSignals(manager)
 
 	got, err := manager.Cancel(snap.RunID)
 	if err != nil {
@@ -76,22 +67,18 @@ func TestManagerCancelTerminalSnapshotDoesNotSignal(t *testing.T) {
 	if !reflect.DeepEqual(got, snap) {
 		t.Fatalf("Cancel returned a changed snapshot:\n got: %+v\nwant: %+v", got, snap)
 	}
-	if called != 0 {
-		t.Fatalf("supervisorSignal called %d times, want none", called)
+	if *called != 0 {
+		t.Fatalf("signal sent %d times, want none", *called)
 	}
 }
 
-// countSignals replaces the signal seam for the rest of the test and
-// returns the number of signals it was asked to send.
-func countSignals(t *testing.T) *int {
-	t.Helper()
-	oldSignal := supervisorSignal
+// countSignals makes manager send no signal and count the ones it was asked to.
+func countSignals(manager *Manager) *int {
 	called := 0
-	supervisorSignal = func(int) error {
+	manager.signal = func(int) error {
 		called++
 		return nil
 	}
-	t.Cleanup(func() { supervisorSignal = oldSignal })
 	return &called
 }
 
@@ -124,7 +111,7 @@ func TestManagerCancelSignalsOnlyWhenOwnerLockIsHeld(t *testing.T) {
 			if err != nil {
 				t.Fatalf("NewManager: %v", err)
 			}
-			called := countSignals(t)
+			called := countSignals(manager)
 
 			_, err = manager.Cancel(runID)
 			if tc.wantSignal {

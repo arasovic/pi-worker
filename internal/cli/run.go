@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/arasovic/pi-worker/internal/background"
-	"github.com/arasovic/pi-worker/internal/worktree"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 )
 
 func (a *app) parseRun(args []string) (action, error) {
@@ -71,7 +71,7 @@ func startExitCode(err error) int {
 		return exitTimeout
 	case errors.Is(err, context.Canceled):
 		return exitCancelled
-	case errors.Is(err, background.ErrStartRequestTooLarge), worktree.IsRefusal(err):
+	case background.IsRefusal(err):
 		return exitUsage
 	default:
 		return exitInternal
@@ -141,7 +141,7 @@ func (a *app) runDetached(ctx context.Context, request runRequest) int {
 
 // cancelAndWait cancels the run and returns its final snapshot. The wait needs
 // a fresh context: the caller's one has already ended.
-func (a *app) cancelAndWait(started *startedRun) (background.Snapshot, error) {
+func (a *app) cancelAndWait(started *startedRun) (snapshot.Snapshot, error) {
 	if _, err := started.manager.Cancel(started.RunID); err != nil {
 		fmt.Fprintf(a.stderr, "pi-worker: cancel run %s: %v\n", started.RunID, err)
 	}

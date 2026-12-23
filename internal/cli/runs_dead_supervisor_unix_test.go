@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -67,7 +68,7 @@ func TestRunBackgroundReportsAKilledSupervisorAsAnInterruptedRun(t *testing.T) {
 
 // killSupervisorOnceRunning waits until the run's worker is running, kills the
 // run's supervisor with SIGKILL, and waits until the kill is visible.
-func killSupervisorOnceRunning(t *testing.T, manager *background.Manager, runID string) background.Snapshot {
+func killSupervisorOnceRunning(t *testing.T, manager *background.Manager, runID string) snapshot.Snapshot {
 	t.Helper()
 	snap := waitForRunningWorker(t, manager, runID)
 	if err := syscall.Kill(snap.Supervisor.PID, syscall.SIGKILL); err != nil {
@@ -91,17 +92,17 @@ func killSupervisorOnceRunning(t *testing.T, manager *background.Manager, runID 
 
 // waitForRunningWorker waits until the run's one worker is running with its
 // process recorded, and returns that snapshot.
-func waitForRunningWorker(t *testing.T, manager *background.Manager, runID string) background.Snapshot {
+func waitForRunningWorker(t *testing.T, manager *background.Manager, runID string) snapshot.Snapshot {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
-	var snap background.Snapshot
+	var snap snapshot.Snapshot
 	for {
 		var err error
 		snap, err = manager.Status(runID)
 		if err != nil {
 			t.Fatalf("Status: %v", err)
 		}
-		if len(snap.Workers) == 1 && snap.Workers[0].State == background.WorkerRunning && snap.Workers[0].Process != nil {
+		if len(snap.Workers) == 1 && snap.Workers[0].State == snapshot.WorkerRunning && snap.Workers[0].Process != nil {
 			break
 		}
 		if time.Now().After(deadline) {

@@ -71,38 +71,25 @@ func readMarker(t *testing.T, dir string) marker {
 
 // withPidAlive replaces the liveness seam for the duration of one
 // test, scripted like the other seams in this repo.
-func withPidAlive(t *testing.T, alive func(int32) (bool, error)) {
-	t.Helper()
-	original := pidAlive
-	pidAlive = alive
-	t.Cleanup(func() { pidAlive = original })
-}
-
 // withInterruptedNow replaces the interrupted-run scan's clock for the
 // duration of one test. A test that calls it must not run in parallel:
 // the clock is a package variable shared by every scan in the process.
-func withInterruptedNow(t *testing.T, now time.Time) {
-	t.Helper()
-	original := interruptedNow
-	interruptedNow = func() time.Time { return now }
-	t.Cleanup(func() { interruptedNow = original })
-}
-
 // TestInterruptedReportsDeadUnfinishedRecordsOnce asserts the scan
 // reports exactly the records with no finish line whose process is
 // gone — never a finished one, never a still-running one — and that
 // the marker written on the way out makes a second scan silent. This
-// is the guard the liveness seam protects: with pidAlive answering
+// is the guard the liveness seam protects: with Exists answering
 // alive for everything, the interrupted record below must vanish from
 // the report.
 func TestInterruptedReportsDeadUnfinishedRecordsOnce(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid != 4242, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid != 4242, nil }
 	dir := t.TempDir()
 	deadPath := writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
 	writeRecord(t, dir, "20260830T102000Z-2", 4243, true)
 	writeRecord(t, dir, "20260830T103000Z-3", 4244, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -116,7 +103,7 @@ func TestInterruptedReportsDeadUnfinishedRecordsOnce(t *testing.T) {
 		t.Fatalf("marker = %#v", m)
 	}
 
-	paths, err = Interrupted(dir)
+	paths, err = machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -132,12 +119,13 @@ func TestInterruptedReportsDeadUnfinishedRecordsOnce(t *testing.T) {
 // is the guard the stop-at-first-live rule protects: stopping the scan
 // at the live record would permanently swallow the one after it.
 func TestInterruptedFindsRunsAfterStillRunningOne(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4244, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4244, nil }
 	dir := t.TempDir()
 	writeRecord(t, dir, "20260830T101500Z-1", 4244, false)
 	reportedPath := writeRecord(t, dir, "20260830T103000Z-2", 4242, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -149,7 +137,7 @@ func TestInterruptedFindsRunsAfterStillRunningOne(t *testing.T) {
 		t.Fatalf("marker = %#v", m)
 	}
 
-	paths, err = Interrupted(dir)
+	paths, err = machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -174,10 +162,11 @@ func TestInterruptedFindsRunsAfterStillRunningOne(t *testing.T) {
 // marker would warn again on a second scan and fail this test's
 // sibling above.
 func TestInterruptedMarkerShape(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
-	if _, err := Interrupted(dir); err != nil {
+	if _, err := machine.reader(dir).Interrupted(); err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, markerFileName))
@@ -188,11 +177,11 @@ func TestInterruptedMarkerShape(t *testing.T) {
 		t.Fatalf("marker = %q, want %q", data, want)
 	}
 
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4244, nil })
+	machine.onExists = func(pid int) (bool, error) { return pid == 4244, nil }
 	secondDir := t.TempDir()
 	writeRecord(t, secondDir, "20260830T101500Z-1", 4244, false)
 	writeRecord(t, secondDir, "20260830T103000Z-2", 4242, false)
-	if _, err := Interrupted(secondDir); err != nil {
+	if _, err := machine.reader(secondDir).Interrupted(); err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
 	data, err = os.ReadFile(filepath.Join(secondDir, markerFileName))
@@ -212,7 +201,8 @@ func TestInterruptedMarkerShape(t *testing.T) {
 // marker that was never there is the first run of every other test;
 // here it is a marker that lies.
 func TestInterruptedIgnoresMissingOrInvalidMarker(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	for _, test := range []struct {
 		name       string
 		stale      string
@@ -238,7 +228,7 @@ func TestInterruptedIgnoresMissingOrInvalidMarker(t *testing.T) {
 				}
 				t.Cleanup(func() { os.Chmod(markerPath, 0o600) })
 			}
-			paths, err := Interrupted(dir)
+			paths, err := machine.reader(dir).Interrupted()
 			if err != nil {
 				t.Fatalf("Interrupted: %v", err)
 			}
@@ -258,10 +248,11 @@ func TestInterruptedIgnoresMissingOrInvalidMarker(t *testing.T) {
 // whose open carries no non-blocking flag there is nothing to assert
 // and the test skips.
 func TestInterruptedTreatsNamedPipeMarkerAsAbsent(t *testing.T) {
+	machine := newScriptedMachine()
 	if openNonBlock == 0 {
 		t.Skip("the marker open is blocking on this platform by design; a planted writerless pipe would hang the reader")
 	}
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	path := writeRecord(t, dir, "20260830T103000Z-2", 4242, false)
 	pipe := filepath.Join(dir, markerFileName)
@@ -277,7 +268,7 @@ func TestInterruptedTreatsNamedPipeMarkerAsAbsent(t *testing.T) {
 	}
 	scan := make(chan outcome, 1)
 	go func() {
-		paths, err := Interrupted(dir)
+		paths, err := machine.reader(dir).Interrupted()
 		scan <- outcome{paths, err}
 	}()
 	var got outcome
@@ -304,14 +295,15 @@ func TestInterruptedTreatsNamedPipeMarkerAsAbsent(t *testing.T) {
 // which would have skipped the record forever had the first one
 // settled it, reports it.
 func TestInterruptedEmptyRecordIsExaminedAgain(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	path := filepath.Join(dir, "20260830T101500Z-1.jsonl")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatalf("write empty record: %v", err)
 	}
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -326,7 +318,7 @@ func TestInterruptedEmptyRecordIsExaminedAgain(t *testing.T) {
 	// The run ends interrupted: the record holds only the start
 	// line, the writer gone.
 	writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
-	paths, err = Interrupted(dir)
+	paths, err = machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -340,7 +332,8 @@ func TestInterruptedEmptyRecordIsExaminedAgain(t *testing.T) {
 // settled record is present. Once the writer fills the empty record with
 // an unfinished start line, the next scan must examine and report it.
 func TestInterruptedEmptyRecordStaysAheadOfNewerSettledRecord(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	emptyPath := filepath.Join(dir, "20260830T101500Z-1.jsonl")
 	if err := os.WriteFile(emptyPath, nil, 0o600); err != nil {
@@ -348,7 +341,7 @@ func TestInterruptedEmptyRecordStaysAheadOfNewerSettledRecord(t *testing.T) {
 	}
 	writeRecord(t, dir, "20260830T102000Z-2", 4243, true)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -358,7 +351,7 @@ func TestInterruptedEmptyRecordStaysAheadOfNewerSettledRecord(t *testing.T) {
 
 	// The writer now adds the start line, but never adds a finish line.
 	writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
-	paths, err = Interrupted(dir)
+	paths, err = machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -372,7 +365,8 @@ func TestInterruptedEmptyRecordStaysAheadOfNewerSettledRecord(t *testing.T) {
 // corrupt file can never freeze the scan, and nothing about it is ever
 // warned.
 func TestInterruptedCorruptRecordIsSettled(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	corrupt := map[string]string{
 		"20260830T100000Z-0.jsonl":  "not json at all\n",
@@ -386,7 +380,7 @@ func TestInterruptedCorruptRecordIsSettled(t *testing.T) {
 	}
 	reportedPath := writeRecord(t, dir, "20260830T103000Z-2", 4242, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -407,17 +401,18 @@ func TestInterruptedCorruptRecordIsSettled(t *testing.T) {
 // for a genuinely still-running record. Doubtful cases resolve toward
 // silence.
 func TestInterruptedLivenessErrorMeansAlive(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) {
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) {
 		if pid == 4242 {
 			return false, errors.New("liveness unavailable")
 		}
 		return false, nil
-	})
+	}
 	dir := t.TempDir()
 	writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
 	reportedPath := writeRecord(t, dir, "20260830T103000Z-2", 4243, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -435,7 +430,7 @@ func TestInterruptedLivenessErrorMeansAlive(t *testing.T) {
 // there is nothing to report and no marker to write.
 func TestInterruptedMissingRecordsDirIsSilent(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "missing")
-	paths, err := Interrupted(dir)
+	paths, err := NewReader(dir).Interrupted()
 	if err != nil || len(paths) != 0 {
 		t.Fatalf("Interrupted(missing dir) = (%v, %v), want ([], nil)", paths, err)
 	}
@@ -454,7 +449,7 @@ func TestInterruptedUnreadableRecordsDirReturnsError(t *testing.T) {
 		t.Fatalf("chmod: %v", err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	paths, err := Interrupted(dir)
+	paths, err := NewReader(dir).Interrupted()
 	if err == nil || len(paths) != 0 {
 		t.Fatalf("Interrupted(unreadable dir) = (%v, %v), want (nil, error)", paths, err)
 	}
@@ -465,14 +460,15 @@ func TestInterruptedUnreadableRecordsDirReturnsError(t *testing.T) {
 // yields the interrupted records, with the error alongside, so the CLI
 // warns about the marker and prints the runs anyway.
 func TestInterruptedMarkerWriteFailureReturnsPathsAndError(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return false, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	path := writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
 	t.Cleanup(func() { os.Chmod(dir, 0o700) })
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err == nil {
 		t.Fatalf("Interrupted(no marker write) error = nil, want the marker error")
 	}
@@ -504,7 +500,7 @@ func TestInterruptedWritesOnlyIntoGivenDir(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeRecord(t, dir, "20260830T101500Z-1", 4242, false)
-	if _, err := Interrupted(dir); err != nil {
+	if _, err := NewReader(dir).Interrupted(); err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(realDir, markerFileName)); !os.IsNotExist(err) {
@@ -519,16 +515,17 @@ func TestInterruptedWritesOnlyIntoGivenDir(t *testing.T) {
 // and a watermark past it would skip that run for good. The older
 // settled run still moves the watermark.
 func TestInterruptedWatermarkStopsShortOfRecentRun(t *testing.T) {
+	machine := newScriptedMachine()
 	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	withInterruptedNow(t, now)
-	withPidAlive(t, func(int32) (bool, error) { return false, nil })
+	machine.pinClock(now)
+	machine.onExists = func(int) (bool, error) { return false, nil }
 	dir := t.TempDir()
 	oldID := RunID(now.Add(-2 * time.Hour))
 	recentID := RunID(now.Add(-10 * time.Minute))
 	writeRecord(t, dir, oldID, 4242, true)
 	writeRecord(t, dir, recentID, 4243, true)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted: %v", err)
 	}
@@ -547,15 +544,16 @@ func TestInterruptedWatermarkStopsShortOfRecentRun(t *testing.T) {
 // the next scan still reports A. Without the recent-window rule, the
 // first scan advances the watermark to B and A is skipped for good.
 func TestInterruptedReportsLateDirectoryAfterRecentSettledScan(t *testing.T) {
+	machine := newScriptedMachine()
 	now := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	withInterruptedNow(t, now)
+	machine.pinClock(now)
 	// The late run's owner is gone; the settled run's supervisor state is
 	// terminal and never consulted.
-	withPidAlive(t, func(pid int32) (bool, error) { return pid != 4242, nil })
+	machine.onExists = func(pid int) (bool, error) { return pid != 4242, nil }
 	dir := t.TempDir()
 	writeRunDir(t, dir, RunID(now.Add(-10*time.Minute)), true, 4243, true, false)
 
-	if _, err := Interrupted(dir); err != nil {
+	if _, err := machine.reader(dir).Interrupted(); err != nil {
 		t.Fatalf("Interrupted (settled scan): %v", err)
 	}
 	if m := readMarker(t, dir); m.Watermark != "" {
@@ -566,7 +564,7 @@ func TestInterruptedReportsLateDirectoryAfterRecentSettledScan(t *testing.T) {
 	// interrupted: no finish line and no live owner.
 	lateDir := writeRunDir(t, dir, RunID(now.Add(-15*time.Minute)), true, 4242, false, false)
 
-	paths, err := Interrupted(dir)
+	paths, err := machine.reader(dir).Interrupted()
 	if err != nil {
 		t.Fatalf("Interrupted (late scan): %v", err)
 	}

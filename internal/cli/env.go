@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/doctor"
 	"github.com/arasovic/pi-worker/internal/pi"
@@ -36,9 +37,9 @@ type environment struct {
 	recordsDir func() (string, error)
 	legacyRoot func() (string, error)
 
-	// interrupted and leftovers look for trouble earlier runs left behind.
+	// interrupted and survivors look for trouble earlier runs left behind.
 	interrupted func(recordsDir string) ([]string, error)
-	leftovers   func(recordsDir string) ([]runlog.Leftover, error)
+	survivors   func(recordsDir string) ([]runlog.RunSurvivors, error)
 
 	supportsRuns func() bool
 	newManager   func(recordsDir, legacyRoot, admissionRoot string, maxModelWorkers int) (*background.Manager, error)
@@ -65,9 +66,9 @@ func systemEnvironment() environment {
 		isTerminal:         func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
 		configPath:         config.UserPath,
 		recordsDir:         runlog.Dir,
-		legacyRoot:         background.LegacyRoot,
-		interrupted:        runlog.Interrupted,
-		leftovers:          runlog.Leftovers,
+		legacyRoot:         snapshot.LegacyRoot,
+		interrupted:        interruptedRuns,
+		survivors:          survivingProcesses,
 		supportsRuns:       background.SupportsBackgroundRuns,
 		newManager:         background.NewManager,
 		piExecutable:       piCommand,
@@ -78,6 +79,14 @@ func systemEnvironment() environment {
 		receiptPath:        skillinstall.UserReceiptPath,
 		inspectReceipt:     skillinstall.Inspect,
 	}
+}
+
+func interruptedRuns(recordsDir string) ([]string, error) {
+	return runlog.NewReader(recordsDir).Interrupted()
+}
+
+func survivingProcesses(recordsDir string) ([]runlog.RunSurvivors, error) {
+	return runlog.NewReader(recordsDir).Survivors()
 }
 
 // interruptContext ends on SIGINT, the interactive Ctrl-C, and on SIGTERM,

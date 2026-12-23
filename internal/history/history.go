@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -26,7 +26,8 @@ type History struct {
 // New returns the history of the runs under records and legacy. It touches
 // nothing.
 func New(records, legacy string) *History {
-	return &History{records: records, legacy: legacy, listRecords: runlog.List, listRunDirs: background.ListRuns}
+	listRecords := func(dir string) ([]runlog.Run, error) { return runlog.NewReader(dir).List() }
+	return &History{records: records, legacy: legacy, listRecords: listRecords, listRunDirs: snapshot.ListRuns}
 }
 
 // List returns one entry per run id, newest first. The slice is never nil and

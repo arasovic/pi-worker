@@ -13,9 +13,9 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/doctor"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
@@ -26,23 +26,21 @@ func readyDoctorDependencies() doctor.Dependencies {
 		LoadConfig: func() (config.Config, error) {
 			return config.Config{SchemaVersion: 1, DefaultModel: "acme/model"}, nil
 		},
-		Catalog:   &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
-		Workspace: func() (string, error) { return ".", nil },
-		GitInspector: &doctorInspector{
-			state: &run.GitState{Head: "deadbeef", Branch: "main"},
-		},
+		CatalogFactory: fixedCatalog(&fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}),
+		Workspace:      func() (string, error) { return ".", nil },
+		InspectGit:     (&doctorInspector{state: &gitchange.State{Head: "deadbeef", Branch: "main"}}).Inspect,
 	}
 }
 
-// doctorInspector is a hermetic GitInspector for CLI tests: it returns the
+// doctorInspector is a scripted git inspection for CLI tests: it returns the
 // configured state without running git, so doctor's human output and JSON
 // stay deterministic.
 type doctorInspector struct {
-	state *run.GitState
+	state *gitchange.State
 	err   error
 }
 
-func (d *doctorInspector) Inspect(context.Context, string) (*run.GitState, error) {
+func (d *doctorInspector) Inspect(context.Context, string) (*gitchange.State, error) {
 	return d.state, d.err
 }
 
@@ -72,10 +70,10 @@ func TestDoctorJSONIsOneDocumentAndDebugStaysOnStderr(t *testing.T) {
 	cli := newTestCLI()
 	// This catches debug diagnostics corrupting the machine-readable result.
 	deps := readyDoctorDependencies()
-	deps.Catalog = &fakeCatalog{list: func(_ context.Context, req pi.CatalogRequest) ([]pi.ModelProjection, error) {
+	deps.CatalogFactory = fixedCatalog(&fakeCatalog{list: func(_ context.Context, req pi.CatalogRequest) ([]pi.ModelProjection, error) {
 		req.Debug.Worker(1).Log("rpc=get_available_models", "status=completed")
 		return []pi.ModelProjection{{Provider: "acme", ID: "model"}}, nil
-	}}
+	}})
 	cli.useDoctor(deps)
 	code, stdout, stderr := cli.run(t, []string{"doctor", "--json", "--debug"}, "")
 	if code != 0 || strings.Count(strings.TrimSpace(stdout), "\n") != 0 || strings.Contains(stdout, "[pi-worker +") || !strings.Contains(stderr, "[pi-worker +") {
@@ -104,7 +102,7 @@ func TestDoctorExitClassification(t *testing.T) {
 		}, 3, true},
 		{"internal", context.Background(), func() doctor.Dependencies {
 			d := readyDoctorDependencies()
-			d.Catalog = &fakeCatalog{err: &pi.ProtocolError{Message: "bad"}}
+			d.CatalogFactory = fixedCatalog(&fakeCatalog{err: &pi.ProtocolError{Message: "bad"}})
 			return d
 		}, 9, false},
 		{"timeout", expiredDoctorContext(t, context.DeadlineExceeded), readyDoctorDependencies, 7, false},
@@ -147,7 +145,7 @@ func TestDoctorInternalFailureUsesFixedWordingAndNeverEchoesTheCause(t *testing.
 		t.Run(format.name, func(t *testing.T) {
 			cli := newTestCLI()
 			deps := readyDoctorDependencies()
-			deps.Catalog = &fakeCatalog{err: &pi.ProtocolError{Message: "bad " + seeded}}
+			deps.CatalogFactory = fixedCatalog(&fakeCatalog{err: &pi.ProtocolError{Message: "bad " + seeded}})
 			cli.useDoctor(deps)
 
 			code, stdout, stderr := cli.run(t, format.args, "")
@@ -250,14 +248,14 @@ func TestDoctorDefaultTimeoutIs30Seconds(t *testing.T) {
 	// This catches doctor accidentally inheriting run's 30-minute timeout.
 	deadlineSeen := make(chan time.Duration, 1)
 	deps := readyDoctorDependencies()
-	deps.Catalog = &fakeCatalog{list: func(ctx context.Context, _ pi.CatalogRequest) ([]pi.ModelProjection, error) {
+	deps.CatalogFactory = fixedCatalog(&fakeCatalog{list: func(ctx context.Context, _ pi.CatalogRequest) ([]pi.ModelProjection, error) {
 		deadline, ok := ctx.Deadline()
 		if !ok {
 			t.Fatal("catalog context has no deadline")
 		}
 		deadlineSeen <- time.Until(deadline)
 		return []pi.ModelProjection{{Provider: "acme", ID: "model"}}, nil
-	}}
+	}})
 	cli.useDoctor(deps)
 	code, _, stderr := cli.run(t, []string{"doctor"}, "")
 	if code != 0 || stderr != "" {
@@ -294,7 +292,7 @@ func TestDoctorRealFakePiUsesOnlyCatalogRequest(t *testing.T) {
 	deps := readyDoctorDependencies()
 	deps.Lookup = func(string) (string, error) { return fakePiBin, nil }
 	deps.Version = func(context.Context, string) (string, error) { return piversion.VerifiedVersion, nil }
-	deps.Catalog = pi.NewCatalog(fakePiBin)
+	deps.CatalogFactory = fixedCatalog(pi.NewCatalog(fakePiBin))
 	deps.Workspace = func() (string, error) { return t.TempDir(), nil }
 	cli.useDoctor(deps)
 
@@ -380,4 +378,8 @@ func TestDoctorDanglingConfigLinkReadsAsFailedNotMissing(t *testing.T) {
 	if _, err := os.Stat(missingTarget); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("Stat(%q) after doctor = %v, want fs.ErrNotExist", missingTarget, err)
 	}
+}
+
+func fixedCatalog(catalog pi.ModelCatalog) func(string) pi.ModelCatalog {
+	return func(string) pi.ModelCatalog { return catalog }
 }

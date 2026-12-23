@@ -307,7 +307,7 @@ func waitForPIDGone(t *testing.T, pid int, timeout time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for {
-		exists, err := pidExists(pid)
+		exists, err := systemProcesses().exists(pid)
 		if err == nil && !exists {
 			return
 		}

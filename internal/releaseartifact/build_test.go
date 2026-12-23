@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -18,8 +20,7 @@ import (
 func TestBuildRejectsInvalidVersion(t *testing.T) {
 	for _, version := range []string{"", "1.0.0", "v1", "v1.0", "v1.2.3.4"} {
 		t.Run(version, func(t *testing.T) {
-			installNoopRunner(t)
-			err := Build(context.Background(), Options{
+			err := unrunnableBuilder(t).build(context.Background(), Options{
 				Version:   version,
 				Commit:    "0123456789abcdef0123456789abcdef01234567",
 				BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
@@ -82,8 +83,7 @@ func TestValidateOptionsAcceptsAndRejectsVPrefixedSemVer(t *testing.T) {
 func TestBuildRejectsInvalidCommit(t *testing.T) {
 	for _, commit := range []string{"", "012", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", "0123456789ABCDEF0123456789ABCDEF01234567"} {
 		t.Run(commit, func(t *testing.T) {
-			installNoopRunner(t)
-			err := Build(context.Background(), Options{
+			err := unrunnableBuilder(t).build(context.Background(), Options{
 				Version:   "v0.1.0",
 				Commit:    commit,
 				BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
@@ -98,8 +98,7 @@ func TestBuildRejectsInvalidCommit(t *testing.T) {
 
 func TestBuildRejectsNonUTCBuildDate(t *testing.T) {
 	t.Run("non-utc", func(t *testing.T) {
-		installNoopRunner(t)
-		err := Build(context.Background(), Options{
+		err := unrunnableBuilder(t).build(context.Background(), Options{
 			Version:   "v0.1.0",
 			Commit:    "0123456789abcdef0123456789abcdef01234567",
 			BuildDate: time.Now(),
@@ -112,14 +111,12 @@ func TestBuildRejectsNonUTCBuildDate(t *testing.T) {
 }
 
 func TestBuildRejectsPreExistingOutputDir(t *testing.T) {
-	installNoopRunner(t)
-
 	base := t.TempDir()
 	outputDir := filepath.Join(base, "dist")
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		t.Fatalf("create preexisting output dir: %v", err)
 	}
-	err := Build(context.Background(), Options{
+	err := unrunnableBuilder(t).build(context.Background(), Options{
 		Version:   "v0.1.0",
 		Commit:    "0123456789abcdef0123456789abcdef01234567",
 		BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
@@ -127,68 +124,6 @@ func TestBuildRejectsPreExistingOutputDir(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatalf("Build() error = nil")
-	}
-}
-
-func TestBuildRejectsDuplicateTargets(t *testing.T) {
-	installNoopRunner(t)
-
-	original := append([]Target(nil), Targets...)
-	Targets = []Target{{GOOS: "linux", GOARCH: "amd64"}, {GOOS: "linux", GOARCH: "amd64"}}
-	t.Cleanup(func() { Targets = original })
-
-	err := Build(context.Background(), Options{
-		Version:   "v0.1.0",
-		Commit:    "0123456789abcdef0123456789abcdef01234567",
-		BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
-		OutputDir: filepath.Join(t.TempDir(), "dist"),
-	})
-	if err == nil {
-		t.Fatalf("Build() error = nil")
-	}
-}
-
-func TestBuildRejectsUnsupportedTarget(t *testing.T) {
-	installNoopRunner(t)
-
-	original := append([]Target(nil), Targets...)
-	Targets = []Target{{GOOS: "windows", GOARCH: "amd64"}}
-	t.Cleanup(func() { Targets = original })
-
-	err := Build(context.Background(), Options{
-		Version:   "v0.1.0",
-		Commit:    "0123456789abcdef0123456789abcdef01234567",
-		BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
-		OutputDir: filepath.Join(t.TempDir(), "dist"),
-	})
-	if err == nil {
-		t.Fatalf("Build() error = nil")
-	}
-}
-
-func TestBuildRejectsMissingTarget(t *testing.T) {
-	originalTargets := append([]Target(nil), Targets...)
-	Targets = []Target{
-		{GOOS: "darwin", GOARCH: "arm64"},
-		{GOOS: "darwin", GOARCH: "amd64"},
-		{GOOS: "linux", GOARCH: "arm64"},
-	}
-	t.Cleanup(func() { Targets = originalTargets })
-
-	oldRunner := runCommand
-	runCommand = func(context.Context, *exec.Cmd) error {
-		return fmt.Errorf("build command should not run")
-	}
-	t.Cleanup(func() { runCommand = oldRunner })
-
-	err := Build(context.Background(), Options{
-		Version:   "v0.1.0",
-		Commit:    "0123456789abcdef0123456789abcdef01234567",
-		BuildDate: time.Date(2026, 8, 11, 0, 0, 0, 0, time.UTC),
-		OutputDir: filepath.Join(t.TempDir(), "dist"),
-	})
-	if err == nil || !strings.Contains(err.Error(), "exactly four targets") {
-		t.Fatalf("Build() error = %v, want exact-target validation error", err)
 	}
 }
 
@@ -201,11 +136,11 @@ func TestBuildRemovesStagingAfterTargetFailure(t *testing.T) {
 		OutputDir: filepath.Join(base, "dist"),
 	}
 
-	oldRunner := runCommand
 	calls := 0
-	runCommand = func(_ context.Context, cmd *exec.Cmd) error {
+	build := newBuilder()
+	build.run = func(cmd *exec.Cmd) error {
 		calls++
-		outputPath := argValue(cmd.Args, cmdOutputFlag)
+		outputPath := argValue(cmd.Args, "-o")
 		if err := os.WriteFile(outputPath, []byte("fake binary"), 0o755); err != nil {
 			return err
 		}
@@ -214,9 +149,8 @@ func TestBuildRemovesStagingAfterTargetFailure(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() { runCommand = oldRunner })
 
-	err := Build(context.Background(), options)
+	err := build.build(context.Background(), options)
 	if err == nil {
 		t.Fatal("Build() error = nil")
 	}
@@ -268,7 +202,7 @@ func TestTargetEnvironmentReplacesConflictingHostEntries(t *testing.T) {
 		"CGO_ENABLED=1",
 	}
 
-	got := targetEnvironmentFrom(hostEnv, Target{GOOS: "linux", GOARCH: "arm64"})
+	got := buildEnvironment(hostEnv, platform{GOOS: "linux", GOARCH: "arm64"})
 	want := map[string]string{
 		"GOPROXY":      "off",
 		"GOSUMDB":      "off",
@@ -306,44 +240,43 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 		OutputDir: filepath.Join(t.TempDir(), "dist"),
 	}
 
-	targets := append([]Target(nil), Targets...)
+	want := []platform{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "arm64"}, {"linux", "amd64"}}
 	var calls []commandCall
-	old := runCommand
-	runCommand = func(ctx context.Context, cmd *exec.Cmd) error {
+	build := newBuilder()
+	build.run = func(cmd *exec.Cmd) error {
 		calls = append(calls, commandCall{args: append([]string(nil), cmd.Args...), env: append([]string(nil), cmd.Env...)})
-		outputPath := argValue(cmd.Args, cmdOutputFlag)
+		outputPath := argValue(cmd.Args, "-o")
 		if outputPath == "" {
-			return fmt.Errorf("missing %s argument", cmdOutputFlag)
+			return errors.New("missing -o argument")
 		}
 		if err := os.WriteFile(outputPath, []byte("fake binary"), 0o755); err != nil {
 			return err
 		}
 		return nil
 	}
-	t.Cleanup(func() { runCommand = old })
 
-	if err := Build(context.Background(), options); err != nil {
+	if err := build.build(context.Background(), options); err != nil {
 		t.Fatalf("Build() unexpected error: %v", err)
 	}
 
-	if len(calls) != len(targets) {
-		t.Fatalf("got %d build invocations, want %d", len(calls), len(targets))
+	if len(calls) != len(want) {
+		t.Fatalf("got %d build invocations, want %d", len(calls), len(want))
 	}
 
 	seen := make(map[string]bool)
 	for _, call := range calls {
-		if len(call.args) < 2 || call.args[0] != "go" || call.args[1] != cmdGoBuild {
+		if len(call.args) < 2 || call.args[0] != "go" || call.args[1] != "build" {
 			t.Fatalf("unexpected build command args: %v", call.args)
 		}
-		assertCommandIncludes(t, call.args, cmdTrimPath)
-		assertCommandIncludes(t, call.args, cmdBuildVCS)
-		outputPath := argValue(call.args, cmdOutputFlag)
+		assertCommandIncludes(t, call.args, "-trimpath")
+		assertCommandIncludes(t, call.args, "-buildvcs=false")
+		outputPath := argValue(call.args, "-o")
 		if outputPath == "" || filepath.Base(outputPath) != "pi-worker" {
 			t.Fatalf("missing or invalid output path: %q", outputPath)
 		}
-		ldflags := argValue(call.args, cmdLDFL)
+		ldflags := argValue(call.args, "-ldflags")
 		if ldflags == "" {
-			t.Fatalf("missing %s argument", cmdLDFL)
+			t.Fatal("missing -ldflags argument")
 		}
 		for _, expected := range []string{
 			"-s",
@@ -366,7 +299,7 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 			t.Fatalf("missing GOARCH env")
 		}
 		key := goos + "/" + goarch
-		if _, ok := supportedTargets[key]; !ok {
+		if !slices.Contains(want, platform{GOOS: goos, GOARCH: goarch}) {
 			t.Fatalf("unsupported target in command environment: %s", key)
 		}
 		if got := envValueMust(call.env, "CGO_ENABLED"); got != "0" {
@@ -378,7 +311,7 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 		seen[key] = true
 	}
 
-	for _, target := range targets {
+	for _, target := range want {
 		archive := filepath.Join(options.OutputDir, archiveName(options.Version, target))
 		if _, err := os.Stat(archive); err != nil {
 			t.Fatalf("missing archive %s: %v", archive, err)
@@ -399,8 +332,8 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 
 	checksumPath := filepath.Join(options.OutputDir, "checksums.txt")
 	checksumLines := readLines(t, checksumPath)
-	expectedArchiveNames := make([]string, 0, len(targets))
-	for _, target := range targets {
+	expectedArchiveNames := make([]string, 0, len(want))
+	for _, target := range want {
 		expectedArchiveNames = append(expectedArchiveNames, archiveName(options.Version, target))
 	}
 	sort.Strings(expectedArchiveNames)
@@ -418,14 +351,15 @@ func TestBuildInvokesGoBuildAndWritesArchives(t *testing.T) {
 	}
 }
 
-func installNoopRunner(t *testing.T) {
+// unrunnableBuilder fails the test when a build reaches its first command.
+func unrunnableBuilder(t *testing.T) builder {
 	t.Helper()
-	old := runCommand
-	runCommand = func(ctx context.Context, cmd *exec.Cmd) error {
+	build := newBuilder()
+	build.run = func(*exec.Cmd) error {
 		t.Fatal("build command should not run")
 		return nil
 	}
-	t.Cleanup(func() { runCommand = old })
+	return build
 }
 
 type commandCall struct {

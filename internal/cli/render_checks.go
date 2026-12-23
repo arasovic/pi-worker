@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -34,7 +35,7 @@ func printVerification(verification *run.Verification, stdout, stderr io.Writer)
 
 // printGitChange warns when a run moved HEAD, the branch or the stash, which a
 // bounded edit does not normally do. It does not change the run's status.
-func printGitChange(change *run.GitChange, stderr io.Writer) {
+func printGitChange(change *gitchange.StateChange, stderr io.Writer) {
 	var parts []string
 	before, after := change.Before, change.After
 	if before.Head != after.Head {
@@ -89,7 +90,7 @@ func gitValue(value string) string {
 // only, which the manifest caps; the file count and "and N more" use the true
 // total. A file modified before the run is measured against the last commit, so
 // its counts include that earlier work.
-func printChanges(changes *run.Changes, stdout io.Writer) {
+func printChanges(changes *gitchange.Changes, stdout io.Writer) {
 	if changes.Omitted != "" {
 		fmt.Fprintf(stdout, "changes: omitted: %s\n", changes.Omitted)
 		return
@@ -129,7 +130,7 @@ func printChanges(changes *run.Changes, stdout io.Writer) {
 // printWrites prints the verdict of the write check. A clean or skipped check
 // still says so, to tell it from a run that never declared. "and N more" counts
 // the paths not shown, including those the check itself did not keep.
-func printWrites(check *run.WriteCheck, w io.Writer) {
+func printWrites(check *gitchange.WriteCheck, w io.Writer) {
 	switch {
 	case check == nil:
 		return

@@ -14,8 +14,8 @@ import (
 const zeroUsage = `{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
 
 // event builds one non-message_update event frame of the given type.
-func event(typ string) Event {
-	return Event{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
+func event(typ string) rpcEvent {
+	return rpcEvent{Type: typ, Raw: json.RawMessage(`{"type":"` + typ + `"}`)}
 }
 
 // messageUpdate builds one message_update event frame carrying usage and
@@ -26,8 +26,8 @@ func event(typ string) Event {
 // text_end, toolcall_start, toolcall_delta, and toolcall_end — that list
 // is what has been observed, not a closed set, and none of its members is
 // the "done" or "error" the old tests assumed.
-func messageUpdate(usage, subtype string) Event {
-	return Event{
+func messageUpdate(usage, subtype string) rpcEvent {
+	return rpcEvent{
 		Type: "message_update",
 		Raw:  json.RawMessage(`{"type":"message_update","usage":` + usage + `,"assistantMessageEvent":{"type":"` + subtype + `"}}`),
 	}
@@ -37,8 +37,8 @@ func messageUpdate(usage, subtype string) Event {
 // raw usage JSON token. Tests pass their own expected numbers as literals
 // and never read them back out of this helper. The optional note field Pi
 // may attach is exercised inline where a test needs it.
-func warmEntry(usage string) Event {
-	return Event{
+func warmEntry(usage string) rpcEvent {
+	return rpcEvent{
 		Type: "entry_appended",
 		Raw:  json.RawMessage(`{"type":"entry_appended","entry":{"type":"usage","id":"a1b2c3d4","parentId":"e5f6a7b8","timestamp":"2026-09-23T10:00:00.000Z","kind":"cache_warm","provider":"acme","model":"m-1","usage":` + usage + `}}`),
 	}
@@ -52,7 +52,7 @@ func TestCacheWarmAccumulatorSumsWarmEntries(t *testing.T) {
 	first := `{"input":245,"output":1,"cacheRead":2048,"cacheWrite":0,"totalTokens":2294,"cost":{"input":0.5,"output":0.25,"cacheRead":0.125,"cacheWrite":0,"total":0.875}}`
 	second := `{"input":100,"output":2,"cacheRead":1024,"cacheWrite":4,"totalTokens":1130,"cost":{"input":0.25,"output":0.0625,"cacheRead":0.0625,"cacheWrite":0.125,"total":0.5}}`
 	a := &cacheWarmAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		warmEntry(first),
 		{
 			Type: "entry_appended",
@@ -80,17 +80,17 @@ func TestCacheWarmAccumulatorSkipsOtherAndBadFrames(t *testing.T) {
 	validWarm := `{"input":245,"output":1,"cacheRead":2048,"cacheWrite":0,"totalTokens":2294,"cost":{"input":0.5,"output":0.25,"cacheRead":0.125,"cacheWrite":0,"total":0.875}}`
 	cases := []struct {
 		name  string
-		event Event
+		event rpcEvent
 	}{
 		{name: "message_update with non-zero usage", event: messageUpdate(validWarm, "text_end")},
-		{name: "entry type message", event: Event{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"message","kind":"cache_warm","usage":` + validWarm + `}}`)}},
-		{name: "entry kind other", event: Event{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"usage","kind":"other","usage":` + validWarm + `}}`)}},
-		{name: "no usage key", event: Event{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm"}}`)}},
+		{name: "entry type message", event: rpcEvent{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"message","kind":"cache_warm","usage":` + validWarm + `}}`)}},
+		{name: "entry kind other", event: rpcEvent{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"usage","kind":"other","usage":` + validWarm + `}}`)}},
+		{name: "no usage key", event: rpcEvent{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":{"type":"usage","kind":"cache_warm"}}`)}},
 		{name: "usage null", event: warmEntry(`null`)},
 		{name: "usage string", event: warmEntry(`"x"`)},
 		{name: "usage negative", event: warmEntry(`{"input":-1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`)},
 		{name: "all-zero usage", event: warmEntry(zeroUsage)},
-		{name: "invalid frame JSON", event: Event{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":`)}},
+		{name: "invalid frame JSON", event: rpcEvent{Type: "entry_appended", Raw: json.RawMessage(`{"type":"entry_appended","entry":`)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -110,7 +110,7 @@ func TestCacheWarmAccumulatorBadFrameDoesNotEraseEarlierWarm(t *testing.T) {
 	// the warm total already accumulated.
 	good := `{"input":245,"output":1,"cacheRead":2048,"cacheWrite":0,"totalTokens":2294,"cost":{"input":0.5,"output":0.25,"cacheRead":0.125,"cacheWrite":0,"total":0.875}}`
 	a := &cacheWarmAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		warmEntry(good),
 		warmEntry(`{"input":-1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`),
 	}
@@ -136,7 +136,7 @@ func TestUsageAccumulatorIgnoresCacheWarmEntries(t *testing.T) {
 	message := `{"input":55,"output":8,"cacheRead":0,"cacheWrite":0,"totalTokens":63,"cost":{"input":0.00055,"output":0.00008,"cacheRead":0,"cacheWrite":0,"total":0.00063}}`
 	warm := `{"input":245,"output":1,"cacheRead":2048,"cacheWrite":0,"totalTokens":2294,"cost":{"input":0.5,"output":0.25,"cacheRead":0.125,"cacheWrite":0,"total":0.875}}`
 	a := &usageAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(message, "text_end"),
 		event("message_end"),
@@ -165,7 +165,7 @@ func TestUsageAccumulatorMeasuredTraceEndToEnd(t *testing.T) {
 	// Neither message_end carries a usage field, and no "done" or "error"
 	// frame exists anywhere in the stream.
 	a := &usageAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("thinking_level_changed"),
 		event("agent_start"),
 		event("turn_start"),
@@ -206,7 +206,7 @@ func TestUsageAccumulatorSilentProviderUsageAbsent(t *testing.T) {
 	// never measured, so the snapshot must be nil — asserted as nil, not
 	// as a struct of zero fields.
 	a := &usageAccumulator{}
-	stream := []Event{event("message_start")}
+	stream := []rpcEvent{event("message_start")}
 	// All nine subtypes observed so far: none of them carries a measurement here.
 	for _, subtype := range []string{
 		"thinking_start", "thinking_delta", "thinking_end",
@@ -235,7 +235,7 @@ func TestUsageAccumulatorTwoMessagesCountedOnceEach(t *testing.T) {
 	a := &usageAccumulator{}
 	first := `{"input":100,"output":20,"cacheRead":5,"cacheWrite":2,"totalTokens":127,"cost":{"input":0.5,"output":0.0625,"cacheRead":0.125,"cacheWrite":0.25,"total":1.0}}`
 	second := `{"input":30,"output":10,"cacheRead":3,"cacheWrite":1,"totalTokens":44,"cost":{"input":0.25,"output":0.03125,"cacheRead":0.0625,"cacheWrite":0.5,"total":0.875}}`
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(first, "text_delta"),
 		messageUpdate(first, "text_end"),
@@ -270,7 +270,7 @@ func TestUsageAccumulatorZeroFramesBeforeFinalFigureCountOnce(t *testing.T) {
 	a := &usageAccumulator{}
 	final := `{"input":45,"output":35,"cacheRead":10,"cacheWrite":5,"totalTokens":95,"cost":{"input":0.00045,"output":0.00035,"cacheRead":0.00010,"cacheWrite":0.00005,"total":0.00095}}`
 	partial := `{"input":20,"output":15,"cacheRead":4,"cacheWrite":2,"totalTokens":41,"cost":{"input":0.00020,"output":0.00015,"cacheRead":0.00004,"cacheWrite":0.00002,"total":0.00041}}`
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(zeroUsage, "text_start"),
 		messageUpdate(zeroUsage, "text_delta"),
@@ -311,7 +311,7 @@ func TestUsageAccumulatorMeasuredToolRunSumsMessagesOnce(t *testing.T) {
 	a := &usageAccumulator{}
 	toolMessage := `{"input":2239,"output":63,"cacheRead":0,"cacheWrite":0,"reasoning":19,"totalTokens":2302,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
 	textMessage := `{"input":268,"output":13,"cacheRead":2048,"cacheWrite":0,"reasoning":0,"totalTokens":2329,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
-	stream := []Event{
+	stream := []rpcEvent{
 		event("agent_start"),
 		event("turn_start"),
 		event("message_start"),
@@ -372,7 +372,7 @@ func TestUsageAccumulatorPi085RepeatedNonzeroFramesCountOnce(t *testing.T) {
 	a := &usageAccumulator{}
 	toolUsage := `{"input":1283,"output":152,"cacheRead":0,"cacheWrite":0,"reasoning":0,"totalTokens":1435,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
 	textUsage := `{"input":158,"output":142,"cacheRead":1265,"cacheWrite":0,"totalTokens":1565,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(toolUsage, "toolcall_start"),
 		messageUpdate(toolUsage, "toolcall_delta"),
@@ -422,7 +422,7 @@ func TestUsageAccumulatorUnterminatedMessageStillCounts(t *testing.T) {
 	// message_start boundary commits it, then the second message ends
 	// normally. The total is the sum, counted once each.
 	a := &usageAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(first, "text_delta"),
 		event("message_start"),
@@ -446,7 +446,7 @@ func TestUsageAccumulatorUnterminatedMessageStillCounts(t *testing.T) {
 	// A stream that stops outright with no later boundary at all:
 	// snapshot itself commits the pending message.
 	b := &usageAccumulator{}
-	streamB := []Event{
+	streamB := []rpcEvent{
 		event("message_start"),
 		messageUpdate(second, "text_start"),
 		messageUpdate(second, "text_end"),
@@ -469,7 +469,7 @@ func TestUsageAccumulatorUnterminatedMessageStillCounts(t *testing.T) {
 func TestUsageAccumulatorMalformedUsageSkippedAndRunContinues(t *testing.T) {
 	// usage that is missing, null, empty, undecodable, or carrying a
 	// negative number is skipped silently: counted never, failing never.
-	// OnEvent must never return an error: per the EventHandler contract an
+	// OnEvent must never return an error: per the eventHandler contract an
 	// error is a protocol violation that fails the whole client, so a
 	// measurement problem would fail a run that otherwise worked.
 	malformed := []string{
@@ -487,9 +487,9 @@ func TestUsageAccumulatorMalformedUsageSkippedAndRunContinues(t *testing.T) {
 	valid := `{"input":7,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":9,"cost":{"input":0.00007,"output":0.00002,"cacheRead":0,"cacheWrite":0,"total":0.00009}}`
 
 	// A message composed entirely of malformed frames contributes nothing.
-	stream := []Event{event("message_start")}
+	stream := []rpcEvent{event("message_start")}
 	for _, raw := range malformed {
-		stream = append(stream, Event{Type: "message_update", Raw: json.RawMessage(raw)})
+		stream = append(stream, rpcEvent{Type: "message_update", Raw: json.RawMessage(raw)})
 	}
 	stream = append(stream, event("message_end"))
 	for i, ev := range stream {
@@ -502,7 +502,7 @@ func TestUsageAccumulatorMalformedUsageSkippedAndRunContinues(t *testing.T) {
 	}
 
 	// A valid message after the malformed one is still counted in full.
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(valid, "text_end"),
 		event("message_end"),
@@ -523,10 +523,10 @@ func TestUsageAccumulatorMalformedUsageSkippedAndRunContinues(t *testing.T) {
 	// A negative frame inside an otherwise valid message must not disturb
 	// the message's pending figure: it is skipped, not remembered.
 	b := &usageAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(valid, "text_delta"),
-		Event{Type: "message_update", Raw: json.RawMessage(negative)},
+		rpcEvent{Type: "message_update", Raw: json.RawMessage(negative)},
 		event("message_end"),
 	} {
 		if err := b.OnEvent(ev); err != nil {
@@ -547,7 +547,7 @@ func TestUsageAccumulatorOptionalFieldsAbsentUntilReportedAndSum(t *testing.T) {
 	without := `{"input":30,"output":7,"cacheRead":0,"cacheWrite":0,"totalTokens":37,"cost":{"input":0.0003,"output":0.00007,"cacheRead":0,"cacheWrite":0,"total":0.00037}}`
 
 	a := &usageAccumulator{}
-	stream := []Event{
+	stream := []rpcEvent{
 		event("message_start"),
 		messageUpdate(withFirst, "text_end"),
 		event("message_end"),
@@ -580,7 +580,7 @@ func TestUsageAccumulatorOptionalFieldsAbsentUntilReportedAndSum(t *testing.T) {
 	// A message that reported only a non-zero optional figure is still a
 	// measurement: the snapshot is present, not nil.
 	b := &usageAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(`{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"cacheWrite1h":1,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`, "text_end"),
 		event("message_end"),
@@ -597,7 +597,7 @@ func TestUsageAccumulatorOptionalFieldsAbsentUntilReportedAndSum(t *testing.T) {
 	// Never-reported optionals stay absent from the document, never a zero
 	// pi-worker invented.
 	c := &usageAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(without, "text_end"),
 		event("message_end"),
@@ -762,7 +762,7 @@ func TestUsageAccumulatorEmptyUsageFrameKeepsValidFigure(t *testing.T) {
 	// malformed frame: it may not replace the valid figure with zeros.
 	valid := `{"input":7,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":9,"cost":{"input":0.00007,"output":0.00002,"cacheRead":0,"cacheWrite":0,"total":0.00009}}`
 	a := &usageAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(valid, "text_delta"),
 		messageUpdate(`{}`, "text_end"),
@@ -789,7 +789,7 @@ func TestUsageAccumulatorPartialUsageFrameKeepsPreviousFigure(t *testing.T) {
 	valid := `{"input":7,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":9,"cost":{"input":0.00007,"output":0.00002,"cacheRead":0,"cacheWrite":0,"total":0.00009}}`
 	partial := `{"input":999,"output":999,"cacheRead":0,"cacheWrite":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}`
 	a := &usageAccumulator{}
-	for _, ev := range []Event{
+	for _, ev := range []rpcEvent{
 		event("message_start"),
 		messageUpdate(valid, "text_delta"),
 		messageUpdate(partial, "text_end"),

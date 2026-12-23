@@ -79,26 +79,20 @@ func writeStartRecord(t *testing.T, dir, runID string, pid int64, startCreateTim
 
 // withPidCreateTime replaces the creation-time seam for the duration
 // of one test, scripted like the other seams in this repo.
-func withPidCreateTime(t *testing.T, createTime func(int) (int64, error)) {
-	t.Helper()
-	original := pidCreateTime
-	pidCreateTime = createTime
-	t.Cleanup(func() { pidCreateTime = original })
-}
-
 // TestStartLineCarriesCreateTime asserts the start line carries the
-// process creation time the pidCreateTime seam returned, as the raw
+// process creation time the CreateTime seam returned, as the raw
 // millisecond number — the exact-equality identity, never a formatted
 // time. The expected value is a literal written here, never read back
 // from the code under test, and its sub-second digits prove no
 // precision was lost on the way to the line.
 func TestStartLineCarriesCreateTime(t *testing.T) {
+	machine := newScriptedMachine()
 	const wantCreateTime = int64(1724998530123)
-	withPidCreateTime(t, func(pid int) (int64, error) { return wantCreateTime, nil })
+	machine.onCreateTime = func(pid int) (int64, error) { return wantCreateTime, nil }
 
 	dir := t.TempDir()
-	if _, err := startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
-		t.Fatalf("StartAt: %v", err)
+	if _, err := machine.startIn(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}}); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	lines := recordLines(t, readRecord(t, dir))
 	start := decodeLine(t, lines[0])
@@ -111,18 +105,19 @@ func TestStartLineCarriesCreateTime(t *testing.T) {
 }
 
 // TestStartLineOmitsCreateTimeOnLookupError asserts a failed
-// pidCreateTime lookup leaves the createTime key off the start line
+// CreateTime lookup leaves the createTime key off the start line
 // entirely, never as a zero: the raw bytes of the line do not contain
 // it. The absent field is the real, permanent shape of every record
 // written before this field existed, so a later reader must be able to
 // see "no field".
 func TestStartLineOmitsCreateTimeOnLookupError(t *testing.T) {
-	withPidCreateTime(t, func(pid int) (int64, error) { return 0, errors.New("no process table entry") })
+	machine := newScriptedMachine()
+	machine.onCreateTime = func(pid int) (int64, error) { return 0, errors.New("no process table entry") }
 
 	dir := t.TempDir()
-	recorder, err := startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	recorder, err := machine.startIn(dir, time.Date(2026, 8, 30, 4, 15, 30, 0, time.UTC), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
-		t.Fatalf("StartAt: %v", err)
+		t.Fatalf("Start: %v", err)
 	}
 	defer recorder.file.Close()
 
@@ -147,15 +142,16 @@ func TestStartLineOmitsCreateTimeOnLookupError(t *testing.T) {
 // the pair says the writer is gone. Were the creation time ignored,
 // the alive pid alone would classify the run as still running.
 func TestReusedStartPidWithDifferentCreateTimeClassifiesInterrupted(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	// The live process holding pid 4242 was created at 9999, not at
 	// the 1000 the record carries.
-	withPidCreateTime(t, func(pid int) (int64, error) { return 9999, nil })
+	machine.onCreateTime = func(pid int) (int64, error) { return 9999, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -172,16 +168,17 @@ func TestReusedStartPidWithDifferentCreateTimeClassifiesInterrupted(t *testing.T
 // creation-time seam must not even be consulted for them — the absent
 // field is not a zero to compare, it is no claim at all.
 func TestRecordWithoutCreateTimeStillClassifiesByPidAlone(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) {
-		t.Fatalf("pidCreateTime consulted for a record without createTime")
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) {
+		t.Fatalf("CreateTime consulted for a record without createTime")
 		return 0, nil
-	})
+	}
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 0, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -198,13 +195,14 @@ func TestRecordWithoutCreateTimeStillClassifiesByPidAlone(t *testing.T) {
 // the run still reads as running — never toward a wrong accusation
 // of interruption.
 func TestCreationTimeLookupErrorMeansAlive(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return 0, errors.New("no process table entry") })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return 0, errors.New("no process table entry") }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -222,16 +220,17 @@ func TestCreationTimeLookupErrorMeansAlive(t *testing.T) {
 // negative value compared against a real creation time would always
 // differ, and a live run would be declared dead.
 func TestNegativeCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) {
-		t.Fatalf("pidCreateTime consulted for a record with a negative createTime")
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) {
+		t.Fatalf("CreateTime consulted for a record with a negative createTime")
 		return 0, nil
-	})
+	}
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, -1, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -249,13 +248,14 @@ func TestNegativeCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
 // live run dead. Only a positive observed creation time can
 // contradict the record.
 func TestNonPositiveLookupResultMeansAlive(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return 0, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return 0, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -279,19 +279,20 @@ func TestNonPositiveLookupResultMeansAlive(t *testing.T) {
 // be decoded into an int at all, so the lookup is never reached for a
 // different reason and there is nothing to guard.
 func TestOutOfRangePidNeverReachesTheLookup(t *testing.T) {
+	machine := newScriptedMachine()
 	if strconv.IntSize < 64 {
 		t.Skip("an out-of-range pid cannot be decoded into a 32-bit int, so there is no lookup to guard")
 	}
 
-	withPidAlive(t, func(pid int32) (bool, error) {
-		t.Fatalf("pidAlive consulted with %d for an out-of-range record pid", pid)
+	machine.onExists = func(pid int) (bool, error) {
+		t.Fatalf("Exists consulted with %d for an out-of-range record pid", pid)
 		return false, nil
-	})
+	}
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4294967297, 0, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -308,13 +309,14 @@ func TestOutOfRangePidNeverReachesTheLookup(t *testing.T) {
 // live pid's real creation time, where it would always differ and a
 // live run would be declared interrupted. The run reads as running.
 func TestEpochFirstSecondCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return 1724998530123, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return 1724998530123, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -331,13 +333,14 @@ func TestEpochFirstSecondCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
 // always differ and a live run would be declared interrupted. The
 // run reads as running.
 func TestFutureCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return 1724998530123, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return 1724998530123, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, time.Now().Add(time.Hour).UnixMilli(), false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -354,13 +357,14 @@ func TestFutureCreateTimeClassifiesLivePidAsRunning(t *testing.T) {
 // never toward a mismatch against a usable recorded value, which
 // would declare a live run dead.
 func TestEpochFirstSecondLookupResultMeansAlive(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return 1, nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return 1, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -374,13 +378,14 @@ func TestEpochFirstSecondLookupResultMeansAlive(t *testing.T) {
 // creation time later than now proves nothing and resolves toward
 // alive, never toward a mismatch against a usable recorded value.
 func TestFutureLookupResultMeansAlive(t *testing.T) {
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
-	withPidCreateTime(t, func(pid int) (int64, error) { return time.Now().Add(time.Hour).UnixMilli(), nil })
+	machine := newScriptedMachine()
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
+	machine.onCreateTime = func(pid int) (int64, error) { return time.Now().Add(time.Hour).UnixMilli(), nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false)
 
-	runs, err := List(dir)
+	runs, err := machine.reader(dir).List()
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -390,7 +395,7 @@ func TestFutureLookupResultMeansAlive(t *testing.T) {
 	}
 }
 
-// TestLeftoversReportsRunWhoseStartPidWasReused asserts the leftover
+// TestSurvivorsReportsRunWhoseStartPidWasReused asserts the leftover
 // reader now reports the processes of a run it previously hid forever:
 // the writer's pid was given to an unrelated long-lived process, so
 // the old number-alone liveness question answered alive, the run
@@ -400,24 +405,25 @@ func TestFutureLookupResultMeansAlive(t *testing.T) {
 // gone — the run is settled, and the survivor in the recorded
 // worker's group is reported. A live process sits in that group in
 // the scripted table, which is what makes the report observable.
-func TestLeftoversReportsRunWhoseStartPidWasReused(t *testing.T) {
-	withLiveProcesses(t, []liveProcess{
+func TestSurvivorsReportsRunWhoseStartPidWasReused(t *testing.T) {
+	machine := newScriptedMachine()
+	machine.rows([]liveProcess{
 		// The worker's old group still holds a survivor.
 		{pid: 5010, pgid: 5001, createTime: 1100},
 	}, nil)
-	withPidAlive(t, func(pid int32) (bool, error) { return pid == 4242, nil })
+	machine.onExists = func(pid int) (bool, error) { return pid == 4242, nil }
 	// The live process holding start pid 4242 was created at 9999,
 	// not at the 1000 the record carries.
-	withPidCreateTime(t, func(pid int) (int64, error) { return 9999, nil })
+	machine.onCreateTime = func(pid int) (int64, error) { return 9999, nil }
 
 	dir := t.TempDir()
 	path := writeStartRecord(t, dir, "20260830T101500Z-1", 4242, 1000, false, workerSpec{pid: 5001, createTime: 1000})
 
-	leftovers, err := Leftovers(dir)
+	leftovers, err := machine.reader(dir).Survivors()
 	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+		t.Fatalf("Survivors: %v", err)
 	}
-	want := []Leftover{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
+	want := []RunSurvivors{{RunID: "20260830T101500Z-1", Path: path, PIDs: []int{5010}}}
 	if !reflect.DeepEqual(leftovers, want) {
 		t.Fatalf("leftovers = %#v, want %#v", leftovers, want)
 	}

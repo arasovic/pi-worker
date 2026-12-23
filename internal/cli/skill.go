@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -114,13 +113,9 @@ func (a *app) skillStatus(ctx context.Context, format outputFormat) int {
 	if code, ended := a.skillEnded(ctx); ended {
 		return code
 	}
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		inspection = missingReceipt(path)
-	case err != nil:
+	if err != nil {
 		return a.fail("inspect skill status: %v", err)
 	}
-	inspection = withoutNulls(inspection)
 
 	code = exitOK
 	if inspection.Status != skillinstall.StatusVerified {
@@ -134,30 +129,6 @@ func (a *app) skillStatus(ctx context.Context, format outputFormat) int {
 	}
 	printSkillStatus(a.stdout, inspection)
 	return code
-}
-
-// missingReceipt is the status of a machine with no receipt at path.
-func missingReceipt(path string) skillinstall.Inspection {
-	return skillinstall.Inspection{
-		SchemaVersion: skillinstall.SchemaVersion,
-		ReceiptPath:   path,
-		Status:        skillinstall.StatusMissing,
-		Recovery:      []string{skillinstall.SafeRecoveryCommand},
-	}
-}
-
-// withoutNulls fills what an inspection left unset, so that the JSON document
-// has no null and no empty state.
-func withoutNulls(inspection skillinstall.Inspection) skillinstall.Inspection {
-	inspection.VerifiedTargets = orEmpty(inspection.VerifiedTargets)
-	inspection.TrackedTargets = orEmpty(inspection.TrackedTargets)
-	inspection.AffectedTargets = orEmpty(inspection.AffectedTargets)
-	inspection.Recovery = orEmpty(inspection.Recovery)
-	if inspection.ExternalInspection.State == "" {
-		inspection.ExternalInspection.State = skillinstall.ExternalInspectionUnavailable
-	}
-	inspection.ExternalInspection.Targets = orEmpty(inspection.ExternalInspection.Targets)
-	return inspection
 }
 
 func printSkillStatus(w io.Writer, inspection skillinstall.Inspection) {

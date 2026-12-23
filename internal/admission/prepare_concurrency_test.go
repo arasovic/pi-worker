@@ -22,19 +22,21 @@ func TestPrepareConcurrentBatchesPreserveFIFO(t *testing.T) {
 	root := t.TempDir()
 
 	// Install a deterministic ticket-ID generator shared by both gates.
-	consume := installSequentialTicketIDs(t, "bnd")
-	restoreGateSeams(t, 1001, 1001000, map[int]pidResp{
+	procs := scriptedProcesses(1001, map[int]pidResp{
 		1001: {exists: true, createTime: 1001000},
 	})
 
-	gateA, err := Open(root, 1)
+	gateA, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open gateA: %v", err)
 	}
-	gateB, err := Open(root, 1)
+	consume := installSequentialTicketIDs(gateA, "bnd")
+	gateB, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open gateB: %v", err)
 	}
+
+	gateB.newTicketID = gateA.newTicketID
 
 	// ── release two goroutines from one start channel ────────────────
 
@@ -138,7 +140,7 @@ func TestPrepareConcurrentBatchesPreserveFIFO(t *testing.T) {
 
 	ctx := context.Background()
 	nonEarliest := st.Tickets[len(st.Tickets)-1].ID
-	lease, err := gateA.tryGrant(ctx, nonEarliest, gateA.owner)
+	lease, err := gateA.tryGrant(ctx, nonEarliest)
 	if err != nil {
 		t.Fatalf("tryGrant(non-earliest %q): %v", nonEarliest, err)
 	}
@@ -153,7 +155,7 @@ func TestPrepareConcurrentBatchesPreserveFIFO(t *testing.T) {
 	// ── grant every ticket in durable sequence order, releasing each before the next ──
 
 	for _, tk := range st.Tickets {
-		l, err := gateA.tryGrant(ctx, tk.ID, gateA.owner)
+		l, err := gateA.tryGrant(ctx, tk.ID)
 		if err != nil {
 			t.Fatalf("tryGrant(seq %d, %q): %v", tk.Sequence, tk.ID, err)
 		}

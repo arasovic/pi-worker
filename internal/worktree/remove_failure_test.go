@@ -19,7 +19,7 @@ func TestRemoveWorktreeRemoveFailureReturnsError(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	withRunGitFunc(t, func(_ context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		mu.Lock()
 		calls = append(calls, cmd)
@@ -39,9 +39,9 @@ func TestRemoveWorktreeRemoveFailureReturnsError(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call after remove failure: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err := Remove(context.Background(), root, ent)
+	err := repo.remove(context.Background(), root, ent)
 	if err == nil || !strings.Contains(err.Error(), "injected remove failure") {
 		t.Fatalf("err = %v, want injected remove failure", err)
 	}
@@ -79,7 +79,7 @@ func TestRemoveBranchDeleteFailureRestores(t *testing.T) {
 	var restoreCtxLive bool
 	var restoreCtxHasDeadline bool
 	ctx, cancel := context.WithCancel(context.Background())
-	withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		// Let real git handle List()-related calls.
 		if strings.HasPrefix(cmd, "rev-parse") ||
@@ -111,9 +111,9 @@ func TestRemoveBranchDeleteFailureRestores(t *testing.T) {
 		mu.Unlock()
 		t.Fatalf("unexpected git call: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err := Remove(ctx, root, ent)
+	err := repo.remove(ctx, root, ent)
 	if err == nil {
 		t.Fatal("expected error for branch-delete failure")
 	}
@@ -154,7 +154,7 @@ func TestRemoveBranchDeleteAndRestoreBothFail(t *testing.T) {
 	root := newTempRepo(t)
 	ent := prepareCleanMerged(t, root, "alpha")
 
-	withRunGitFunc(t, func(_ context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, dir string, args ...string) (string, error) {
 		cmd := strings.Join(args, " ")
 		// Let real git handle List()-related calls.
 		if strings.HasPrefix(cmd, "rev-parse") ||
@@ -176,9 +176,9 @@ func TestRemoveBranchDeleteAndRestoreBothFail(t *testing.T) {
 		}
 		t.Fatalf("unexpected git call: %q", cmd)
 		return "", nil
-	})
+	}}
 
-	err := Remove(context.Background(), root, ent)
+	err := repo.remove(context.Background(), root, ent)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -201,7 +201,7 @@ func TestRemoveListFailurePreventsCommands(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	withRunGitFunc(t, func(_ context.Context, _ string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, _ string, args ...string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		cmd := strings.Join(args, " ")
@@ -213,9 +213,9 @@ func TestRemoveListFailurePreventsCommands(t *testing.T) {
 			return filepath.Join(t.TempDir(), ".git"), nil
 		}
 		return "", fmt.Errorf("injected list failure")
-	})
+	}}
 
-	err := Remove(context.Background(), ".", ent)
+	err := repo.remove(context.Background(), ".", ent)
 	if err == nil || !strings.Contains(err.Error(), "injected list failure") {
 		t.Fatalf("err = %v, want injected list failure", err)
 	}
@@ -238,7 +238,7 @@ func TestRemoveMalformedListPreventsCommands(t *testing.T) {
 
 	var mu sync.Mutex
 	var calls []string
-	withRunGitFunc(t, func(_ context.Context, dir string, args ...string) (string, error) {
+	repo := repository{git: func(_ context.Context, dir string, args ...string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		cmd := strings.Join(args, " ")
@@ -253,9 +253,9 @@ func TestRemoveMalformedListPreventsCommands(t *testing.T) {
 			return runGit(context.Background(), dir, args...)
 		}
 		return "", fmt.Errorf("unexpected call after List: %q", cmd)
-	})
+	}}
 
-	err := Remove(context.Background(), root, ent)
+	err := repo.remove(context.Background(), root, ent)
 	if err == nil || !strings.Contains(err.Error(), "retry") {
 		t.Fatalf("err = %v, want retry for missing entry", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -75,7 +76,7 @@ func (a *app) waitForRun(ctx context.Context, opts runsOptions) int {
 
 // printWaited prints a run that finished within the wait. With a result
 // document it prints what the foreground run prints.
-func (a *app) printWaited(opts runsOptions, snap background.Snapshot) int {
+func (a *app) printWaited(opts runsOptions, snap snapshot.Snapshot) int {
 	if opts.format == humanOutput && snap.Terminal && snap.Result != nil {
 		a.printRunError(snap)
 		a.printSummary(*snap.Result)
@@ -88,7 +89,7 @@ func (a *app) printWaited(opts runsOptions, snap background.Snapshot) int {
 }
 
 // printStillRunning prints the state a wait that ran out last saw.
-func (a *app) printStillRunning(opts runsOptions, snap background.Snapshot) int {
+func (a *app) printStillRunning(opts runsOptions, snap snapshot.Snapshot) int {
 	note := fmt.Sprintf("pi-worker: runs wait %s ran out after %s; the run is still going and was not cancelled or touched", opts.runID, opts.timeout)
 	if code := a.printSnapshot(opts.format, snap, note); code != exitOK {
 		return code
@@ -97,7 +98,7 @@ func (a *app) printStillRunning(opts runsOptions, snap background.Snapshot) int 
 }
 
 // printInterrupted prints the last state of a run whose supervisor is gone.
-func (a *app) printInterrupted(opts runsOptions, snap background.Snapshot) int {
+func (a *app) printInterrupted(opts runsOptions, snap snapshot.Snapshot) int {
 	note := fmt.Sprintf("pi-worker: runs %s %s: supervisor is no longer there; the run was interrupted and will not finish", opts.command, opts.runID)
 	if code := a.printSnapshot(opts.format, snap, note); code != exitOK {
 		return code

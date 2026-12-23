@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 
-	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
@@ -18,7 +18,7 @@ func runOutcome(result run.Result) (contracts.Outcome, int) {
 // finishedExitCode is the code of a terminal snapshot. The stored outcome is
 // the supervisor's decision and may rest on an error the result does not show,
 // so it is not derived again from the result.
-func finishedExitCode(snap background.Snapshot) int {
+func finishedExitCode(snap snapshot.Snapshot) int {
 	switch {
 	case snap.Outcome != nil:
 		return contracts.OutcomeExitCode(*snap.Outcome)
@@ -34,7 +34,7 @@ func finishedExitCode(snap background.Snapshot) int {
 
 // printFinished prints a finished run as the waiting "run" does and returns the
 // run's exit code.
-func (a *app) printFinished(snap background.Snapshot, format outputFormat) int {
+func (a *app) printFinished(snap snapshot.Snapshot, format outputFormat) int {
 	a.printRunError(snap)
 	if snap.Result != nil {
 		if code := a.printResult(*snap.Result, format); code != exitOK {
@@ -45,7 +45,7 @@ func (a *app) printFinished(snap background.Snapshot, format outputFormat) int {
 }
 
 // printRunError prints the run-level error of a finished run.
-func (a *app) printRunError(snap background.Snapshot) {
+func (a *app) printRunError(snap snapshot.Snapshot) {
 	if snap.Error != "" {
 		fmt.Fprintf(a.stderr, "pi-worker: %s\n", snap.Error)
 	}

@@ -26,51 +26,43 @@ type pidResp struct {
 // errTestSentinel is an unreachable sentinel for error comparisons.
 var errTestSentinel = os.ErrInvalid
 
-// restoreGateSeams installs deterministic seams for Gate and all its
-// dependencies. It returns the owner identity matching the seams and
-// restores every global in t.Cleanup.
-func restoreGateSeams(t *testing.T, ownerPID int, ownerCreateTime int64, pidLookup map[int]pidResp) ownerIdentity {
-	t.Helper()
-	origGetpid := ownerGetpid
-	origPidExists := pidExists
-	origPidCreateTime := pidCreateTime
-	origNewTicketID := newTicketID
-	origPollInterval := pollInterval
-	t.Cleanup(func() {
-		ownerGetpid = origGetpid
-		pidExists = origPidExists
-		pidCreateTime = origPidCreateTime
-		newTicketID = origNewTicketID
-		pollInterval = origPollInterval
-	})
-
-	ownerGetpid = func() int { return ownerPID }
-	pidExists = func(pid int) (bool, error) {
-		if r, ok := pidLookup[pid]; ok {
-			return r.exists, r.existsErr
-		}
-		return false, nil
+// scriptedProcesses is a process table that knows only the pids of pidLookup,
+// seen by the process ownerPID.
+func scriptedProcesses(ownerPID int, pidLookup map[int]pidResp) processes {
+	return processes{
+		self: func() int { return ownerPID },
+		exists: func(pid int) (bool, error) {
+			if r, ok := pidLookup[pid]; ok {
+				return r.exists, r.existsErr
+			}
+			return false, nil
+		},
+		createTime: func(pid int) (int64, error) {
+			if r, ok := pidLookup[pid]; ok {
+				return r.createTime, r.createTimeErr
+			}
+			return 0, nil
+		},
 	}
-	pidCreateTime = func(pid int) (int64, error) {
-		if r, ok := pidLookup[pid]; ok {
-			return r.createTime, r.createTimeErr
-		}
-		return 0, nil
-	}
-	pollInterval = 10 * time.Millisecond
+}
 
-	return ownerIdentity{PID: ownerPID, CreateTime: ownerCreateTime}
+// openScripted is Open with a scripted process table and a short poll.
+func openScripted(procs processes, root string, maxLive int) (*Gate, error) {
+	g := newGate(root, maxLive)
+	g.procs = procs
+	g.pollEvery = 10 * time.Millisecond
+	if err := g.open(); err != nil {
+		return nil, err
+	}
+	return g, nil
 }
 
 // installSequentialTicketIDs installs deterministic sequential ticket IDs
 // and returns a function that returns how many IDs have been consumed.
-func installSequentialTicketIDs(t *testing.T, prefix string) func() int {
-	t.Helper()
-	orig := newTicketID
+func installSequentialTicketIDs(g *Gate, prefix string) func() int {
 	var mu sync.Mutex
 	n := 0
-	t.Cleanup(func() { newTicketID = orig })
-	newTicketID = func() (string, error) {
+	g.newTicketID = func() (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		n++
@@ -264,7 +256,7 @@ type testGateOpts struct {
 }
 
 // openGateForTest creates a gate with deterministic seams and opens it.
-func openGateForTest(t *testing.T, root string, maxLive int, opts ...func(*testGateOpts)) (*Gate, ownerIdentity) {
+func openGateForTest(t *testing.T, root string, maxLive int, opts ...func(*testGateOpts)) (*Gate, OwnerIdentity) {
 	t.Helper()
 	o := &testGateOpts{pid: 5000, createTime: 5000000, pidLookup: map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
@@ -272,8 +264,8 @@ func openGateForTest(t *testing.T, root string, maxLive int, opts ...func(*testG
 	for _, fn := range opts {
 		fn(o)
 	}
-	owner := restoreGateSeams(t, o.pid, o.createTime, o.pidLookup)
-	g, err := Open(root, maxLive)
+	owner := OwnerIdentity{PID: o.pid, CreateTime: o.createTime}
+	g, err := openScripted(scriptedProcesses(o.pid, o.pidLookup), root, maxLive)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -303,7 +295,7 @@ func withExtraPIDLookup(extra map[int]pidResp) func(*testGateOpts) {
 func TestQueueTicketConcurrentCancelWhileWaitIsQueued(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "CC-")
+	installSequentialTicketIDs(g, "CC-")
 
 	// Hold one lease under maxLive=1.
 	lease, err := enqueueAndWait(context.Background(), g, Request{RunID: "hold", WorkerID: 1})
@@ -406,7 +398,7 @@ func TestQueueTicketConcurrentCancelWhileWaitIsQueued(t *testing.T) {
 func TestQueueTicketExternalMissingNotCancelled(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "EM-")
+	installSequentialTicketIDs(g, "EM-")
 
 	// Prepare one ticket without calling Cancel.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -442,7 +434,7 @@ func TestQueueTicketExternalMissingNotCancelled(t *testing.T) {
 func TestQueueTicketCancelRetryAfterTransientCleanupFailure(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "CRT-")
+	installSequentialTicketIDs(g, "CRT-")
 
 	// Prepare one ticket and save exact valid state bytes.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -504,7 +496,7 @@ func TestQueueTicketCancelRetryAfterTransientCleanupFailure(t *testing.T) {
 func TestQueueTicketWaitCleanupFailureRecoverableThroughCancel(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "WCR-")
+	installSequentialTicketIDs(g, "WCR-")
 
 	// Prepare one ticket, preserve bytes.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -560,9 +552,6 @@ func TestQueueTicketWaitCleanupFailureRecoverableThroughCancel(t *testing.T) {
 }
 
 func TestGateOpenRejectsEmptyRoot(t *testing.T) {
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
-		5000: {exists: true, createTime: 5000000},
-	})
 	_, err := Open("", 1)
 	if err == nil {
 		t.Fatal("Open(\"\") = nil, want error")
@@ -570,9 +559,6 @@ func TestGateOpenRejectsEmptyRoot(t *testing.T) {
 }
 
 func TestGateOpenRejectsNonPositiveMaxLive(t *testing.T) {
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
-		5000: {exists: true, createTime: 5000000},
-	})
 	root := t.TempDir()
 	for _, max := range []int{0, -1, -100} {
 		_, err := Open(root, max)
@@ -583,12 +569,12 @@ func TestGateOpenRejectsNonPositiveMaxLive(t *testing.T) {
 }
 
 func TestGateOpenFailsClosedCorruptState(t *testing.T) {
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
 	root := t.TempDir()
 	writeRawState(t, root, `corrupt{json`)
-	_, err := Open(root, 1)
+	_, err := openScripted(procs, root, 1)
 	if err == nil {
 		t.Fatal("Open(corrupt) = nil, want error")
 	}
@@ -605,7 +591,7 @@ func TestGateOpenFailsClosedSymlinkedState(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping symlink test in short mode")
 	}
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
 	root := t.TempDir()
@@ -616,7 +602,7 @@ func TestGateOpenFailsClosedSymlinkedState(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(root, "state.json")); err != nil {
 		t.Fatalf("Symlink: %v", err)
 	}
-	_, err := Open(root, 1)
+	_, err := openScripted(procs, root, 1)
 	if err == nil {
 		t.Fatal("Open(symlink) = nil, want error")
 	}
@@ -708,12 +694,12 @@ func TestLoadStateRefusesPipeSwappedInBeforeOpen(t *testing.T) {
 		t.Skipf("cannot create a named pipe on %s: %v", "darwin||linux", err)
 	}
 
-	beforeStateOpen = func() {
+	file := newStateFile(root)
+	file.beforeOpen = func() {
 		if err := os.Rename(pipe, path); err != nil {
 			t.Errorf("plant the pipe over the state path: %v", err)
 		}
 	}
-	t.Cleanup(func() { beforeStateOpen = func() {} })
 
 	// The open of a planted writerless pipe cannot be interrupted, so
 	// the read runs in a goroutine and a deadline turns a blocked
@@ -724,7 +710,7 @@ func TestLoadStateRefusesPipeSwappedInBeforeOpen(t *testing.T) {
 	}
 	read := make(chan outcome, 1)
 	go func() {
-		st, err := loadState(root)
+		st, err := file.load()
 		read <- outcome{st, err}
 	}()
 	var got outcome
@@ -757,13 +743,13 @@ func TestLoadStateRefusesSwappedState(t *testing.T) {
 	if err := os.WriteFile(decoy, []byte(content), 0o600); err != nil {
 		t.Fatalf("write decoy: %v", err)
 	}
-	beforeStateOpen = func() {
+	file := newStateFile(root)
+	file.beforeOpen = func() {
 		if err := os.Rename(decoy, path); err != nil {
 			t.Errorf("swap the decoy over the state name: %v", err)
 		}
 	}
-	t.Cleanup(func() { beforeStateOpen = func() {} })
-	if _, err := loadState(root); err == nil || !strings.Contains(err.Error(), "state changed before reading") {
+	if _, err := file.load(); err == nil || !strings.Contains(err.Error(), "state changed before reading") {
 		t.Fatalf("loadState(swapped) = %v, want error containing %q", err, "state changed before reading")
 	}
 }
@@ -772,7 +758,7 @@ func TestLoadStateRefusesSwappedState(t *testing.T) {
 // at state.json returns an error — the gate stays fail-closed — instead
 // of blocking forever in the open of a writerless pipe.
 func TestGateOpenFailsClosedNamedPipeState(t *testing.T) {
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
 	root := t.TempDir()
@@ -786,7 +772,7 @@ func TestGateOpenFailsClosedNamedPipeState(t *testing.T) {
 	}
 	opened := make(chan outcome, 1)
 	go func() {
-		g, err := Open(root, 1)
+		g, err := openScripted(procs, root, 1)
 		opened <- outcome{g, err}
 	}()
 	var got outcome
@@ -804,11 +790,11 @@ func TestGateOpenFailsClosedNamedPipeState(t *testing.T) {
 }
 
 func TestGateOpenCapturesPositiveOwner(t *testing.T) {
-	restoreGateSeams(t, 7777, 7777000, map[int]pidResp{
+	procs := scriptedProcesses(7777, map[int]pidResp{
 		7777: {exists: true, createTime: 7777000},
 	})
 	root := t.TempDir()
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -823,7 +809,7 @@ func TestGateOpenCapturesPositiveOwner(t *testing.T) {
 func TestQueueTicketWaitAlreadyCancelled(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "QW-")
+	installSequentialTicketIDs(g, "QW-")
 
 	// Phase 1: Prepare creates a durably queued ticket.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -860,7 +846,7 @@ func TestQueueTicketWaitAlreadyCancelled(t *testing.T) {
 func TestGateAcquireAndRelease(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	nIDs := installSequentialTicketIDs(t, "T-")
+	nIDs := installSequentialTicketIDs(g, "T-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -988,7 +974,7 @@ func TestGateMaxLive1SecondAcquireQueued(t *testing.T) {
 func TestGateFIFOStrictOrdering(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "FO-")
+	installSequentialTicketIDs(g, "FO-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1198,7 +1184,7 @@ func TestGateCancelQueuedAcquire(t *testing.T) {
 func TestGateReapStaleAbsentPID(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 2)
-	installSequentialTicketIDs(t, "R-")
+	installSequentialTicketIDs(g, "R-")
 
 	stale := ticket{
 		ID: "stale-absent", Sequence: 1, RunID: "old-run",
@@ -1233,7 +1219,7 @@ func TestGateReapStaleAbsentPID(t *testing.T) {
 func TestGateReapStalePIDReuse(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 2)
-	installSequentialTicketIDs(t, "S-")
+	installSequentialTicketIDs(g, "S-")
 
 	stale := ticket{
 		ID: "stale-reused", Sequence: 1, RunID: "old-run",
@@ -1276,17 +1262,18 @@ func TestGateUncertainOwnerRemainsInState(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000:         {exists: true, createTime: 5000000},
 		uncertainPID: {exists: true, createTimeErr: errors.New("lookup failed")}, // uncertain
 	})
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 	_ = owner
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	installSequentialTicketIDs(t, "U-")
+	installSequentialTicketIDs(g, "U-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1337,17 +1324,18 @@ func TestGateUncertainLookupErrorNotReaped(t *testing.T) {
 	}
 
 	// Gate owner PID 5000.
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 		6000: {exists: true, createTimeErr: errors.New("perm denied")}, // uncertain
 	})
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 	_ = owner
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	installSequentialTicketIDs(t, "U-")
+	installSequentialTicketIDs(g, "U-")
 
 	if err := saveState(root, state{
 		SchemaVersion: 1, NextSequence: 2,
@@ -1399,17 +1387,18 @@ func TestGateUncertainInvalidCreateTimeNotReaped(t *testing.T) {
 		State: ticketQueued,
 	}
 
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 		6100: {exists: true, createTime: 0}, // invalid createTime → uncertain
 	})
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 	_ = owner
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	installSequentialTicketIDs(t, "U-")
+	installSequentialTicketIDs(g, "U-")
 
 	if err := saveState(root, state{
 		SchemaVersion: 1, NextSequence: 2,
@@ -1450,7 +1439,7 @@ func TestGateUncertainInvalidCreateTimeNotReaped(t *testing.T) {
 func TestGateCorruptStateDuringAcquire(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "X-")
+	installSequentialTicketIDs(g, "X-")
 
 	writeRawState(t, root, `{bad json`)
 
@@ -1470,7 +1459,7 @@ func TestGateCorruptStateDuringAcquire(t *testing.T) {
 func TestGateCorruptStateDuringRelease(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "Y-")
+	installSequentialTicketIDs(g, "Y-")
 
 	ctx := context.Background()
 	lease, err := enqueueAndWait(ctx, g, Request{RunID: "r1", WorkerID: 1})
@@ -1495,22 +1484,21 @@ func TestGateCorruptStateDuringRelease(t *testing.T) {
 
 func TestGateDuplicateTicketIDFails(t *testing.T) {
 	root := t.TempDir()
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
 
+	g, err := openScripted(procs, root, 2)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
 	// Force newTicketID to always return the same ID.
 	var mu sync.Mutex
-	newTicketID = func() (string, error) {
+	g.newTicketID = func() (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		return "dup-id", nil
-	}
-	pollInterval = 10 * time.Millisecond
-
-	g, err := Open(root, 2)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1538,11 +1526,9 @@ func TestGateDuplicateTicketIDFails(t *testing.T) {
 
 func TestGateSequenceExhaustion(t *testing.T) {
 	root := t.TempDir()
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	installSequentialTicketIDs(t, "E-")
-	pollInterval = 10 * time.Millisecond
 
 	if err := saveState(root, state{
 		SchemaVersion: 1, NextSequence: math.MaxInt,
@@ -1551,10 +1537,11 @@ func TestGateSequenceExhaustion(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	installSequentialTicketIDs(g, "E-")
 
 	_, err = prepareOne(g, Request{RunID: "r1", WorkerID: 1})
 	if err == nil {
@@ -1568,12 +1555,12 @@ func TestGateSequenceExhaustion(t *testing.T) {
 
 func TestGateOpenRejectsCorruptStateThenAcquireFailsClosed(t *testing.T) {
 	root := t.TempDir()
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
 	writeRawState(t, root, `not json`)
 
-	_, err := Open(root, 1)
+	_, err := openScripted(procs, root, 1)
 	if err == nil {
 		t.Fatal("Open(corrupt) = nil, want error")
 	}
@@ -1589,7 +1576,7 @@ func TestGateOpenRejectsCorruptStateThenAcquireFailsClosed(t *testing.T) {
 func TestGateAcquireThenCancelThenReleaseLiveLease(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "Z-")
+	installSequentialTicketIDs(g, "Z-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -1636,16 +1623,16 @@ func TestGateUncertainOwnerBlocksBothAcquires(t *testing.T) {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000:         {exists: true, createTime: 5000000},
 		uncertainPID: {exists: true, createTimeErr: errors.New("lookup failed")},
 	})
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	installSequentialTicketIDs(t, "U-")
+	installSequentialTicketIDs(g, "U-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1699,7 +1686,7 @@ func TestGateUncertainOwnerBlocksBothAcquires(t *testing.T) {
 func TestGateAcquireAndReleaseTwoLeases(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 2)
-	nIDs := installSequentialTicketIDs(t, "L-")
+	nIDs := installSequentialTicketIDs(g, "L-")
 
 	ctx := context.Background()
 	l1, err := enqueueAndWait(ctx, g, Request{RunID: "r1", WorkerID: 1})
@@ -1741,7 +1728,7 @@ func TestGateAcquireAndReleaseTwoLeases(t *testing.T) {
 func TestGateLeaseIdempotentThenRelease(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "I-")
+	installSequentialTicketIDs(g, "I-")
 
 	lease, err := enqueueAndWait(context.Background(), g, Request{RunID: "r1", WorkerID: 1})
 	if err != nil {
@@ -1761,12 +1748,8 @@ func TestGateLeaseIdempotentThenRelease(t *testing.T) {
 
 func TestGateReleaseRetryAfterTransientFailure(t *testing.T) {
 	root := t.TempDir()
-	restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
-		5000: {exists: true, createTime: 5000000},
-	})
-	installSequentialTicketIDs(t, "RR-")
-
 	g, _ := openGateForTest(t, root, 1)
+	installSequentialTicketIDs(g, "RR-")
 
 	// 1. Acquire one lease.
 	lease, err := enqueueAndWait(context.Background(), g, Request{RunID: "retry-run", WorkerID: 1})
@@ -1814,10 +1797,10 @@ func TestGateReleaseRetryAfterTransientFailure(t *testing.T) {
 
 func TestGateRemoveQueuedTicketExactCleanupAndStalePersistence(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	installSequentialTicketIDs(t, "RQ-")
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	// Preload: leased ticket (owner match), target queued ticket (owner match),
 	// stale unrelated ticket (different owner, absent PID).
@@ -1843,10 +1826,11 @@ func TestGateRemoveQueuedTicketExactCleanupAndStalePersistence(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 2)
+	g, err := openScripted(procs, root, 2)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	installSequentialTicketIDs(g, "RQ-")
 
 	// Call removeQueuedTicket for the target queued ticket.
 	if err := g.removeQueuedTicket("target-q"); err != nil {
@@ -1877,10 +1861,10 @@ func TestGateRemoveQueuedTicketExactCleanupAndStalePersistence(t *testing.T) {
 
 func TestGateCanceledTryGrant(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	installSequentialTicketIDs(t, "CG-")
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	// Preload: one matching-owner queued ticket eligible under maxLive=1.
 	if err := saveState(root, state{
@@ -1894,10 +1878,11 @@ func TestGateCanceledTryGrant(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 1)
+	g, err := openScripted(procs, root, 1)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	installSequentialTicketIDs(g, "CG-")
 
 	// Cancel context before calling tryGrant.
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1905,7 +1890,7 @@ func TestGateCanceledTryGrant(t *testing.T) {
 
 	// tryGrant with canceled context: must return nil Lease and
 	// errors.Is(err, context.Canceled).
-	lease, err := g.tryGrant(ctx, "q-ticket", g.owner)
+	lease, err := g.tryGrant(ctx, "q-ticket")
 	if lease != nil {
 		t.Fatal("tryGrant(canceled) returned non-nil lease")
 	}
@@ -1932,10 +1917,10 @@ func TestGateCanceledTryGrant(t *testing.T) {
 
 func TestGateOneGrantPerTransition(t *testing.T) {
 	root := t.TempDir()
-	owner := restoreGateSeams(t, 5000, 5000000, map[int]pidResp{
+	procs := scriptedProcesses(5000, map[int]pidResp{
 		5000: {exists: true, createTime: 5000000},
 	})
-	installSequentialTicketIDs(t, "OG-")
+	owner := OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
 	// Preload three matching-owner queued tickets in sequence, maxLive=3.
 	if err := saveState(root, state{
@@ -1952,16 +1937,17 @@ func TestGateOneGrantPerTransition(t *testing.T) {
 		t.Fatalf("saveState: %v", err)
 	}
 
-	g, err := Open(root, 3)
+	g, err := openScripted(procs, root, 3)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	installSequentialTicketIDs(g, "OG-")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	// One direct tryGrant call for the first ticket returns its Lease.
-	lease, err := g.tryGrant(ctx, "og-1", g.owner)
+	lease, err := g.tryGrant(ctx, "og-1")
 	if err != nil {
 		t.Fatalf("tryGrant(og-1): %v", err)
 	}
@@ -2010,7 +1996,7 @@ func TestGateOneGrantPerTransition(t *testing.T) {
 func TestQueueTicketSequentialPrepareAndCancel(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 3)
-	installSequentialTicketIDs(t, "SE-")
+	installSequentialTicketIDs(g, "SE-")
 
 	// Prepare three requests before any Wait; all are queued.
 	qt1, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -2073,7 +2059,7 @@ func TestQueueTicketSequentialPrepareAndCancel(t *testing.T) {
 func TestQueueTicketCancelIdempotent(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "CI-")
+	installSequentialTicketIDs(g, "CI-")
 
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
 	if err != nil {
@@ -2110,7 +2096,7 @@ func TestQueueTicketCancelIdempotent(t *testing.T) {
 func TestQueueTicketCancelAfterLeaseDoesNotRemoveRecord(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "CL-")
+	installSequentialTicketIDs(g, "CL-")
 
 	// Prepare and Wait to get a Lease.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -2145,7 +2131,7 @@ func TestQueueTicketCancelAfterLeaseDoesNotRemoveRecord(t *testing.T) {
 func TestQueueTicketSecondWaitRejected(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "SW-")
+	installSequentialTicketIDs(g, "SW-")
 
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
 	if err != nil {
@@ -2187,7 +2173,7 @@ func TestQueueTicketSecondWaitRejected(t *testing.T) {
 func TestQueueTicketWaitGrantNeverAllocatesSecondTicket(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 2)
-	installSequentialTicketIDs(t, "WG-")
+	installSequentialTicketIDs(g, "WG-")
 
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
 	if err != nil {
@@ -2220,7 +2206,7 @@ func TestQueueTicketWaitGrantNeverAllocatesSecondTicket(t *testing.T) {
 func TestPostGrantContextCancellationReleasesBeforeReturn(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "PG-")
+	installSequentialTicketIDs(g, "PG-")
 
 	// Prepare one ticket on an empty maxLive=1 gate.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})
@@ -2258,7 +2244,7 @@ func TestPostGrantContextCancellationReleasesBeforeReturn(t *testing.T) {
 func TestFailedPostGrantReleaseRetryableThroughCancel(t *testing.T) {
 	root := t.TempDir()
 	g, _ := openGateForTest(t, root, 1)
-	installSequentialTicketIDs(t, "FPGR-")
+	installSequentialTicketIDs(g, "FPGR-")
 
 	// Prepare one ticket.
 	qt, err := prepareOne(g, Request{RunID: "r1", WorkerID: 1})

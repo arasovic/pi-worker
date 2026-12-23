@@ -47,7 +47,7 @@ func removeRecord(root *os.Root, dir string, run runlog.Run, listed os.FileInfo)
 	if err != nil {
 		return "", fmt.Errorf("refusing to delete %q: cannot be examined: %v", path, err)
 	}
-	if run.Outcome == "unknown" && fresh(info) {
+	if run.Outcome == runlog.OutcomeUnknown && fresh(info) {
 		return sparedUnreadable, nil
 	}
 	if listed == nil || !os.SameFile(listed, info) || listed.Size() != info.Size() || !listed.ModTime().Equal(info.ModTime()) {

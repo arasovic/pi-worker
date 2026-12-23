@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
@@ -139,7 +140,7 @@ func TestRunBackgroundReturnsAcceptedAndTheRunFinishesAfterwards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if !final.Terminal || final.State != background.RunCompleted {
+	if !final.Terminal || final.State != snapshot.RunCompleted {
 		t.Fatalf("run after the command returned: terminal=%v state=%q", final.Terminal, final.State)
 	}
 	if len(final.Workers) != 1 || final.Workers[0].Result == nil || final.Workers[0].Result.Explanation != "background answer" {
@@ -167,8 +168,8 @@ func TestRunBackgroundJSONIsTheAcceptedSnapshot(t *testing.T) {
 	if !ok || runID == "" {
 		t.Fatalf("runId = %#v, want the accepted run's identity", document["runId"])
 	}
-	if state, _ := document["state"].(string); state != string(background.RunAccepted) {
-		t.Fatalf("state = %#v, want %q", document["state"], background.RunAccepted)
+	if state, _ := document["state"].(string); state != string(snapshot.RunAccepted) {
+		t.Fatalf("state = %#v, want %q", document["state"], snapshot.RunAccepted)
 	}
 	if terminal, _ := document["terminal"].(bool); terminal {
 		t.Fatal("terminal = true: the command must return while the run is still going")
@@ -249,8 +250,8 @@ func TestRunBackgroundPrintsThePreRunWarnings(t *testing.T) {
 	logDir := t.TempDir()
 	leftoverPath := filepath.Join(logDir, "20260830T100000Z-2.jsonl")
 	cli.env.recordsDir = func() (string, error) { return logDir, nil }
-	cli.env.leftovers = func(string) ([]runlog.Leftover, error) {
-		return []runlog.Leftover{{RunID: "20260830T100000Z-2", Path: leftoverPath, PIDs: []int{4111}}}, nil
+	cli.env.survivors = func(string) ([]runlog.RunSurvivors, error) {
+		return []runlog.RunSurvivors{{RunID: "20260830T100000Z-2", Path: leftoverPath, PIDs: []int{4111}}}, nil
 	}
 	cli.env.probeVersion = func(context.Context) (string, error) { return "", errors.New("pi unavailable") }
 	interruptedPath := writeRecordFile(t, logDir, "20260830T101500Z-1", deadPID, "")

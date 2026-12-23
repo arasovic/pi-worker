@@ -39,7 +39,7 @@ func TestControllerTaskWithoutMaterialPromptByteIdentical(t *testing.T) {
 	// reaches its worker with the prompt byte-identical to the task text.
 	const text = "Just this text, nothing else.\n"
 	worker := newScriptedWorker()
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks:     []Task{{Prompt: text, Model: "acme/m-1"}},
 		Workspace: "/workspace",
 	})
@@ -144,7 +144,7 @@ func TestControllerSeveralTasksEachWithOwnMaterial(t *testing.T) {
 		{Prompt: "task one", Model: "acme/m-1", Data: []DataFile{{Path: "/tmp/a.md", Content: []byte("aaa")}}},
 		{Prompt: "task two", Model: "acme/m-1", Data: []DataFile{{Path: "/tmp/b.md", Content: []byte("bbbb")}, {Path: "/tmp/c.md", Content: []byte("c")}}},
 	}
-	result, err := New(worker).Run(context.Background(), Request{
+	result, err := admittedRun(t, context.Background(), worker, Request{
 		Tasks:     tasks,
 		Workspace: "/workspace",
 	})
@@ -256,11 +256,11 @@ func TestControllerTokenVariesBetweenRuns(t *testing.T) {
 	}
 	req := Request{Tasks: []Task{task}, Workspace: "/workspace"}
 	first := newScriptedWorker()
-	if _, err := New(first).Run(context.Background(), req); err != nil {
+	if _, err := admittedRun(t, context.Background(), first, req); err != nil {
 		t.Fatalf("first run: %v", err)
 	}
 	second := newScriptedWorker()
-	if _, err := New(second).Run(context.Background(), req); err != nil {
+	if _, err := admittedRun(t, context.Background(), second, req); err != nil {
 		t.Fatalf("second run: %v", err)
 	}
 	firstPrompt := first.promptForWorker(1)

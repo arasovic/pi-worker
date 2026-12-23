@@ -222,17 +222,15 @@ func TestDescendantKillRejectsReusedPID(t *testing.T) {
 // when descendant inspection errors out, terminate must still kill the root
 // through its os.Process handle and must not panic.
 func TestTerminateKillsRootWhenInspectionFails(t *testing.T) {
-	original := inspectDescendantTargets
-	inspectDescendantTargets = func(descendantTarget) []descendantTarget {
-		// Inspection failure: degrade to the direct root kill alone.
-		return nil
-	}
-	t.Cleanup(func() { inspectDescendantTargets = original })
 
 	cmd := spawnHold(t)
 	cont, err := newChildContainment()
 	if err != nil {
 		t.Fatalf("new containment: %v", err)
+	}
+	cont.inspect = func(descendantTarget) []descendantTarget {
+		// Inspection failure: degrade to the direct root kill alone.
+		return nil
 	}
 	if err := cont.assign(cmd.Process); err != nil {
 		t.Fatalf("assign containment: %v", err)
@@ -249,20 +247,18 @@ func TestTerminateKillsRootWhenInspectionFails(t *testing.T) {
 // panic, must not kill anything it cannot verify, and the direct root kill
 // still lands.
 func TestTerminateIgnoresGarbageTargets(t *testing.T) {
-	original := inspectDescendantTargets
-	inspectDescendantTargets = func(descendantTarget) []descendantTarget {
-		return []descendantTarget{
-			{pid: 1, createTime: 1},       // init: never a descendant
-			{pid: -5, createTime: 1},      // invalid pid
-			{pid: 1 << 30, createTime: 1}, // almost certainly nonexistent
-		}
-	}
-	t.Cleanup(func() { inspectDescendantTargets = original })
 
 	cmd := spawnHold(t)
 	cont, err := newChildContainment()
 	if err != nil {
 		t.Fatalf("new containment: %v", err)
+	}
+	cont.inspect = func(descendantTarget) []descendantTarget {
+		return []descendantTarget{
+			{pid: 1, createTime: 1},       // init: never a descendant
+			{pid: -5, createTime: 1},      // invalid pid
+			{pid: 1 << 30, createTime: 1}, // almost certainly nonexistent
+		}
 	}
 	if err := cont.assign(cmd.Process); err != nil {
 		t.Fatalf("assign containment: %v", err)
@@ -301,16 +297,14 @@ func TestTerminateUsesReapedAwareProcessHandle(t *testing.T) {
 // inspection.
 func TestTerminateRefusesNonPositivePIDWithoutInspection(t *testing.T) {
 	called := false
-	original := inspectDescendantTargets
-	inspectDescendantTargets = func(descendantTarget) []descendantTarget {
-		called = true
-		return nil
-	}
-	t.Cleanup(func() { inspectDescendantTargets = original })
 
 	cont, err := newChildContainment()
 	if err != nil {
 		t.Fatalf("new containment: %v", err)
+	}
+	cont.inspect = func(descendantTarget) []descendantTarget {
+		called = true
+		return nil
 	}
 	for _, pid := range []int{-1, 0, 1} {
 		if err := cont.terminate(&os.Process{Pid: pid}); err == nil {

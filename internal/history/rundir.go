@@ -41,7 +41,7 @@ func removeRunDir(parent *os.Root, run runlog.Run, listed os.FileInfo) (spared, 
 	if !info.IsDir() {
 		return "", fmt.Errorf("refusing to delete %q: not a directory", run.Path)
 	}
-	if run.Outcome == "unknown" && fresh(info) {
+	if run.Outcome == runlog.OutcomeUnknown && fresh(info) {
 		return sparedUnreadable, nil
 	}
 	root, err := parent.OpenRoot(name)

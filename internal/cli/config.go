@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"time"
 
@@ -160,7 +159,7 @@ func (a *app) saveDefaultModel(ctx context.Context, path string, opts configOpti
 	if err := ctx.Err(); err != nil {
 		return a.reportCatalogError(ctx, err)
 	}
-	if !catalogContains(models, opts.model) {
+	if !pi.CatalogContains(models, opts.model) {
 		fmt.Fprintf(a.stderr, "pi-worker: model %q is not in the available catalog; no fallback attempted\n", opts.model)
 		return exitNotReady
 	}
@@ -169,11 +168,4 @@ func (a *app) saveDefaultModel(ctx context.Context, path string, opts configOpti
 	}
 	fmt.Fprintf(a.stdout, "default-model: %s\n", opts.model)
 	return exitOK
-}
-
-func catalogContains(models []pi.ModelProjection, selector string) bool {
-	provider, id, ok := pi.SplitModelSelector(selector)
-	return ok && slices.ContainsFunc(models, func(m pi.ModelProjection) bool {
-		return m.Provider == provider && m.ID == id
-	})
 }

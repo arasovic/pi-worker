@@ -907,8 +907,13 @@ func TestInspectPreservesMixedAffectedTargets(t *testing.T) {
 }
 
 func TestInspectMissingReceipt(t *testing.T) {
-	if _, err := Inspect(filepath.Join(t.TempDir(), "missing.json")); err == nil {
-		t.Fatal("Inspect(missing path) = nil, want error")
+	path := filepath.Join(t.TempDir(), "missing.json")
+	inspection, err := Inspect(path)
+	if err != nil {
+		t.Fatalf("Inspect(missing path) = %v", err)
+	}
+	if inspection.Status != StatusMissing || inspection.ReceiptPath != path || !equalStringSlice(inspection.Recovery, []string{SafeRecoveryCommand}) {
+		t.Fatalf("Inspect(missing path) = %+v", inspection)
 	}
 }
 

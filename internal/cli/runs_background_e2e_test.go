@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/background"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/contracts"
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
@@ -137,7 +138,7 @@ func TestRunsStatusOfARunInFlightAnswersImmediatelyAndReportsItGoing(t *testing.
 			t.Fatalf("stdout = %q, want a %s column", stdout, want)
 		}
 	}
-	if strings.Contains(stdout, string(background.RunCompleted)) {
+	if strings.Contains(stdout, string(snapshot.RunCompleted)) {
 		t.Fatalf("stdout = %q, want no finished state reported", stdout)
 	}
 
@@ -198,7 +199,7 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait: %v", err)
 	}
-	if !final.Terminal || final.State != background.RunCompleted {
+	if !final.Terminal || final.State != snapshot.RunCompleted {
 		t.Fatalf("run = state %q terminal=%v, want a completed run to report on", final.State, final.Terminal)
 	}
 
@@ -206,7 +207,7 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("runs status of a finished run = (%d, %q, %q), want exit 0 with empty stderr", code, stdout, stderr)
 	}
-	if !strings.Contains(stdout, string(background.RunCompleted)) || !strings.Contains(stdout, "outcome=completed") {
+	if !strings.Contains(stdout, string(snapshot.RunCompleted)) || !strings.Contains(stdout, "outcome=completed") {
 		t.Fatalf("stdout = %q, want the completed state and its outcome", stdout)
 	}
 	// What the worker answered is the point of the block for a run that is
@@ -232,8 +233,8 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 	if terminal, _ := document["terminal"].(bool); !terminal {
 		t.Fatal("terminal = false for a finished run")
 	}
-	if state, _ := document["state"].(string); state != string(background.RunCompleted) {
-		t.Fatalf("state = %#v, want %q", document["state"], background.RunCompleted)
+	if state, _ := document["state"].(string); state != string(snapshot.RunCompleted) {
+		t.Fatalf("state = %#v, want %q", document["state"], snapshot.RunCompleted)
 	}
 	result, ok := document["result"].(map[string]any)
 	if !ok {
@@ -261,7 +262,7 @@ func TestRunsStatusOfAFinishedRunReportsItsResult(t *testing.T) {
 // foregroundCodeOfFinishedRun is the exit code a finished run's result
 // produces in the foreground: the very mapping `pi-worker run` exits through,
 // applied to the result document the run wrote into its snapshot.
-func foregroundCodeOfFinishedRun(snap background.Snapshot) int {
+func foregroundCodeOfFinishedRun(snap snapshot.Snapshot) int {
 	if snap.Result == nil {
 		panic("a terminal snapshot always carries its run result")
 	}
@@ -296,14 +297,14 @@ func TestRunsCancelStaleSupervisorRefusesToSignal(t *testing.T) {
 	// launches, so the stale identity below must be planted only after that
 	// write: wait for the launch to be durably visible first.
 	deadline := time.Now().Add(10 * time.Second)
-	var snap background.Snapshot
+	var snap snapshot.Snapshot
 	for {
 		var err error
 		snap, err = manager.Status(runID)
 		if err != nil {
 			t.Fatalf("Status: %v", err)
 		}
-		if len(snap.Workers) == 1 && snap.Workers[0].State == background.WorkerRunning && snap.Workers[0].Process != nil {
+		if len(snap.Workers) == 1 && snap.Workers[0].State == snapshot.WorkerRunning && snap.Workers[0].Process != nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -312,7 +313,7 @@ func TestRunsCancelStaleSupervisorRefusesToSignal(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	snap.Supervisor.CreateTime++
-	store, err := background.NewStore(root)
+	store, err := snapshot.NewStore(root)
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -359,7 +360,7 @@ func TestRunsCancelLiveRunRequestsStopAndWaitSeesCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Wait after cancel: %v", err)
 	}
-	if !final.Terminal || final.State != background.RunCancelled {
+	if !final.Terminal || final.State != snapshot.RunCancelled {
 		t.Fatalf("final run = state %q terminal=%v, want cancelled terminal", final.State, final.Terminal)
 	}
 }
@@ -431,7 +432,7 @@ func TestRunsWaitTimeoutReportsLatestStateAndLeavesTheRunGoing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the run a wait ran out on did not finish on its own: %v", err)
 	}
-	if !final.Terminal || final.State != background.RunCompleted {
+	if !final.Terminal || final.State != snapshot.RunCompleted {
 		t.Fatalf("run after the wait ran out = state %q terminal=%v, want it to have finished by itself", final.State, final.Terminal)
 	}
 	if len(final.Workers) != 1 || final.Workers[0].Result == nil || final.Workers[0].Result.Explanation != "late answer" {

@@ -1,9 +1,23 @@
 package runlog
 
 import (
+	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/config"
 )
+
+// Dir returns the records directory, which holds one entry per run. It is in the
+// user directory because a workspace may be removed, and a record must outlive
+// every way a run can die.
+func Dir() (string, error) {
+	userDir, err := config.UserDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(userDir, "runs"), nil
+}
 
 // The entries of a run directory, <records directory>/<run id>/.
 const (
