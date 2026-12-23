@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Go using the language and toolchain versions declared in `go.mod` (Go 1.26 and toolchain Go 1.26.1).
+- Go using the language and toolchain versions declared in `go.mod` (Go 1.26 and toolchain Go 1.26.12).
 - Node.js >=22.20.0 and npm.
 - Pi 1.10.0 only when relevant to integration or dogfood testing.
 
