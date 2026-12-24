@@ -255,7 +255,7 @@ func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
 
 			report := measure(t, dir, test.claims, func() { test.work(t, dir) })
 
-			wantOmitted(t, report, reasonMeasurementFail)
+			wantOmitted(t, report, reasonMeasurementFail, `nested repository "nested" cannot be measured`)
 		})
 	}
 }

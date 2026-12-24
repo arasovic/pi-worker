@@ -240,12 +240,12 @@ func fileStampEqual(a, b fileStamp) bool {
 		(a.descendants == nil) == (b.descendants == nil) && slices.Equal(a.descendants, b.descendants)
 }
 
-// diffStamps returns the sorted paths that appear in one snapshot only or
+// movedPaths returns the sorted paths that appear in one snapshot only or
 // differ between the two.
-func diffStamps(before, after map[string]fileStamp) []string {
+func movedPaths[S any](before, after map[string]S, equal func(a, b S) bool) []string {
 	var moved []string
 	for path, was := range before {
-		if is, ok := after[path]; !ok || !fileStampEqual(was, is) {
+		if is, ok := after[path]; !ok || !equal(was, is) {
 			moved = append(moved, path)
 		}
 	}

@@ -1039,14 +1039,19 @@ two runs from distinct configuration files do not share a gate.
   guard failed for a transient reason, which the code cannot tell apart
   and the reason does not claim to — are all omitted with a stated
   reason, and human mode prints `changes: omitted: <reason>` for them.
+  A failed measurement also states its cause, as in `changes: omitted:
+  measurement failed: core.fileMode is false, so git may hide changes`,
+  and `--json` mode carries it as `changes.cause`.
   The manifest never vanishes from a real run: the CLI always
   configures the git inspector, so a workspace outside a git work tree
   reads `changes: omitted: work tree not confirmed` rather than
   nothing.
-- Which omitted reason a retry can clear differs: `measurement failed` and
-  the transient guard failure behind `work tree not confirmed` can clear on
-  a retry, `context already done` needs a re-run with a live context, and
-  `unborn head` cannot be changed by any retry.
+- Which omitted reason a retry can clear differs: `measurement failed` can
+  clear on a retry unless its cause is a standing one, such as a git setting,
+  a marked index entry, or a nested repository, which someone has to change
+  first. The transient guard failure behind `work tree not confirmed` can
+  clear on a retry, `context already done` needs a re-run with a live
+  context, and `unborn head` cannot be changed by any retry.
 
 ### Exactly one input mechanism
 

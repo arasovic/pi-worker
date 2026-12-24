@@ -39,12 +39,12 @@ func TestFileStampEqual(t *testing.T) {
 	}
 }
 
-func TestDiffStamps(t *testing.T) {
+func TestMovedPaths(t *testing.T) {
 	t.Parallel()
 	one, two := fileStamp{size: 1}, fileStamp{size: 2}
-	got := diffStamps(
+	got := movedPaths(
 		map[string]fileStamp{"z": one, "changed": one, "same": one},
-		map[string]fileStamp{"changed": two, "same": one, "a": one})
+		map[string]fileStamp{"changed": two, "same": one, "a": one}, fileStampEqual)
 	if want := []string{"a", "changed", "z"}; !slices.Equal(got, want) {
 		t.Errorf("moved = %v, want %v", got, want)
 	}
@@ -80,5 +80,27 @@ func TestStampTellsASymlinkFromItsTargetText(t *testing.T) {
 	}
 	if same, err := stampMatches(dir, "link", stamp); err != nil || same {
 		t.Errorf("file in place of the symlink: same = %v, %v, want false", same, err)
+	}
+}
+
+// The manifest names files relative to the repository root, so errors do too.
+func TestFileErrorsNameTheRepositoryPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, dir, "sub/file.txt", "text")
+	info, err := lstat(dir, "sub/file.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, statErr := lstat(dir, "sub/file.txt/below")
+	remove(t, dir, "sub/file.txt")
+	_, _, openErr := hashPathContent(dir, "sub/file.txt", info)
+	for want, err := range map[string]error{
+		"lstat sub/file.txt/below: not a directory":    statErr,
+		"open sub/file.txt: no such file or directory": openErr,
+	} {
+		if err == nil || err.Error() != want {
+			t.Errorf("error = %v, want %q", err, want)
+		}
 	}
 }

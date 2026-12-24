@@ -92,7 +92,11 @@ func gitValue(value string) string {
 // its counts include that earlier work.
 func printChanges(changes *gitchange.Changes, stdout io.Writer) {
 	if changes.Omitted != "" {
-		fmt.Fprintf(stdout, "changes: omitted: %s\n", changes.Omitted)
+		reason := changes.Omitted
+		if changes.Cause != "" {
+			reason += ": " + changes.Cause
+		}
+		fmt.Fprintf(stdout, "changes: omitted: %s\n", reason)
 		return
 	}
 	added, deleted, dirtyBefore, noFinalNewline := 0, 0, 0, 0

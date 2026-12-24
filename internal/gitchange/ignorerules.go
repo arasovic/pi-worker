@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,25 +48,29 @@ func snapshotIgnoreRules(ctx context.Context, root string) (ignoreRules, error) 
 	return rules, err
 }
 
-// drifted looks at the files chosen before the run, so a changed
+// changed names the first input that is not what it was before the run, or
+// returns "". It looks at the files chosen before the run, so a changed
 // configuration cannot point it elsewhere.
-func (r ignoreRules) drifted(ctx context.Context, root string) (bool, error) {
-	exclude, err := statMetadata(r.excludePath)
-	if err != nil || !exclude.equal(r.exclude) {
-		return true, err
+func (r ignoreRules) changed(ctx context.Context, root string) (string, error) {
+	if exclude, err := statMetadata(r.excludePath); err != nil || !exclude.equal(r.exclude) {
+		return "info/exclude", err
 	}
-	excludesFile, err := gitConfigValue(ctx, root, "core.excludesFile")
-	if err != nil || excludesFile != r.excludesFile {
-		return true, err
+	if value, err := gitConfigValue(ctx, root, "core.excludesFile"); err != nil || value != r.excludesFile {
+		return "core.excludesFile", err
 	}
 	if r.excludesFilePath != "" {
-		excludes, err := statMetadata(r.excludesFilePath)
-		if err != nil || !excludes.equal(r.excludes) {
-			return true, err
+		if excludes, err := statMetadata(r.excludesFilePath); err != nil || !excludes.equal(r.excludes) {
+			return strconv.Quote(r.excludesFilePath), err
 		}
 	}
 	tree, err := snapshotTreeRules(ctx, root)
-	return err != nil || !maps.Equal(tree, r.tree), err
+	if err != nil {
+		return "", err
+	}
+	if moved := movedPaths(r.tree, tree, func(a, b ruleStamp) bool { return a == b }); len(moved) > 0 {
+		return strconv.Quote(moved[0]), nil
+	}
+	return "", nil
 }
 
 // metadataStamp identifies a file outside the work tree without reading it.

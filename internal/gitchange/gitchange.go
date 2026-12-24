@@ -8,6 +8,7 @@ package gitchange
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -26,7 +27,8 @@ const stateBudget = 5 * time.Second
 // behind while other tasks could still be working.
 type Baseline struct {
 	dir   string
-	tasks []taskClaim // in task order, nil when the run declared no writes
+	limit time.Duration // for each pass, see limited
+	tasks []taskClaim   // in task order, nil when the run declared no writes
 
 	before      *State // nil when no work tree was confirmed
 	err         error  // why the capture could not finish
@@ -60,14 +62,14 @@ func Capture(ctx context.Context, dir string, claims [][]string) *Baseline {
 }
 
 func capture(ctx context.Context, dir string, claims [][]string, limit time.Duration) *Baseline {
-	b := &Baseline{dir: dir, workspace: dir}
+	b := &Baseline{dir: dir, limit: limit, workspace: dir}
 	if claims != nil {
 		b.tasks = make([]taskClaim, len(claims))
 		for i, paths := range claims {
 			b.tasks[i].paths = paths
 		}
 	}
-	limited, cancel := context.WithTimeout(ctx, limit)
+	limited, cancel := b.limited(ctx)
 	defer cancel()
 	b.before, b.err = Inspect(limited, dir)
 	// Read now. Later, a context that died during the run looks the same.
@@ -76,6 +78,12 @@ func capture(ctx context.Context, dir string, claims [][]string, limit time.Dura
 		b.err = b.captureFiles(limited)
 	}
 	return b
+}
+
+// limited bounds one pass over the workspace. The git command that the limit
+// cuts off reports the cause given here.
+func (b *Baseline) limited(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, b.limit, fmt.Errorf("measuring took longer than %v", b.limit))
 }
 
 // captureFiles records what the manifest pass needs and a worker could change.
@@ -141,7 +149,7 @@ func (b *Baseline) strays() (paths []string, err error) {
 		}
 		// A task that never started has no settled stamps, so every dirty
 		// path it claimed counts as moved.
-		paths = append(paths, diffStamps(task.settled, b.claimedBy(i, stamps))...)
+		paths = append(paths, movedPaths(task.settled, b.claimedBy(i, stamps), fileStampEqual)...)
 	}
 	return paths, err
 }
@@ -161,7 +169,7 @@ func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]f
 // stampNow stamps the dirty paths under its own limit, because a cancelled run
 // still has to be measured.
 func (b *Baseline) stampNow() (map[string]fileStamp, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	ctx, cancel := b.limited(context.Background())
 	defer cancel()
 	return snapshotDirtyStamps(ctx, b.dir, b.before.Head)
 }
@@ -171,8 +179,10 @@ func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 // timed out still has to be measured.
 func (b *Baseline) Report() Report {
 	strays, err := b.strays()
-	report := Report{Git: b.stateChange(), Changes: OmittedMeasurementFailed()}
-	if err == nil {
+	report := Report{Git: b.stateChange()}
+	if err != nil {
+		report.Changes = OmittedMeasurementFailed(err)
+	} else {
 		report.Changes = b.changes()
 	}
 	if b.tasks != nil {
@@ -203,14 +213,19 @@ func (b *Baseline) stateChange() *StateChange {
 func (b *Baseline) changes() *Changes {
 	switch {
 	case b.err != nil:
-		return OmittedMeasurementFailed()
-	case b.before != nil:
-		ctx, cancel := context.WithTimeout(context.Background(), budget)
-		defer cancel()
-		return measureChanges(ctx, b.dir, b.before, b.dirty, b.trust)
-	case b.startedDone:
+		return OmittedMeasurementFailed(b.err)
+	case b.before == nil && b.startedDone:
 		return &Changes{Omitted: reasonContextDone}
-	default:
+	case b.before == nil:
 		return &Changes{Omitted: reasonWorkTreeUnconfirmed}
+	case b.before.Head == "":
+		return &Changes{Omitted: reasonUnbornHead}
 	}
+	ctx, cancel := b.limited(context.Background())
+	defer cancel()
+	changes, err := measureChanges(ctx, b.dir, b.before.Head, b.dirty, b.trust)
+	if err != nil {
+		return OmittedMeasurementFailed(err)
+	}
+	return changes
 }

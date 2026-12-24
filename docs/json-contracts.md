@@ -642,7 +642,8 @@ the git inspector, and with one configured the field always carries a
 value, a measurement or an omission reason. A run that ended without a
 controller result — the failed terminal snapshot, `outcome`
 `internal-error` — carries `omitted: "measurement failed"`, the same
-reason a failed measurement reports. Only a controller built without the
+reason a failed measurement reports, and the error of the run as its
+`cause`. Only a controller built without the
 git inspector omits the field entirely. Unlike `git` it is not gated by a
 state change: a run that only left modified
 files behind still carries it, because those files are what it names. It
@@ -653,6 +654,14 @@ both:
   `unborn head`, `context already done`, `measurement failed`, or
   `work tree not confirmed`. `files`, `totalFiles`, and `truncated` carry
   no meaning when it is present
+- `cause`: present only with `omitted: "measurement failed"`. It names what
+  stopped the measurement, for example
+  `core.fileMode is false, so git may hide changes`,
+  `".gitignore" changed during the run, so git may hide changes`,
+  `nested repository "app" cannot be measured`, or a git command with its
+  error. It is free text for whoever fixes the cause. Its wording can change
+  in any release, so do not match on it. The field is additive and optional,
+  so `schemaVersion` stays `1`. A result stored by an older version lacks it
 - `totalFiles`: always present; the true number of changed paths, before the
   entry cap. A measured run that changed nothing carries `0` rather than
   omitting the field
@@ -703,7 +712,8 @@ does not say which cause it is, because the code does not know. It is
 distinct from `measurement failed`, which covers the other failure
 positions: a guard that passed and a later command that failed, a git
 trust state that was already unsafe when the run started, and a trust
-input that changed while the run was in flight. The trust paragraph
+input that changed while the run was in flight. `cause` says which one it
+was. The trust paragraph
 below names each input and why an unsafe or moved one makes the
 manifest unavailable rather than clean.
 

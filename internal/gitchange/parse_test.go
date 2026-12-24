@@ -32,14 +32,15 @@ func TestParseNumstat(t *testing.T) {
 
 func TestParseIndexMarkers(t *testing.T) {
 	t.Parallel()
-	for out, unsafe := range map[string]bool{
-		"H a\x00M b\x00": false,
-		"H a\x00S b\x00": true,
-		"h a\x00":        true,
-		"z a\x00":        true,
+	for out, want := range map[string]string{
+		"H a\x00M b\x00":          "",
+		"H a\x00S b c\x00S d\x00": `"b c" is marked skip-worktree`,
+		"s a\x00":                 `"a" is marked skip-worktree`,
+		"h a\x00":                 `"a" is marked assume-unchanged`,
+		"z a\x00":                 `"a" is marked assume-unchanged`,
 	} {
-		if got, err := parseIndexMarkers(out); err != nil || got != unsafe {
-			t.Errorf("markers %q = %v, %v, want %v", out, got, err, unsafe)
+		if got, err := parseIndexMarkers(out); err != nil || got != want {
+			t.Errorf("markers %q = %q, %v, want %q", out, got, err, want)
 		}
 	}
 	for _, out := range []string{"H\x00", "H \x00", "Hxa\x00"} {

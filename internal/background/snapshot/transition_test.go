@@ -125,8 +125,8 @@ func TestAbandonedKeepsTheResultContract(t *testing.T) {
 			if result.Worktree == nil || *result.Worktree != want {
 				t.Errorf("result.worktree = %+v, want %+v", result.Worktree, want)
 			}
-			if result.Changes == nil || result.Changes.Omitted != "measurement failed" {
-				t.Errorf("result.changes = %+v, want omitted", result.Changes)
+			if result.Changes == nil || result.Changes.Omitted != "measurement failed" || result.Changes.Cause != "controller vanished" {
+				t.Errorf("result.changes = %+v, want omitted by the cause", result.Changes)
 			}
 			if (result.Writes != nil) != declared || declared && result.Writes.Skipped != "change manifest unavailable" {
 				t.Errorf("result.writes = %+v, want present and skipped = %v", result.Writes, declared)

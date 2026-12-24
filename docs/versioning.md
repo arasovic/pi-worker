@@ -30,9 +30,9 @@ These can change in any release:
 
 - Human-readable output: tables, stderr lines, and their wording. Machine
   consumers read `--json`.
-- The wording of free-text JSON fields such as `error`, `warning`, and
-  `explanation`. Their presence and meaning are covered; the sentence is
-  not.
+- The wording of free-text JSON fields such as `error`, `warning`,
+  `cause`, and `explanation`. Their presence and meaning are covered; the
+  sentence is not.
 - `--debug` lines.
 - The files in the state directory, such as `runs/<id>/` and what is in
   it. Read runs through the `runs` commands. The `transcript` path in a

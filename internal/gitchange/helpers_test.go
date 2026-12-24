@@ -171,11 +171,15 @@ func fileLines(changes *Changes) []string {
 }
 
 // wantOmitted checks that nothing is claimed about the changes, and that a run
-// with declarations gets no verdict either.
-func wantOmitted(t testing.TB, report Report, reason string) {
+// with declarations gets no verdict either. cause is a part of the stated
+// cause, and empty when there must be none.
+func wantOmitted(t testing.TB, report Report, reason, cause string) {
 	t.Helper()
-	if want := (&Changes{Omitted: reason}); !reflect.DeepEqual(report.Changes, want) {
+	if want := (&Changes{Omitted: reason, Cause: report.Changes.Cause}); !reflect.DeepEqual(report.Changes, want) {
 		t.Errorf("changes = %+v, want only the reason %q", *report.Changes, reason)
+	}
+	if got := report.Changes.Cause; !strings.Contains(got, cause) || (got == "") != (cause == "") {
+		t.Errorf("cause = %q, want %q", got, cause)
 	}
 	if report.Writes != nil && !reflect.DeepEqual(report.Writes, SkippedManifestUnavailable()) {
 		t.Errorf("writes = %+v, want a skipped check", *report.Writes)

@@ -93,17 +93,20 @@ func parseNumstatRecord(record string) (FileChange, error) {
 	return f, nil
 }
 
-// parseIndexMarkers reports whether git ls-files -v -z marks any entry as
-// skip-worktree (S) or assume-unchanged (a lower case letter). git may then
-// skip comparing that file.
-func parseIndexMarkers(out string) (bool, error) {
+// parseIndexMarkers names the first entry that git ls-files -v -z marks as
+// skip-worktree (S) or assume-unchanged (a lower case letter), or returns "".
+// git may then skip comparing that file.
+func parseIndexMarkers(out string) (string, error) {
 	for _, record := range nulSplit(out) {
 		if len(record) < 3 || record[1] != ' ' {
-			return false, fmt.Errorf("malformed ls-files record %q", record)
+			return "", fmt.Errorf("malformed ls-files record %q", record)
 		}
-		if record[0] == 'S' || (record[0] >= 'a' && record[0] <= 'z') {
-			return true, nil
+		switch tag, path := record[0], record[2:]; {
+		case tag == 'S', tag == 's':
+			return fmt.Sprintf("%q is marked skip-worktree", path), nil
+		case 'a' <= tag && tag <= 'z':
+			return fmt.Sprintf("%q is marked assume-unchanged", path), nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
