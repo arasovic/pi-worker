@@ -30,7 +30,7 @@ func pidsPrintedBy(t *testing.T, name string, args ...string) []int {
 	t.Helper()
 	out, err := exec.Command(name, args...).Output()
 	var exitErr *exec.ExitError
-	if err != nil && !(errors.As(err, &exitErr) && len(out) == 0) {
+	if err != nil && (!errors.As(err, &exitErr) || len(out) != 0) {
 		t.Fatalf("%s %v: %v", name, args, err)
 	}
 	var pids []int
@@ -42,6 +42,18 @@ func pidsPrintedBy(t *testing.T, name string, args ...string) []int {
 		pids = append(pids, pid)
 	}
 	return pids
+}
+
+// requireLockHolders fails unless exactly the processes want have the file at
+// path open. It checks nothing on a machine without lsof.
+func requireLockHolders(t *testing.T, path string, want ...int) {
+	t.Helper()
+	if _, err := exec.LookPath("lsof"); err != nil {
+		return
+	}
+	if got := pidsPrintedBy(t, "lsof", "-t", "--", path); !slices.Equal(got, want) {
+		t.Fatalf("%s held open by %v, want %v", path, got, want)
+	}
 }
 
 // inFlightWorker starts a `run` whose worker holds its answer, and returns it
@@ -235,17 +247,8 @@ func TestRunsCommandsOnADeadSupervisor(t *testing.T) {
 	lockPath := filepath.Join(runDir, runlog.OwnerLockName)
 	requireExist(t, true, lockPath, filepath.Join(runDir, "record.jsonl"), filepath.Join(runDir, "snapshot.json"))
 	requireExist(t, false, legacy)
-	_, lsofMissing := exec.LookPath("lsof")
-	lockHolders := func(want ...int) {
-		t.Helper()
-		if lsofMissing == nil {
-			if got := pidsPrintedBy(t, "lsof", "-t", "--", lockPath); !slices.Equal(got, want) {
-				t.Fatalf("owner lock held open by %v, want %v", got, want)
-			}
-		}
-	}
 	// No worker host inherits the lock.
-	lockHolders(supervisor)
+	requireLockHolders(t, lockPath, supervisor)
 
 	if err := syscall.Kill(supervisor, syscall.SIGKILL); err != nil {
 		t.Fatalf("kill supervisor %d: %v", supervisor, err)
@@ -256,6 +259,9 @@ func TestRunsCommandsOnADeadSupervisor(t *testing.T) {
 		return "pi-worker: runs " + command + " " + runID + ": supervisor is no longer there; the run was interrupted and will not finish\n"
 	}
 	code, stdout, stderr = cli.run(t, []string{"runs", "list", "--json"}, "")
+	if code != 0 || stderr != "" {
+		t.Fatalf("runs list = (%d, %q, %q)", code, stdout, stderr)
+	}
 	requireContains(t, stdout, `"runId":"`+runID+`"`, `"outcome":"interrupted"`, `"path":"`+runDir+`"`)
 	for _, command := range []string{"status", "wait"} {
 		started := time.Now()
@@ -269,7 +275,7 @@ func TestRunsCommandsOnADeadSupervisor(t *testing.T) {
 		t.Fatalf("runs cancel = (%d, %q, %q)", code, stdout, stderr)
 	}
 	waitUntil(t, 10*time.Second, "the orphaned worker gone", func() bool { return !processAlive(worker.PID, worker.CreateTime) })
-	lockHolders()
+	requireLockHolders(t, lockPath)
 
 	setFakePiScript(t, happyScript("second run"))
 	code, stdout, stderr = cli.run(t, []string{"run", "--background", "--model", "acme/m-1", "--task", "go"}, "")
