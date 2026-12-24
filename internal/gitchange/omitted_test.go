@@ -114,8 +114,9 @@ func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 	}{
 		{"state at capture", "stash list", 1, "2"},
 		{"trust at capture", "config --get core.excludesFile", 1, "2"},
-		{"stamp after a task", "diff --name-only", 1, "2"},
-		{"stamp at the end", "diff --name-only", 3, "2"},
+		{"stamp at capture", "diff --name-only", 1, "2"},
+		{"stamp after a task", "diff --name-only --no-renames --diff-filter=A", 2, "2"},
+		{"stamp at the end", "diff --name-only", 7, "2"},
 		{"listing at the end", "ls-tree", 1, "2"},
 		{"new file at the end", "diff --numstat --no-index", 1, "1"},
 	} {

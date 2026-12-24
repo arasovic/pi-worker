@@ -19,10 +19,8 @@ type listing struct {
 	untrackedDirs map[string]bool // the untracked entries git listed as directories
 }
 
-// listWorkspace ignores submodules, whose content belongs to another
-// repository. Renames are not detected, so every path is literal.
 func listWorkspace(ctx context.Context, root, base string) (listing, error) {
-	out, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-renames", "--ignore-submodules=all", "-z", base, "--")
+	out, err := diffBase(ctx, root, base, "--numstat")
 	if err != nil {
 		return listing{}, err
 	}
@@ -39,6 +37,20 @@ func listWorkspace(ctx context.Context, root, base string) (listing, error) {
 	}
 	found.untracked, found.untrackedDirs, err = listUntracked(ctx, root)
 	return found, err
+}
+
+// diffBase lists the tracked paths that differ from the commit base, in the
+// given format. Renames are not detected, so every path is literal. The content
+// of a submodule belongs to another repository, so submodules are ignored. One
+// that was added since base is still a new path of this repository, which is
+// why git is asked for the added paths separately.
+func diffBase(ctx context.Context, root, base, format string) (string, error) {
+	changed, err := gitexec.Run(ctx, root, "diff", format, "--no-renames", "--diff-filter=a", "--ignore-submodules=all", "-z", base, "--")
+	if err != nil {
+		return "", err
+	}
+	added, err := gitexec.Run(ctx, root, "diff", format, "--no-renames", "--diff-filter=A", "--ignore-submodules=dirty", "-z", base, "--")
+	return changed + added, err
 }
 
 // listUntracked returns the untracked paths that are not ignored. git marks a

@@ -88,6 +88,7 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	git(t, dir, "mv", "a.txt", "b.txt")
 
 	report := measure(t, dir, [][]string{{"declared.txt"}}, func() {
+		git(t, filepath.Join(dir, "sub"), "commit", "-q", "-a", "-m", "in the submodule")
 		write(t, dir, "more.txt", "alpha\nbeta\n")
 		write(t, dir, "reverted.txt", "one\n")
 		rewrite(t, dir, "restored.txt", "dirty\n")
@@ -205,6 +206,12 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 		{name: "empty directory becomes a repository",
 			work: func(t *testing.T, dir string) { copyRepo(t, filepath.Join(dir, "replaced")) },
 			want: []string{"deleted replaced +1 -1 dirtyBefore"}},
+		{name: "empty directory becomes the file again",
+			work: func(t *testing.T, dir string) {
+				remove(t, dir, "replaced")
+				write(t, dir, "replaced", "tracked\n")
+			},
+			want: []string{"modified replaced +0 -0 dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -226,8 +233,8 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 	}
 }
 
-// git lists a nested repository as one entry, so what changed inside it cannot
-// be known. A partial manifest would read as complete.
+// git lists an untracked repository as one entry, so what changed inside it
+// cannot be known. A partial manifest would read as complete.
 func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
 	t.Parallel()
 	create := func(t *testing.T, dir string) {
@@ -260,31 +267,61 @@ func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
 	}
 }
 
-// Where the index already has the path, git looks inside and it is measured.
-func TestNestedRepositoryOverTrackedPaths(t *testing.T) {
+// git looks into a repository where the index has paths in it, and tracks one
+// that was added as a single entry. Either way it is measured.
+func TestNestedRepositoryInTheIndex(t *testing.T) {
 	t.Parallel()
+	type step = func(t *testing.T, dir string)
+	commit := func(paths ...string) step {
+		return func(t *testing.T, dir string) {
+			for _, path := range paths {
+				write(t, dir, path, "tracked\n")
+			}
+			commitAll(t, dir)
+		}
+	}
+	nest := func(t *testing.T, dir string) {
+		remove(t, dir, "nested")
+		copyRepo(t, filepath.Join(dir, "nested"))
+	}
+	add := func(t *testing.T, dir string) {
+		nest(t, dir)
+		git(t, dir, "add", "nested")
+	}
 	for _, test := range []struct {
-		name    string
-		tracked []string
-		nested  string
-		want    []string
+		name   string
+		before step
+		work   step
+		want   []string
 	}{
-		{name: "directory", tracked: []string{"dir/a.txt", "dir/b.txt"}, nested: "dir",
-			want: []string{"deleted dir/a.txt +0 -1", "deleted dir/b.txt +0 -1", "added dir/file.txt +1 -0"}},
-		{name: "file", tracked: []string{"x"}, nested: "x", want: []string{"deleted x +1 -1"}},
+		{name: "over a tracked directory", before: commit("nested/a.txt", "nested/b.txt"), work: nest,
+			want: []string{"deleted nested/a.txt +0 -1", "deleted nested/b.txt +0 -1", "added nested/file.txt +1 -0"}},
+		{name: "over a tracked file", before: commit("nested"), work: nest, want: []string{"deleted nested +1 -1"}},
+		{name: "added", work: add, want: []string{"added nested +0 -0 dir"}},
+		{name: "added and replaced by a file", want: []string{"added nested +1 -0"},
+			work: func(t *testing.T, dir string) {
+				add(t, dir)
+				remove(t, dir, "nested")
+				write(t, dir, "nested", "a file\n")
+			}},
+		{name: "added before the run, where git status hides it", work: func(*testing.T, string) {},
+			before: func(t *testing.T, dir string) {
+				nest(t, dir)
+				git(t, dir, "add", "-N", "nested")
+				git(t, dir, "config", "diff.ignoreSubmodules", "all")
+			}},
+		{name: "added before the run and removed by it", before: add,
+			work: func(t *testing.T, dir string) { remove(t, dir, "nested") },
+			want: []string{"deleted nested +0 -0 dir dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			dir := newRepo(t)
-			for _, path := range test.tracked {
-				write(t, dir, path, "tracked\n")
+			if test.before != nil {
+				test.before(t, dir)
 			}
-			commitAll(t, dir)
 
-			report := measure(t, dir, [][]string{{test.nested}}, func() {
-				remove(t, dir, test.nested)
-				copyRepo(t, filepath.Join(dir, test.nested))
-			})
+			report := measure(t, dir, [][]string{{"nested"}}, func() { test.work(t, dir) })
 
 			wantFiles(t, report.Changes, test.want...)
 			wantUndeclared(t, report)

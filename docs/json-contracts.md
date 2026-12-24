@@ -679,14 +679,15 @@ Each entry in `files` carries:
   binary file
 - `binary`: present and `true` only when git reported the file as binary
 - `directory`: present and `true` only when the changed path is itself
-  a directory. This field is retained for schema compatibility; the
-  current controller does not emit a `directory: true` entry for a
-  collapsed untracked nested repository (see `omitted: "measurement
-  failed"` below). `added` and `deleted` carry no meaning on a
-  directory entry and are both `0`; `binary` carries no meaning and is
-  absent; `noFinalNewline` never accompanies the entry. `path` is the
-  canonical repository-root-relative path, so the same path can never appear
-  twice under two spellings. The field is additive and optional, so
+  a directory. That is a repository that was added to git after the
+  commit the run started from. git tracks it as one entry, so the files
+  in it are not listed. A collapsed untracked nested repository has no
+  entry (see `omitted: "measurement failed"` below). `added` and
+  `deleted` carry no meaning on a directory entry and are both `0`;
+  `binary` carries no meaning and is absent; `noFinalNewline` never
+  accompanies the entry. `path` is the canonical
+  repository-root-relative path, so the same path can never appear twice
+  under two spellings. The field is additive and optional, so
   `schemaVersion` stays 1.
 - `dirtyBefore`: present and `true` only when the path was already dirty
   before the run started; the line counts are measured against the last
@@ -827,13 +828,15 @@ and the write check when it is untracked — it cannot appear in `files`, it
 does not count toward `totalFiles` or `undeclaredCount`, and a run that
 wrote only ignored untracked paths reports a clean write verdict. A tracked
 path is measured, and therefore checked, whether or not a rule matches it.
-Submodules are one exclusion: every path-computing diff ignores them,
-so a dirty submodule is never a changed path and can never be reported
-as an undeclared write — the manifest measures this workspace's files,
-and a submodule's contents are another repository's business. Registered
-submodules are not this case; they are identified as gitlinks and excluded
-by their nature. An untracked nested repository presents differently:
-when outer Git reports it as a single untracked path ending in `/` and
+The submodules of the commit the run started from are one exclusion: every
+path-computing diff ignores them, so a dirty submodule is never a changed
+path and can never be reported as an undeclared write — the manifest
+measures this workspace's files, and a submodule's contents are another
+repository's business. A repository that the run adds to git, with
+`git submodule add` or with `git add` on a nested repository, is a changed
+path. It is one `added` entry with `directory: true`, and its path must be
+declared. An untracked nested repository presents differently: when outer
+Git reports it as a single untracked path ending in `/` and
 that path carries a `.git` marker, Pi Worker detects the marker through
 a root-relative filesystem inspection using non-following metadata;
 it does not recurse into the nested repository, enter its directory, or
