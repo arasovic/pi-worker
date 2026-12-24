@@ -239,6 +239,7 @@ test("CI keeps read-only reproducible source and snapshot gates", () => {
   }
   assert.match(ciWorkflow, /npm ci --ignore-scripts/);
   assert.match(ciWorkflow, /npm run verify/);
+  assert.equal(ciWorkflow.match(/^ +run: npm run lint$/gm)?.length, 2, "Linux and macOS both check the code rules");
   const packedInstall = ciWorkflow.match(/HOME="\$tmp\/home" npm install -g[^\n]*/);
   assert.ok(packedInstall, "CI installs the packed package with install scripts enabled");
   assert.match(packedInstall[0], /--foreground-scripts/);
@@ -336,6 +337,7 @@ test("trusted release workflow publishes tagged staged artifacts through OIDC", 
   assert.match(workflow, /^  publish:\n    needs: ci$/m);
   assert.match(ciWorkflow, /^  workflow_call:$/m);
   assert.match(workflow, /^\s*id-token:\s*write$/m);
+  assert.doesNotMatch(workflow, /npm run (?:lint|check:lint|check:deadcode|check:copies)/, "third-party linters stay out of the job that may publish");
   assert.match(workflow, /^\s*contents:\s*read$/m);
   assert.match(workflow, /^\s*contents:\s*write$/m);
   assert.match(workflow, /npm publish "\.\/dist\/\$\{\{ steps\.release\.outputs\.npm_tarball \}\}" --provenance --access public/);
