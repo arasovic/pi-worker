@@ -1,6 +1,6 @@
-// Package pi implements the pi-worker foreground worker: it launches the
-// host Pi executable in RPC mode and drives it through a closed set of
-// documented outbound JSONL request types.
+// Package pi implements the pi-worker foreground worker. It launches the host
+// Pi executable in RPC mode and drives it through a closed set of documented
+// outbound JSONL request types.
 package pi
 
 import (
@@ -12,45 +12,31 @@ import (
 	"io"
 )
 
-// MaxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
-// final-text frames can exceed 1 MiB during long reviews; 8 MiB keeps those
+// maxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
+// final-text frames can exceed 1 MiB during long reviews. 8 MiB keeps those
 // workflows usable while retaining a fixed per-worker memory ceiling.
-const MaxFrameBytes = 8 << 20
+const maxFrameBytes = 8 << 20
 
-// ErrFrameTooLarge reports a JSONL record that exceeds the configured bound.
-var ErrFrameTooLarge = errors.New("frame exceeds maximum record size")
+// errFrameTooLarge reports a JSONL record that exceeds the configured bound.
+var errFrameTooLarge = errors.New("frame exceeds maximum record size")
 
 // errEmptyFrame marks a parsed but empty JSONL record. It keeps empty frames
 // as protocol violations instead of transport EOF.
 var errEmptyFrame = errors.New("empty frame")
 
-// transportError reports a transport-level RPC stream failure without exposing
-// the underlying stream detail in its public error text.
-//
-// The wrapped error is available through Unwrap for internal classification and
-// testing.
+// transportError is a failed RPC stream. Its text hides the cause, which Unwrap
+// gives.
 type transportError struct {
 	err error
 }
 
-func (e *transportError) Error() string {
-	return "pi rpc stream failed"
-}
+func (e *transportError) Error() string { return "pi rpc stream failed" }
 
-func (e *transportError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.err
-}
+func (e *transportError) Unwrap() error { return e.err }
 
-func newTransportError(err error) error {
-	return &transportError{err: err}
-}
-
-// ProtocolError reports a deterministic RPC protocol violation: malformed
-// JSON, empty or oversized frames, unknown request IDs, or a response that does
-// not match its request.
+// ProtocolError reports a deterministic RPC protocol violation, such as
+// malformed JSON, an empty or oversized frame, an unknown request ID or a
+// response that does not match its request.
 type ProtocolError struct {
 	Message string
 }
@@ -59,16 +45,6 @@ func (e *ProtocolError) Error() string { return "protocol error: " + e.Message }
 
 func newProtocolError(format string, args ...any) error {
 	return &ProtocolError{Message: fmt.Sprintf(format, args...)}
-}
-
-// ModelUnavailableError reports that the requested exact provider/model
-// selector is not present in the available-model catalog.
-type ModelUnavailableError struct {
-	Model string
-}
-
-func (e *ModelUnavailableError) Error() string {
-	return fmt.Sprintf("model not available: %s", e.Model)
 }
 
 // ReadinessError reports that Pi or its provider/auth state rejected the
@@ -87,8 +63,8 @@ type TaskError struct {
 
 func (e *TaskError) Error() string { return "task failed: " + e.Message }
 
-// Outbound RPC request types. Pi-worker emits exactly these nine request
-// shapes and rejects every other RPC type, in particular direct RPC bash.
+// Outbound RPC request types. rpcClient.send writes these eight and no other,
+// so direct RPC bash is out of reach.
 const (
 	requestGetAvailableModels         = "get_available_models"
 	requestSetModel                   = "set_model"
@@ -96,7 +72,6 @@ const (
 	requestSetThinkingLevel           = "set_thinking_level"
 	requestGetState                   = "get_state"
 	requestPrompt                     = "prompt"
-	requestSteer                      = "steer"
 	requestAbort                      = "abort"
 	requestGetLastAssistantText       = "get_last_assistant_text"
 )
@@ -108,13 +83,11 @@ var allowedRequestTypes = map[string]bool{
 	requestSetThinkingLevel:           true,
 	requestGetState:                   true,
 	requestPrompt:                     true,
-	requestSteer:                      true,
 	requestAbort:                      true,
 	requestGetLastAssistantText:       true,
 }
 
-// request is the closed outbound envelope. Only the nine documented request
-// types may be constructed; callers never supply raw RPC JSON.
+// request is the outbound envelope. Callers never supply raw RPC JSON.
 type request struct {
 	ID       string        `json:"id,omitempty"`
 	Type     string        `json:"type"`
@@ -124,25 +97,14 @@ type request struct {
 	Message  string        `json:"message,omitempty"`
 }
 
-// newRequest constructs a request of one of the nine documented types and
-// rejects every other RPC type, keeping the outbound surface closed.
-func newRequest(kind string) (request, error) {
-	if !allowedRequestTypes[kind] {
-		return request{}, fmt.Errorf("disallowed rpc request type %q", kind)
-	}
-	return request{Type: kind}, nil
-}
-
-// ModelProjection is the projection of one available-model catalog entry.
-// Every other catalog field is ignored and never re-serialized.
+// ModelProjection is what is read of a catalog entry.
 type ModelProjection struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
 }
 
-// Event is a non-response frame from Pi. Type is the frame type; Raw carries
-// the full server frame verbatim for later projections.
-type Event struct {
+// rpcEvent is a frame from Pi that is not a response. Raw is the whole frame.
+type rpcEvent struct {
 	Type string
 	Raw  json.RawMessage
 }
@@ -156,28 +118,27 @@ type wireResponse struct {
 	Data    json.RawMessage `json:"data"`
 }
 
-// FrameReader reads LF-delimited JSONL records from an RPC stream with a
-// bounded record size. Trailing carriage returns are tolerated per the
-// protocol documentation.
-type FrameReader struct {
+// frameReader reads LF-delimited JSONL records of bounded size. A trailing CR
+// is dropped.
+type frameReader struct {
 	br  *bufio.Reader
 	max int
 }
 
-func NewFrameReader(r io.Reader, max int) *FrameReader {
-	return &FrameReader{br: bufio.NewReader(r), max: max}
+func newFrameReader(r io.Reader, max int) *frameReader {
+	return &frameReader{br: bufio.NewReader(r), max: max}
 }
 
 // ReadFrame returns the next record without its terminating LF. It returns
-// io.EOF at a clean or truncated end of stream and ErrFrameTooLarge for a
+// io.EOF at a clean or truncated end of stream and errFrameTooLarge for a
 // record that exceeds the configured bound.
-func (r *FrameReader) ReadFrame() ([]byte, error) {
+func (r *frameReader) ReadFrame() ([]byte, error) {
 	var record []byte
 	for {
 		chunk, err := r.br.ReadSlice('\n')
 		record = append(record, chunk...)
 		if len(record) > r.max {
-			return nil, ErrFrameTooLarge
+			return nil, errFrameTooLarge
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -195,17 +156,17 @@ func (r *FrameReader) ReadFrame() ([]byte, error) {
 	return record, nil
 }
 
-// FrameWriter writes LF-delimited JSONL records.
-type FrameWriter struct {
+// frameWriter writes LF-delimited JSONL records.
+type frameWriter struct {
 	bw *bufio.Writer
 }
 
-func NewFrameWriter(w io.Writer) *FrameWriter {
-	return &FrameWriter{bw: bufio.NewWriter(w)}
+func newFrameWriter(w io.Writer) *frameWriter {
+	return &frameWriter{bw: bufio.NewWriter(w)}
 }
 
 // WriteFrame marshals v as one JSONL record and flushes it.
-func (w *FrameWriter) WriteFrame(v any) error {
+func (w *frameWriter) WriteFrame(v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return fmt.Errorf("encode frame: %w", err)

@@ -1,14 +1,10 @@
-//go:build darwin || linux
-
 package run
 
 import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -17,801 +13,183 @@ import (
 	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// admissionOrderWorker is a minimal scripted worker for admission-order
-// tests: it reports when each worker starts, blocks until the test
-// releases that worker or its context ends, and records the outcome as
-// completed with a done-<workerID> explanation on release, or as
-// timed-out/cancelled using the existing Pi statuses when the context
-// ends first.
-type admissionOrderWorker struct {
-	started  chan int
-	releases map[int]<-chan struct{}
+// holdSlot takes the only slot of gate and returns its release.
+func holdSlot(t *testing.T, gate *admission.Gate) (release func()) {
+	t.Helper()
+	lease, err := queueTicket(t, gate, "blocker").Wait(context.Background())
+	if err != nil {
+		t.Fatalf("take the slot: %v", err)
+	}
+	release = func() {
+		if err := lease.Release(); err != nil {
+			t.Errorf("release the slot: %v", err)
+		}
+	}
+	t.Cleanup(release)
+	return release
 }
 
-func (w *admissionOrderWorker) Run(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
-	w.started <- req.WorkerID
-	workerID := strconv.Itoa(req.WorkerID)
-	select {
-	case <-w.releases[req.WorkerID]:
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusCompleted, Explanation: "done-" + workerID}
-	case <-ctx.Done():
-		if ctx.Err() == context.DeadlineExceeded {
-			return pi.WorkerResult{Model: req.Model, Status: pi.StatusTimedOut}
-		}
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusCancelled}
-	}
-}
-
-// prepareOne prepares a one-request batch in gate and returns its ticket.
-func prepareOne(gate *admission.Gate, req admission.Request) (*admission.QueueTicket, error) {
-	tickets, err := gate.Prepare([]admission.Request{req})
+// wantSlotFree checks that the run left no ticket or lease behind.
+func wantSlotFree(t *testing.T, gate *admission.Gate) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	lease, err := queueTicket(t, gate, "probe").Wait(ctx)
 	if err != nil {
-		return nil, err
+		t.Fatalf("the queue is still held: %v", err)
 	}
-	return tickets[0], nil
-}
-
-func TestControllerPreparedAdmissionStartsExecutionClockAfterLease(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	gate, err := admission.Open(t.TempDir(), 1)
-	if err != nil {
-		t.Fatalf("open gate: %v", err)
-	}
-
-	// Step 2: hold one lease so the controller ticket queues but cannot grant.
-	blocker, err := prepareOne(gate, admission.Request{RunID: "blocker", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue blocker: %v", err)
-	}
-	blockerLease, err := blocker.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("wait blocker: %v", err)
-	}
-	t.Cleanup(func() { blockerLease.Release() })
-
-	// Step 3: one-task controller with prepared admission.
-	worker := newScriptedWorker()
-	executionTimeout := 5 * time.Minute
-	acceptedAt := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
-	controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, executionTimeout, 1))
-
-	// Steps 4-5: intercept the deadline/duration sent by the admission goroutines.
-	queueDeadlineCh := make(chan time.Time, 1)
-	controller.queueContext = func(parent context.Context, _ int, deadline time.Time) (context.Context, context.CancelFunc) {
-		queueDeadlineCh <- deadline
-		return context.WithCancel(parent)
-	}
-
-	execDurationCh := make(chan time.Duration, 1)
-	controller.executionContext = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-		execDurationCh <- d
-		return context.WithCancel(parent)
-	}
-
-	// Step 6: start Run in a goroutine.
-	runDone := make(chan struct{})
-	var result Result
-	var runErr error
-	go func() {
-		defer close(runDone)
-		result, runErr = controller.Run(context.Background(), validRequest("task-1"))
-	}()
-
-	// Step 7: receive the queue deadline and assert exact equality.
-	select {
-	case got := <-queueDeadlineCh:
-		want := acceptedAt.Add(queueTimeout)
-		if got != want {
-			t.Fatalf("queue deadline = %v, want %v", got, want)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for queue deadline")
-	}
-
-	// Step 8: execution context must not have been sent yet while blocker is held.
-	select {
-	case d := <-execDurationCh:
-		t.Fatalf("execution context sent while blocker lease held: duration %v", d)
-	default:
-		// Expected: channel empty.
-	}
-
-	// Step 9: release blocker; receive execution duration and assert.
-	if err := blockerLease.Release(); err != nil {
-		t.Fatalf("release blocker lease: %v", err)
-	}
-	select {
-	case got := <-execDurationCh:
-		if got != executionTimeout {
-			t.Fatalf("execution duration = %v, want %v", got, executionTimeout)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for execution context duration")
-	}
-
-	// Step 10: wait for Run, assert no error and completed status.
-	select {
-	case <-runDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return")
-	}
-	if runErr != nil {
-		t.Fatalf("Run returned error: %v", runErr)
-	}
-	if result.Status != contracts.RunCompleted {
-		t.Fatalf("status = %q, want %q", result.Status, contracts.RunCompleted)
-	}
-	if len(result.Workers) != 1 {
-		t.Fatalf("workers = %d, want 1", len(result.Workers))
-	}
-	if result.Workers[0].Status != pi.StatusCompleted {
-		t.Fatalf("worker status = %q, want %q", result.Workers[0].Status, pi.StatusCompleted)
-	}
-	if worker.callCount() != 1 {
-		t.Fatalf("worker call count = %d, want 1", worker.callCount())
-	}
-
-	// Step 11: probe proves the task lease did not remain.
-	probe, err := prepareOne(gate, admission.Request{RunID: "probe", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue probe: %v", err)
-	}
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer probeCancel()
-	probeLease, err := probe.Wait(probeCtx)
-	if err != nil {
-		t.Fatalf("probe wait: %v", err)
-	}
-	if err := probeLease.Release(); err != nil {
-		t.Fatalf("release probe lease: %v", err)
+	if err := lease.Release(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// TestControllerPreparedAdmissionKeepsLaterRunBehindAllTasks verifies that
-// a later enqueued outsider ticket cannot obtain a lease until all of a
-// controller's admitted tasks have completed and released their leases.
-// With maxLive=1 the sequence is: blocker → task-1 → task-2 → outsider.
-func TestControllerPreparedAdmissionKeepsLaterRunBehindAllTasks(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	type outsiderResult struct {
-		lease *admission.Lease
-		err   error
-	}
-
-	testCtx, testCancel := context.WithCancel(context.Background())
-
-	// Step 1: gate with capacity 1.
-	gate, err := admission.Open(t.TempDir(), 1)
-	if err != nil {
-		t.Fatalf("open gate: %v", err)
-	}
-
-	var (
-		blockerLease       *admission.Lease
-		outsiderTicket     *admission.QueueTicket
-		outsiderCh         chan outsiderResult
-		earlyOutsiderLease *admission.Lease
-		probeTicket        *admission.QueueTicket
-		probeLease         *admission.Lease
-		runStarted         bool
-	)
-	runDone := make(chan struct{})
-
-	t.Cleanup(func() {
-		testCancel()
-		if blockerLease != nil {
-			blockerLease.Release()
-		}
-		if outsiderTicket != nil {
-			outsiderTicket.Cancel()
-		}
-		if probeTicket != nil {
-			probeTicket.Cancel()
-		}
-		if probeLease != nil {
-			probeLease.Release()
-		}
-		if earlyOutsiderLease != nil {
-			earlyOutsiderLease.Release()
-		}
-		if outsiderCh != nil {
-			select {
-			case res := <-outsiderCh:
-				if res.lease != nil {
-					res.lease.Release()
-				}
-			default:
-			}
-		}
-		if runStarted {
-			select {
-			case <-runDone:
-			case <-time.After(5 * time.Second):
-			}
-		}
+func TestExecutionClockStartsWithTheLease(t *testing.T) {
+	gate := openGate(t, 1)
+	release := holdSlot(t, gate)
+	started := make(chan time.Time, 1)
+	worker := workerFunc(func(ctx context.Context, req pi.WorkerRequest) pi.WorkerResult {
+		deadline, _ := ctx.Deadline()
+		started <- deadline
+		return completed(req)
 	})
-
-	// Step 2: acquire blocker lease so controller tickets queue behind it.
-	blocker, err := prepareOne(gate, admission.Request{RunID: "blocker", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue blocker: %v", err)
-	}
-	bl, err := blocker.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("wait blocker: %v", err)
-	}
-	blockerLease = bl
-
-	// Step 3: admitted controller with two tasks.
-	relCh1 := make(chan struct{})
-	relCh2 := make(chan struct{})
-	worker := &admissionOrderWorker{
-		started:  make(chan int, 2),
-		releases: map[int]<-chan struct{}{1: relCh1, 2: relCh2},
-	}
-	acceptedAt := time.Now()
-	controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, 5*time.Minute, 2))
-
-	// Step 4: override queueContext to send a marker then return a cancellable context.
-	queueEntered := make(chan struct{}, 1)
-	controller.queueContext = func(parent context.Context, _ int, _ time.Time) (context.Context, context.CancelFunc) {
-		queueEntered <- struct{}{}
-		return context.WithCancel(parent)
-	}
-
-	// Step 5: start Run in a goroutine.
-	var result Result
-	var runErr error
-	runStarted = true
-	go func() {
-		defer close(runDone)
-		result, runErr = controller.Run(testCtx, validRequest("task-1", "task-2"))
-	}()
-
-	// Step 6: receive the first queue marker (confirms controller started enqueuing).
+	done := start(context.Background(), New(worker, preparedAdmission(t, gate, time.Now(), 1)), validRequest("a"))
 	select {
-	case <-queueEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for queue marker")
+	case <-started:
+		t.Fatal("the worker started while another run held the slot")
+	case <-time.After(50 * time.Millisecond):
 	}
 
-	// Enqueue a later outsider ticket and start its Wait concurrently.
-	ot, err := prepareOne(gate, admission.Request{RunID: "outsider", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue outsider: %v", err)
-	}
-	outsiderTicket = ot
-	outsiderCh = make(chan outsiderResult, 1)
-	go func() {
-		octx, ocancel := context.WithTimeout(testCtx, 5*time.Second)
-		defer ocancel()
-		lease, err := outsiderTicket.Wait(octx)
-		outsiderCh <- outsiderResult{lease, err}
-	}()
+	releasedAt := time.Now()
+	release()
 
-	// Step 7: release blocker; controller tasks can now acquire leases.
-	if err := blockerLease.Release(); err != nil {
-		t.Fatalf("release blocker lease: %v", err)
+	if deadline := receive(t, started); deadline.Before(releasedAt.Add(time.Hour)) {
+		t.Errorf("deadline = %v, want an hour after the slot was free at %v", deadline, releasedAt)
 	}
-
-	// Step 8: receive first worker start; must be task-1.
-	select {
-	case id := <-worker.started:
-		if id != 1 {
-			t.Fatalf("first worker started = %d, want 1", id)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for first worker start")
+	if got := receive(t, done); got.err != nil {
+		t.Fatal(got.err)
 	}
-
-	// Outsider must not have been admitted while task-1 still holds the lease.
-	select {
-	case res := <-outsiderCh:
-		earlyOutsiderLease = res.lease
-		t.Fatalf("outsider result arrived during task-1: lease=%v, err=%v", res.lease, res.err)
-	default:
-	}
-
-	// Step 9: close release-1 so task-1 finishes and releases its lease.
-	close(relCh1)
-
-	// Step 10: receive second worker start; must be task-2.
-	select {
-	case id := <-worker.started:
-		if id != 2 {
-			t.Fatalf("second worker started = %d, want 2", id)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for second worker start")
-	}
-
-	// Outsider must not have been admitted while task-2 holds the lease.
-	select {
-	case res := <-outsiderCh:
-		earlyOutsiderLease = res.lease
-		t.Fatalf("outsider result arrived during task-2: lease=%v, err=%v", res.lease, res.err)
-	default:
-	}
-
-	// Step 11: close release-2 so task-2 finishes and releases its lease.
-	close(relCh2)
-
-	// Step 12: outsider can now be admitted after both tasks released.
-	var or outsiderResult
-	select {
-	case or = <-outsiderCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for outsider result")
-	}
-	if or.err != nil {
-		t.Fatalf("outsider Wait: %v", or.err)
-	}
-	if or.lease == nil {
-		t.Fatal("outsider lease is nil")
-	}
-	if err := or.lease.Release(); err != nil {
-		t.Fatalf("release outsider lease: %v", err)
-	}
-
-	// Step 13: wait for Controller result.
-	select {
-	case <-runDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return")
-	}
-	if runErr != nil {
-		t.Fatalf("Run returned error: %v", runErr)
-	}
-	if result.Status != contracts.RunCompleted {
-		t.Fatalf("status = %q, want %q", result.Status, contracts.RunCompleted)
-	}
-	if len(result.Workers) != 2 {
-		t.Fatalf("workers = %d, want 2", len(result.Workers))
-	}
-	wantExplanations := []string{"done-1", "done-2"}
-	for i, w := range result.Workers {
-		if w.Explanation != wantExplanations[i] {
-			t.Fatalf("worker %d explanation = %q, want %q", i, w.Explanation, wantExplanations[i])
-		}
-	}
-
-	// Step 14: enqueue and wait on a final probe with a bounded context.
-	probe, err := prepareOne(gate, admission.Request{RunID: "probe", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue probe: %v", err)
-	}
-	probeTicket = probe
-	pctx, pcancel := context.WithTimeout(testCtx, 5*time.Second)
-	defer pcancel()
-	pl, perr := probe.Wait(pctx)
-	if perr != nil {
-		t.Fatalf("probe wait: %v", perr)
-	}
-	probeLease = pl
-	if err := probeLease.Release(); err != nil {
-		t.Fatalf("release probe lease: %v", err)
-	}
+	wantSlotFree(t, gate)
 }
 
-func TestControllerPreparedAdmissionQueueTimeoutAggregation(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	boundedProbe := func(t *testing.T, gate *admission.Gate) {
-		t.Helper()
-		tk, err := prepareOne(gate, admission.Request{RunID: "probe", WorkerID: 1})
-		if err != nil {
-			t.Fatalf("enqueue probe: %v", err)
-		}
-		pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer pcancel()
-		pl, err := tk.Wait(pctx)
-		if err != nil {
-			t.Fatalf("probe wait: %v", err)
-		}
-		if err := pl.Release(); err != nil {
-			t.Fatalf("release probe: %v", err)
-		}
-	}
-
-	expiredCtx := func(parent context.Context, _ int, _ time.Time) (context.Context, context.CancelFunc) {
-		return context.WithDeadline(parent, time.Now().Add(-time.Second))
-	}
-
-	t.Run("all timed out", func(t *testing.T) {
-		gate, err := admission.Open(t.TempDir(), 1)
-		if err != nil {
-			t.Fatalf("open gate: %v", err)
-		}
-
-		worker := newScriptedWorker()
-		acceptedAt := time.Now()
-		controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, 5*time.Minute, 2))
-		controller.queueContext = expiredCtx
-
-		result, runErr := controller.Run(context.Background(), validRequest("task-1", "task-2"))
-
-		if runErr != nil {
-			t.Fatalf("Run returned error: %v", runErr)
-		}
-		if result.Status != contracts.RunTimedOut {
-			t.Fatalf("status = %q, want %q", result.Status, contracts.RunTimedOut)
-		}
-		if worker.callCount() != 0 {
-			t.Fatalf("worker call count = %d, want 0", worker.callCount())
-		}
-		if len(result.Workers) != 2 {
-			t.Fatalf("workers = %d, want 2", len(result.Workers))
-		}
-		for i, w := range result.Workers {
-			if w.Status != pi.StatusTimedOut {
-				t.Fatalf("worker %d status = %q, want %q", i+1, w.Status, pi.StatusTimedOut)
-			}
-			if w.Model != "acme/m-1" {
-				t.Fatalf("worker %d model = %q, want %q", i+1, w.Model, "acme/m-1")
-			}
-		}
-
-		boundedProbe(t, gate)
+// Tickets are taken for all tasks at once, so a run that queues later cannot
+// slip in between two tasks.
+func TestLaterRunWaitsBehindEveryTask(t *testing.T) {
+	gate := openGate(t, 1)
+	started := make(chan int, 2)
+	release := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+		started <- req.WorkerID
+		<-release[req.WorkerID-1]
+		return completed(req)
 	})
-
-	t.Run("completed and timed out is partial", func(t *testing.T) {
-		gate, err := admission.Open(t.TempDir(), 1)
-		if err != nil {
-			t.Fatalf("open gate: %v", err)
-		}
-
-		worker := newScriptedWorker()
-		acceptedAt := time.Now()
-		controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, 5*time.Minute, 2))
-		controller.queueContext = func(parent context.Context, workerID int, _ time.Time) (context.Context, context.CancelFunc) {
-			if workerID == 1 {
-				return context.WithCancel(parent)
-			}
-			return context.WithDeadline(parent, time.Now().Add(-time.Second))
-		}
-
-		result, runErr := controller.Run(context.Background(), validRequest("task-1", "task-2"))
-
-		if runErr != nil {
-			t.Fatalf("Run returned error: %v", runErr)
-		}
-		if result.Status != contracts.RunPartial {
-			t.Fatalf("status = %q, want %q", result.Status, contracts.RunPartial)
-		}
-		if worker.callCount() != 1 {
-			t.Fatalf("worker call count = %d, want 1", worker.callCount())
-		}
-		if len(result.Workers) != 2 {
-			t.Fatalf("workers = %d, want 2", len(result.Workers))
-		}
-		// Worker 1 completed.
-		if result.Workers[0].Status != pi.StatusCompleted {
-			t.Fatalf("worker 1 status = %q, want %q", result.Workers[0].Status, pi.StatusCompleted)
-		}
-		if result.Workers[0].Explanation != "done:task-1" {
-			t.Fatalf("worker 1 explanation = %q, want %q", result.Workers[0].Explanation, "done:task-1")
-		}
-		// Worker 2 timed out.
-		if result.Workers[1].Status != pi.StatusTimedOut {
-			t.Fatalf("worker 2 status = %q, want %q", result.Workers[1].Status, pi.StatusTimedOut)
-		}
-		if result.Workers[1].Model != "acme/m-1" {
-			t.Fatalf("worker 2 model = %q, want %q", result.Workers[1].Model, "acme/m-1")
-		}
-
-		boundedProbe(t, gate)
-	})
-}
-
-// TestControllerPreparedAdmissionParentCancelCleansQueuedTickets verifies
-// that cancelling the parent context while controller tasks are still queued
-// behind a held blocker lease cancels every queued ticket out of the gate:
-// the controller returns RunCancelled with cancelled worker results, the
-// worker is never called, and a bounded probe afterwards proves both queued
-// tickets were removed.
-func TestControllerPreparedAdmissionParentCancelCleansQueuedTickets(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	parentCtx, parentCancel := context.WithCancel(context.Background())
-
-	// Step 1: gate with capacity 1.
-	gate, err := admission.Open(t.TempDir(), 1)
-	if err != nil {
-		t.Fatalf("open gate: %v", err)
-	}
-
-	// Step 2: acquire a blocker lease so controller tickets queue behind it.
-	blocker, err := prepareOne(gate, admission.Request{RunID: "blocker", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue blocker: %v", err)
-	}
-	blockerLease, err := blocker.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("wait blocker: %v", err)
-	}
-
-	// Step 3: admitted controller with two tasks.
-	worker := newScriptedWorker()
-	controller := New(worker, preparedAdmission(t, gate, "run-1", time.Now(), 5*time.Minute, 2))
-
-	// Step 4: override queueContext to send each worker ID then return a
-	// cancellable context derived from the parent.
-	queuedWorkers := make(chan int, 2)
-	controller.queueContext = func(parent context.Context, workerID int, _ time.Time) (context.Context, context.CancelFunc) {
-		queuedWorkers <- workerID
-		return context.WithCancel(parent)
-	}
-
-	// Step 5: start Run in a goroutine with the cancellable parent.
-	runDone := make(chan struct{})
-	var result Result
-	var runErr error
-	runStarted := false
-	t.Cleanup(func() {
-		parentCancel()
-		if blockerLease != nil {
-			blockerLease.Release()
-		}
-		if runStarted {
-			select {
-			case <-runDone:
-			case <-time.After(5 * time.Second):
-			}
-		}
-	})
+	accepted := preparedAdmission(t, gate, time.Now(), 2)
+	later := queueTicket(t, gate, "later")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	turn := make(chan error, 1)
 	go func() {
-		defer close(runDone)
-		result, runErr = controller.Run(parentCtx, validRequest("task-1", "task-2"))
+		lease, err := later.Wait(ctx)
+		if err == nil {
+			err = lease.Release()
+		}
+		turn <- err
 	}()
-	runStarted = true
+	done := start(context.Background(), New(worker, accepted), validRequest("a", "b"))
 
-	// Step 6: receive both worker IDs, proving both task waits are queued.
-	// The two goroutines race to their queueContext override, so the IDs
-	// may arrive in either order; only the set matters.
-	seen := make(map[int]bool, 2)
-	for len(seen) < 2 {
+	for i := range 2 {
+		if got := receive(t, started); got != i+1 {
+			t.Fatalf("worker %d started, want %d", got, i+1)
+		}
 		select {
-		case got := <-queuedWorkers:
-			if got != 1 && got != 2 {
-				t.Fatalf("queued worker id = %d, want 1 or 2", got)
-			}
-			seen[got] = true
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for queued worker")
+		case err := <-turn:
+			t.Fatalf("the later run got its turn during task %d: %v", i+1, err)
+		default:
 		}
+		close(release[i])
 	}
 
-	// No worker may have been called while both tasks are still queued.
-	if worker.callCount() != 0 {
-		t.Fatalf("worker call count = %d, want 0 while queued", worker.callCount())
+	if err := receive(t, turn); err != nil {
+		t.Errorf("later run: %v", err)
 	}
-
-	// Step 7: cancel the parent; queued waits end and tickets are removed.
-	parentCancel()
-
-	// Step 8: wait for Run with a guard.
-	select {
-	case <-runDone:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after parent cancel")
-	}
-	if runErr != nil {
-		t.Fatalf("Run returned error: %v", runErr)
-	}
-	if result.Status != contracts.RunCancelled {
-		t.Fatalf("status = %q, want %q", result.Status, contracts.RunCancelled)
-	}
-	if worker.callCount() != 0 {
-		t.Fatalf("worker call count = %d, want 0", worker.callCount())
-	}
-	if len(result.Workers) != 2 {
-		t.Fatalf("workers = %d, want 2", len(result.Workers))
-	}
-	for i, w := range result.Workers {
-		if w.Model != "acme/m-1" {
-			t.Fatalf("worker %d model = %q, want %q", i+1, w.Model, "acme/m-1")
-		}
-		if w.Status != pi.StatusCancelled {
-			t.Fatalf("worker %d status = %q, want %q", i+1, w.Status, pi.StatusCancelled)
-		}
-	}
-
-	// Step 9: release blocker; probe proves both queued tickets were removed.
-	if err := blockerLease.Release(); err != nil {
-		t.Fatalf("release blocker lease: %v", err)
-	}
-	probe, err := prepareOne(gate, admission.Request{RunID: "probe", WorkerID: 1})
-	if err != nil {
-		t.Fatalf("enqueue probe: %v", err)
-	}
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer probeCancel()
-	probeLease, err := probe.Wait(probeCtx)
-	if err != nil {
-		t.Fatalf("probe wait: %v", err)
-	}
-	if err := probeLease.Release(); err != nil {
-		t.Fatalf("release probe lease: %v", err)
+	if got := receive(t, done); got.err != nil || got.result.Status != contracts.RunCompleted {
+		t.Errorf("status = %q, %v, want completed", got.result.Status, got.err)
 	}
 }
 
-// TestControllerPreparedAdmissionSurfacesReleaseFailure verifies that a
-// failure releasing a task's lease after its worker has already completed
-// is surfaced honestly: the result still reports the worker's completed
-// outcome, proving the worker ran before the release failed, while the
-// separately returned error carries the internal cleanup failure. The
-// worker replaces the gate's state.json with malformed JSON during
-// execution, so the deferred lease Release — which reloads the gate state
-// — fails after the worker has settled. The root is test-scoped, so the
-// intentionally corrupt ticket state is removed by t.TempDir cleanup.
-func TestControllerPreparedAdmissionSurfacesReleaseFailure(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	// A real gate rooted at a test-scoped temp dir, with capacity one.
+func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// left is how much of the queue budget remains at acceptance.
+		left   time.Duration
+		cancel bool
+		status contracts.RunStatus
+		tasks  []pi.Status
+	}{
+		{name: "budget already spent", left: -time.Second,
+			status: contracts.RunTimedOut, tasks: []pi.Status{pi.StatusTimedOut, pi.StatusTimedOut}},
+		{name: "budget spent behind the first task", left: time.Second,
+			status: contracts.RunPartial, tasks: []pi.Status{pi.StatusCompleted, pi.StatusTimedOut}},
+		{name: "run cancelled while queued", left: QueueBudget, cancel: true,
+			status: contracts.RunCancelled, tasks: []pi.Status{pi.StatusCancelled, pi.StatusCancelled}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			gate := openGate(t, 1)
+			acceptedAt := time.Now().Add(test.left - QueueBudget)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			release := func() {}
+			if test.cancel {
+				release = holdSlot(t, gate)
+			}
+			// The first task outlasts the budget of the second.
+			worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+				time.Sleep(time.Until(acceptedAt.Add(QueueBudget + 100*time.Millisecond)))
+				return completed(req)
+			})
+			done := start(ctx, New(worker, preparedAdmission(t, gate, acceptedAt, 2)), validRequest("a", "b"))
+			if test.cancel {
+				time.Sleep(50 * time.Millisecond) // let both tasks queue
+				cancel()
+			}
+
+			got := receive(t, done)
+
+			if got.err != nil || got.result.Status != test.status {
+				t.Fatalf("status = %q, %v, want %q", got.result.Status, got.err, test.status)
+			}
+			for i, w := range got.result.Workers {
+				if w.Status != test.tasks[i] || w.Model != "acme/m-1" {
+					t.Errorf("task %d = %q with model %q, want %q", i+1, w.Status, w.Model, test.tasks[i])
+				}
+				if w.Status != pi.StatusCompleted && (!strings.HasPrefix(w.Error, "admission wait: ") || w.StartedAt != nil || w.FinishedAt == nil) {
+					t.Errorf("task %d that never ran = %+v", i+1, w)
+				}
+			}
+			release()
+			wantSlotFree(t, gate)
+		})
+	}
+}
+
+func TestReleaseFailureIsReturnedWithTheResult(t *testing.T) {
 	root := t.TempDir()
 	gate, err := admission.Open(root, 1)
 	if err != nil {
-		t.Fatalf("open gate: %v", err)
+		t.Fatal(err)
 	}
-
-	// The worker corrupts the gate's durable state file while it runs:
-	// the deferred Release then reloads the state, hits the malformed
-	// JSON, and fails — after this worker already completed.
-	worker := &changesMutatingWorker{mutate: func(dir string) error {
-		return os.WriteFile(filepath.Join(root, "state.json"), []byte("{definitely not valid json"), 0o600)
-	}}
-	acceptedAt := time.Now()
-	controller := New(worker, preparedAdmission(t, gate, "run-1", acceptedAt, 5*time.Minute, 1))
-
-	result, runErr := controller.Run(context.Background(), validRequest("task-1"))
-
-	// The worker ran and completed before the release failed, so the
-	// result must still carry its completed outcome.
-	if len(result.Workers) != 1 {
-		t.Fatalf("workers = %d, want 1", len(result.Workers))
-	}
-	if result.Workers[0].Status != pi.StatusCompleted {
-		t.Fatalf("worker status = %q, want %q", result.Workers[0].Status, pi.StatusCompleted)
-	}
-	if result.Status != contracts.RunCompleted {
-		t.Fatalf("status = %q, want %q", result.Status, contracts.RunCompleted)
-	}
-
-	// The returned error honestly carries the internal cleanup failure:
-	// it names the failed release of task 1 and the state-load/JSON
-	// failure produced by reloading the corrupt state.
-	if runErr == nil {
-		t.Fatal("Run returned nil error; the release failure must be surfaced")
-	}
-	if !strings.Contains(runErr.Error(), "admission release task 1") {
-		t.Fatalf("Run error = %q, want it to name the failed task 1 release", runErr.Error())
-	}
-	if !strings.Contains(runErr.Error(), "load admission state") {
-		t.Fatalf("Run error = %q, want the state-load/JSON failure from reloading the corrupt state", runErr.Error())
-	}
-}
-
-// TestControllerPreparedAdmissionStartsFreshVerificationClock verifies
-// that an admitted controller gives verification its own fresh
-// execution-timeout context instead of reusing the context it handed the
-// worker. With one admitted task the executionContext factory must be
-// called exactly twice — once when the task's lease grants execution,
-// and once more after every worker has settled, for verification — and
-// both calls must receive the exact configured execution timeout and the
-// same parent context passed to Run. The context the verifier observes
-// must be the second factory-produced fresh child context, never the
-// worker's execution context: reusing the worker context or skipping a
-// fresh verification budget collapses the factory to one call or hands
-// the verifier the wrong context.
-func TestControllerPreparedAdmissionStartsFreshVerificationClock(t *testing.T) {
-	t.Setenv(RunMarkerEnv, "")
-	// Real gate with capacity one, one scripted worker and verifier, and
-	// a controller admitted with a distinctive execution timeout.
-	gate, err := admission.Open(t.TempDir(), 1)
-	if err != nil {
-		t.Fatalf("open gate: %v", err)
-	}
-	worker := newScriptedWorker()
-	verifier := &scriptedVerifier{result: Verification{Argv: []string{"go", "test", "./..."}, ExitCode: 0}}
-	executionTimeout := 7 * time.Minute
-	controller := New(worker,
-		preparedAdmission(t, gate, "run-1", time.Now(), executionTimeout, 1),
-		WithVerifier(verifier))
-
-	// Override executionContext with a mutex-protected recorder: every
-	// call appends the parent context and duration it was given, plus
-	// the fresh child context it created, before returning that child.
-	var mu sync.Mutex
-	var parents []context.Context
-	var durations []time.Duration
-	var children []context.Context
-	controller.executionContext = func(parent context.Context, d time.Duration) (context.Context, context.CancelFunc) {
-		child, cancel := context.WithCancel(parent)
-		mu.Lock()
-		parents = append(parents, parent)
-		durations = append(durations, d)
-		children = append(children, child)
-		mu.Unlock()
-		return child, cancel
-	}
-
-	// One task plus a non-empty Verify argv, run synchronously under a
-	// named parent context.
-	runCtx, runCancel := context.WithCancel(context.Background())
-	defer runCancel()
-	req := validRequest("task-1")
-	req.Verify = []string{"go", "test", "./..."}
-
-	result, runErr := controller.Run(runCtx, req)
-	if runErr != nil {
-		t.Fatalf("Run returned error: %v", runErr)
-	}
-	if result.Status != contracts.RunCompleted {
-		t.Fatalf("status = %q, want %q", result.Status, contracts.RunCompleted)
-	}
-	if len(result.Workers) != 1 {
-		t.Fatalf("workers = %d, want 1", len(result.Workers))
-	}
-	if result.Workers[0].Status != pi.StatusCompleted {
-		t.Fatalf("worker status = %q, want %q", result.Workers[0].Status, pi.StatusCompleted)
-	}
-	if worker.callCount() != 1 {
-		t.Fatalf("worker call count = %d, want 1", worker.callCount())
-	}
-	if verifier.callCount() != 1 {
-		t.Fatalf("verifier call count = %d, want 1", verifier.callCount())
-	}
-	if result.Verification == nil {
-		t.Fatal("verification result missing after a completed run with a verifier and Verify argv")
-	}
-
-	// The factory must have been called exactly twice: once for the
-	// admitted worker execution, then again after workers settled, for
-	// verification.
-	mu.Lock()
-	if len(parents) != 2 {
-		mu.Unlock()
-		t.Fatalf("executionContext calls = %d, want 2 (worker execution, then verification)", len(parents))
-	}
-	if len(durations) != 2 || len(children) != 2 {
-		mu.Unlock()
-		t.Fatalf("executionContext recorder lengths: parents=%d durations=%d children=%d, want 2 each",
-			len(parents), len(durations), len(children))
-	}
-	parentsCopy := append([]context.Context(nil), parents...)
-	durationsCopy := append([]time.Duration(nil), durations...)
-	childrenCopy := append([]context.Context(nil), children...)
-	mu.Unlock()
-
-	// Both calls must carry the exact configured duration and the same
-	// parent context passed to Run.
-	for i := range durationsCopy {
-		if durationsCopy[i] != executionTimeout {
-			t.Fatalf("executionContext call %d duration = %v, want %v", i+1, durationsCopy[i], executionTimeout)
+	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+		if err := os.WriteFile(filepath.Join(root, "state.json"), []byte("{broken"), 0o600); err != nil {
+			t.Error(err)
 		}
-		if parentsCopy[i] != runCtx {
-			t.Fatalf("executionContext call %d parent is not the Run parent context", i+1)
-		}
-	}
+		return completed(req)
+	})
 
-	// The worker ran under the first fresh child context.
-	workerCtxs := worker.contextsSeen()
-	if len(workerCtxs) != 1 {
-		t.Fatalf("worker contexts = %d, want 1", len(workerCtxs))
-	}
-	if workerCtxs[0] != childrenCopy[0] {
-		t.Fatal("worker did not run under the first executionContext child")
-	}
+	result, err := New(worker, preparedAdmission(t, gate, time.Now(), 1)).Run(context.Background(), validRequest("a"))
 
-	// The verifier ran under the second fresh child context, not the
-	// worker's context.
-	verifier.mu.Lock()
-	verifierCtxs := append([]context.Context(nil), verifier.ctxs...)
-	verifier.mu.Unlock()
-	if len(verifierCtxs) != 1 {
-		t.Fatalf("verifier contexts = %d, want 1", len(verifierCtxs))
+	if result.Status != contracts.RunCompleted || len(result.Workers) != 1 {
+		t.Errorf("result = %+v, want the completed run", result)
 	}
-	if verifierCtxs[0] != childrenCopy[1] {
-		t.Fatal("verifier did not run under the second fresh executionContext child")
-	}
-	if verifierCtxs[0] == workerCtxs[0] {
-		t.Fatal("verifier ran under the worker execution context; verification must get its own fresh context")
+	if err == nil || !strings.Contains(err.Error(), "admission release task 1: ") || !strings.Contains(err.Error(), "load admission state") {
+		t.Errorf("error = %v, want the failed release of task 1", err)
 	}
 }

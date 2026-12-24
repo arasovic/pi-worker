@@ -2,784 +2,208 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/arasovic/pi-worker/internal/buildinfo"
 	"github.com/arasovic/pi-worker/internal/skillinstall"
 )
 
-const (
-	globalSkillRemoveCommand    = "npx --yes skills@" + skillinstall.PinnedSkillsVersion + " remove pi-worker -g -y"
-	globalSkillReinstallCommand = "npm install -g --foreground-scripts pi-worker"
-)
-
-func TestSkillReceiptPathOutputsPathForHumanAndJSON(t *testing.T) {
-	receiptPath := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, receiptPath)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "receipt-path"}, "")
-	if code != 0 || stdout != receiptPath+"\n" || stderr != "" {
-		t.Fatalf("receipt-path = (%d, %q, %q)", code, stdout, stderr)
-	}
-
-	code, stdout, stderr = runCLI(t, []string{"skill", "receipt-path", "--json"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("receipt-path --json = (%d, %q)", code, stderr)
-	}
-	if strings.Count(strings.TrimSpace(stdout), "\n") != 0 {
-		t.Fatalf("stdout has multiple documents: %q", stdout)
-	}
-	var got struct {
-		SchemaVersion int    `json:"schemaVersion"`
-		ReceiptPath   string `json:"receiptPath"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode receipt-path JSON %q: %v", stdout, err)
-	}
-	if got.SchemaVersion != skillinstall.SchemaVersion || got.ReceiptPath != receiptPath {
-		t.Fatalf("receipt-path output = %#v", got)
-	}
+// useInspection makes "skill status" report inspection or err.
+func (cli *testCLI) useInspection(inspection skillinstall.Inspection, err error) {
+	cli.useReceiptPath(absoluteReceiptPath)
+	cli.env.inspectReceipt = func(string) (skillinstall.Inspection, error) { return inspection, err }
 }
 
-func TestSkillReceiptPathRejectsDuplicateOrUnknownFlagsAndArguments(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
+// No test writes there.
+var absoluteReceiptPath = filepath.Join(os.TempDir(), "receipt.json")
 
-	for _, args := range [][]string{
-		{"skill", "receipt-path", "--json", "--json"},
-		{"skill", "receipt-path", "--bogus"},
-		{"skill", "receipt-path", "extra"},
-	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
-			if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
-				t.Fatalf("receipt-path %v = (%d, %q, %q)", args, code, stdout, stderr)
-			}
-		})
-	}
-}
-
-func TestSkillReceiptPathRequiresAbsolutePath(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join("relative", "skill-install.json"))
-	for _, args := range [][]string{{"skill", "receipt-path"}, {"skill", "receipt-path", "--json"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
-			if code != 9 || stdout != "" || !strings.Contains(stderr, "absolute") {
-				t.Fatalf("receipt-path %v = (%d, %q, %q)", args, code, stdout, stderr)
-			}
-		})
-	}
-}
-
-func TestSkillReceiptPathFailureFromPathResolverReturnsInternalError(t *testing.T) {
-	errResolver := errors.New("os.UserConfigDir failure")
-	installSkillReceiptPathFunc(t, func() (string, error) { return "", errResolver })
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "receipt-path"}, "")
-	if code != 9 || stdout != "" || !strings.Contains(stderr, "determine skill receipt path") {
-		t.Fatalf("receipt-path failure = (%d, %q, %q)", code, stdout, stderr)
-	}
-}
-
-func TestSkillReceiptPathCancellationAfterResolutionDoesNotRenderResult(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "skill-install.json")
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	installSkillReceiptPathFunc(t, func() (string, error) {
-		close(entered)
-		<-release
-		return path, nil
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	type result struct {
-		code   int
-		stdout string
-		stderr string
-	}
-	done := make(chan result, 1)
-	go func() {
-		code, stdout, stderr := runCLIWithContext(t, ctx, []string{"skill", "receipt-path", "--json"}, "")
-		done <- result{code: code, stdout: stdout, stderr: stderr}
-	}()
-	<-entered
-	cancel()
-	close(release)
-	got := <-done
-	if got.code != 8 || got.stdout != "" || !strings.Contains(got.stderr, "skill cancelled") {
-		t.Fatalf("receipt-path cancelled after resolution = (%d, %q, %q)", got.code, got.stdout, got.stderr)
-	}
-}
-
-func TestSkillStatusVerifiedOutputsExit0AndCanonicalTarget(t *testing.T) {
-	installBuildVersion(t, "1")
-	root := t.TempDir()
-	target := filepath.Join(root, "canonical")
-	writeFileForSkillTest(t, filepath.Join(target, "one.txt"), "one")
-	writeFileForSkillTest(t, filepath.Join(target, skillinstall.IdentityFile), skillinstall.IdentityContent)
-	writeFileForSkillTest(t, filepath.Join(target, "SKILL.md"), "---\nname: pi-worker\n---\n")
-
-	receipt := skillinstall.Receipt{
-		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "1",
-		SkillsVersion:    skillinstall.PinnedSkillsVersion,
-		Outcome:          skillinstall.OutcomeInstalled,
-		Targets: []skillinstall.Target{{
-			Path: target,
-			Kind: "canonical",
-			Files: []skillinstall.FileHash{
-				{Path: "one.txt", SHA256: hashString(t, "one")},
-				{Path: skillinstall.IdentityFile, SHA256: hashString(t, skillinstall.IdentityContent)},
-				{Path: "SKILL.md", SHA256: hashString(t, "---\nname: pi-worker\n---\n")},
+// The values of a report come from files anyone may have edited, so each stays
+// on one line of at most 1024 runes.
+func TestSkillStatusHuman(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		inspection skillinstall.Inspection
+		code       int
+		stdout     string
+	}{
+		{
+			name: "everything",
+			code: 3,
+			inspection: skillinstall.Inspection{
+				Status: skillinstall.StatusStale, InstallerVersion: "0.5.0", ProgramVersion: "0.6.0",
+				ReceiptPath:     "/receipt\nstatus: verified\x7f",
+				VerifiedTargets: []string{"/verified\nforged"},
+				TrackedTargets:  []string{"/tracked"},
+				AffectedTargets: []skillinstall.AffectedTarget{{Path: "/affected\t1", State: "drifted", Recovery: []string{strings.Repeat("x", 1024), strings.Repeat("y", 1025)}}},
+				Recovery:        []string{skillinstall.SafeRecoveryCommand},
+				ExternalInspection: skillinstall.ExternalInspection{
+					State:   skillinstall.ExternalInspectionPerformed,
+					Targets: []skillinstall.ExternalTarget{{Path: "/external\rforged", Identity: skillinstall.ExternalIdentityLegacy}},
+				},
 			},
-		}},
-	}
-	path := filepath.Join(root, "skill-install.json")
-	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("status verified json = (%d, %q, %q)", code, stdout, stderr)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode status JSON %q: %v", stdout, err)
-	}
-	if got.Status != skillinstall.StatusVerified {
-		t.Fatalf("status = %s, want %s", got.Status, skillinstall.StatusVerified)
-	}
-	if len(got.VerifiedTargets) != 1 || got.VerifiedTargets[0] != filepath.Clean(target) {
-		t.Fatalf("verified targets = %v", got.VerifiedTargets)
-	}
-	if len(got.TrackedTargets) != 1 || got.TrackedTargets[0] != filepath.Clean(target) {
-		t.Fatalf("tracked targets = %v", got.TrackedTargets)
-	}
-	var document map[string]any
-	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
-		t.Fatalf("decode status document %q: %v", stdout, err)
-	}
-	external, ok := document["externalInspection"].(map[string]any)
-	if !ok || external["state"] != "unavailable" {
-		t.Fatalf("external inspection = %#v", document["externalInspection"])
-	}
-	if targets, ok := external["targets"].([]any); !ok || len(targets) != 0 {
-		t.Fatalf("external targets = %#v", external["targets"])
-	}
-
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("status verified human = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "status: verified") || !strings.Contains(stdout, "verified-targets:") ||
-		!strings.Contains(stdout, "external-inspection: unavailable") {
-		t.Fatalf("human status = %q", stdout)
-	}
-}
-
-func TestSkillStatusHumanOutputBoundsAndFlattensDynamicValues(t *testing.T) {
-	inspection := skillinstall.Inspection{
-		SchemaVersion:   skillinstall.SchemaVersion,
-		ReceiptPath:     "/receipt\ninjected-" + strings.Repeat("x", 2000),
-		Status:          skillinstall.StatusVerified,
-		VerifiedTargets: []string{"/verified\nforged"},
-		TrackedTargets:  []string{},
-		AffectedTargets: []skillinstall.AffectedTarget{},
-		Recovery:        []string{},
-		ExternalInspection: skillinstall.ExternalInspection{
-			State: skillinstall.ExternalInspectionUnavailable,
-			Targets: []skillinstall.ExternalTarget{{
-				Path:     "/external\nforged",
-				Identity: skillinstall.ExternalIdentityCurrent,
-			}},
+			stdout: "status: stale\n" +
+				"stale: installed by 0.5.0, running 0.6.0; recovery: npm install -g --foreground-scripts pi-worker\n" +
+				"receipt-path: /receipt status: verified \n" +
+				"verified-targets:\n- /verified forged\n" +
+				"affected-targets:\n- /affected 1 (drifted)\n  - " + strings.Repeat("x", 1024) + "\n  - " + strings.Repeat("y", 1023) + "…\n" +
+				"recovery:\n- npm install -g --foreground-scripts pi-worker\n" +
+				"external-inspection: performed\n" +
+				"external-targets:\n- /external forged (legacy)\n",
 		},
-	}
-	original := inspectSkillReceipt
-	inspectSkillReceipt = func(string) (skillinstall.Inspection, error) { return inspection, nil }
-	t.Cleanup(func() { inspectSkillReceipt = original })
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("skill status = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if strings.Contains(stdout, "\ninjected-") || strings.Contains(stdout, "\nforged") {
-		t.Fatalf("dynamic value created a forged line: %q", stdout)
-	}
-	for _, line := range strings.Split(strings.TrimSuffix(stdout, "\n"), "\n") {
-		if len([]rune(line)) > 1100 {
-			t.Fatalf("human status line is unbounded: %d runes", len([]rune(line)))
-		}
-	}
-}
-
-func TestSkillStatusMissingReceiptPathIsNotReady(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status missing = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if strings.Count(strings.TrimSpace(stdout), "\n") != 0 {
-		t.Fatalf("status json has multiple documents: %q", stdout)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode missing receipt JSON %q: %v", stdout, err)
-	}
-	if got.Status != skillinstall.StatusMissing || got.ReceiptPath != path {
-		t.Fatalf("missing-receipt output = %#v", got)
-	}
-	if got.VerifiedTargets == nil || got.TrackedTargets == nil || got.AffectedTargets == nil || got.Recovery == nil {
-		t.Fatalf("missing-receipt arrays must be non-null: %#v", got)
-	}
-	var document map[string]any
-	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
-		t.Fatalf("decode missing status document %q: %v", stdout, err)
-	}
-	external, ok := document["externalInspection"].(map[string]any)
-	if !ok || external["state"] != "unavailable" {
-		t.Fatalf("missing external inspection = %#v", document["externalInspection"])
-	}
-	if len(got.Recovery) != 1 || got.Recovery[0] != skillinstall.SafeRecoveryCommand {
-		t.Fatalf("missing-receipt recovery = %v", got.Recovery)
-	}
-}
-
-func TestSkillStatusMissingOrDriftedTargetsReturnExit3(t *testing.T) {
-	t.Run("missing target", func(t *testing.T) {
-		root := t.TempDir()
-		receipt := skillinstall.Receipt{
-			SchemaVersion:    skillinstall.SchemaVersion,
-			InstallerVersion: "1",
-			SkillsVersion:    "1",
-			Outcome:          skillinstall.OutcomeInstalled,
-			Targets: []skillinstall.Target{{
-				Path:  filepath.Join(root, "missing"),
-				Kind:  "canonical",
-				Files: []skillinstall.FileHash{{Path: "one.txt", SHA256: hashString(t, "one")}},
-			}},
-		}
-		path := filepath.Join(root, "skill-install.json")
-		writeReceiptForSkillTest(t, path, receipt)
-		installSkillReceiptPath(t, path)
-
-		code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
-		if code != 3 || stderr != "" {
-			t.Fatalf("status missing target = (%d, %q, %q)", code, stdout, stderr)
-		}
-		if !strings.Contains(stdout, "status: missing") {
-			t.Fatalf("status output = %q", stdout)
-		}
-		code, stdout, stderr = runCLI(t, []string{"skill", "status", "--json"}, "")
-		if code != 3 || stderr != "" {
-			t.Fatalf("status missing target json = (%d, %q, %q)", code, stdout, stderr)
-		}
-		var got skillinstall.Inspection
-		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-			t.Fatalf("decode missing target JSON %q: %v", stdout, err)
-		}
-		if len(got.Recovery) != 1 || got.Recovery[0] != skillinstall.SafeRecoveryCommand {
-			t.Fatalf("missing target recovery = %v", got.Recovery)
-		}
-	})
-
-	t.Run("hash drift", func(t *testing.T) {
-		root := t.TempDir()
-		target := filepath.Join(root, "target")
-		writeFileForSkillTest(t, filepath.Join(target, "one.txt"), "one")
-		receipt := skillinstall.Receipt{
-			SchemaVersion:    skillinstall.SchemaVersion,
-			InstallerVersion: "1",
-			SkillsVersion:    "1",
-			Outcome:          skillinstall.OutcomeInstalled,
-			Targets: []skillinstall.Target{{
-				Path:  target,
-				Kind:  "canonical",
-				Files: []skillinstall.FileHash{{Path: "one.txt", SHA256: hashString(t, "changed")}},
-			}},
-		}
-		path := filepath.Join(root, "skill-install.json")
-		writeReceiptForSkillTest(t, path, receipt)
-		installSkillReceiptPath(t, path)
-
-		code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-		if code != 3 || stderr != "" {
-			t.Fatalf("status drift = (%d, %q, %q)", code, stdout, stderr)
-		}
-		var got skillinstall.Inspection
-		if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-			t.Fatalf("decode drift JSON %q: %v", stdout, err)
-		}
-		if got.Status != skillinstall.StatusDrifted {
-			t.Fatalf("status = %s, want %s", got.Status, skillinstall.StatusDrifted)
-		}
-	})
-}
-
-func TestSkillStatusBlockedUnmanagedIncludesPathSpecificRecovery(t *testing.T) {
-	root := t.TempDir()
-	target := filepath.Join(root, "pi-worker")
-	writeFileForSkillTest(t, filepath.Join(target, "tool.txt"), "tool")
-	if err := os.WriteFile(filepath.Join(target, skillinstall.IdentityFile), []byte(skillinstall.IdentityContent), 0o600); err != nil {
-		t.Fatalf("write identity: %v", err)
-	}
-	writeFileForSkillTest(t, filepath.Join(target, "SKILL.md"), "---\nname: pi-worker\n---\n")
-	receipt := skillinstall.Receipt{
-		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "1",
-		SkillsVersion:    "1",
-		Outcome:          skillinstall.OutcomeBlocked,
-		Targets: []skillinstall.Target{{
-			Path: target,
-			Kind: "canonical",
-			Files: []skillinstall.FileHash{
-				{Path: "tool.txt", SHA256: hashString(t, "tool")},
-				{Path: skillinstall.IdentityFile, SHA256: hashString(t, skillinstall.IdentityContent)},
-				{Path: "SKILL.md", SHA256: hashString(t, "---\nname: pi-worker\n---\n")},
+		{
+			name: "nothing to list",
+			inspection: skillinstall.Inspection{
+				Status: skillinstall.StatusVerified, ReceiptPath: "/r",
+				ExternalInspection: skillinstall.ExternalInspection{State: skillinstall.ExternalInspectionUnavailable},
 			},
-		}},
-		AffectedTargets: []skillinstall.AffectedTarget{{
-			Path:     target,
-			State:    skillinstall.AffectedUnmanaged,
-			Recovery: []string{"Inspect and back up " + target + " before retrying.", "backup managed"},
-		}},
-		Recovery: []string{globalSkillRemoveCommand, globalSkillReinstallCommand},
-	}
-	path := filepath.Join(root, "skill-install.json")
-	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status unmanaged = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "status: blocked") || !strings.Contains(stdout, target+" (unmanaged)") || !strings.Contains(stdout, "backup managed") {
-		t.Fatalf("human status = %q", stdout)
-	}
-	if strings.Count(stdout, "backup managed") != 1 {
-		t.Fatalf("path-specific recovery must be rendered once: %q", stdout)
-	}
-
-	code, stdout, stderr = runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status unmanaged json = (%d, %q, %q)", code, stdout, stderr)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode JSON %q: %v", stdout, err)
-	}
-	if got.Status != skillinstall.StatusBlocked {
-		t.Fatalf("status = %s", got.Status)
-	}
-	if !containsRecovery(got.Recovery, globalSkillRemoveCommand) || !containsRecovery(got.Recovery, globalSkillReinstallCommand) {
-		t.Fatalf("recovery = %v", got.Recovery)
+			stdout: "status: verified\nreceipt-path: /r\nexternal-inspection: unavailable\n",
+		},
+	} {
+		cli := newTestCLI()
+		cli.useInspection(test.inspection, nil)
+		code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
+		if code != test.code || stdout != test.stdout || stderr != "" {
+			t.Errorf("%s = (%d, %q, %q), want (%d, %q)", test.name, code, stdout, stderr, test.code, test.stdout)
+		}
 	}
 }
 
-func TestSkillStatusBlockedDriftedConflictingAndMixedTargetStates(t *testing.T) {
-	root := t.TempDir()
-	managed := filepath.Join(root, "pi-worker")
-	drifted := filepath.Join(root, "drifted")
-	foreign := filepath.Join(root, "foreign")
-
-	writeFileForSkillTest(t, filepath.Join(managed, "tool.txt"), "managed")
-	writeFileForSkillTest(t, filepath.Join(drifted, "tool.txt"), "drifted")
-	if err := os.WriteFile(filepath.Join(managed, skillinstall.IdentityFile), []byte(skillinstall.IdentityContent), 0o600); err != nil {
-		t.Fatalf("write identity: %v", err)
+func TestSkillStatusJSON(t *testing.T) {
+	cli := newTestCLI()
+	cli.useInspection(skillinstall.Inspection{
+		SchemaVersion: 1, ReceiptPath: "/r", Status: skillinstall.StatusDrifted, InstallerVersion: "0.5.0", ProgramVersion: "0.6.0",
+		VerifiedTargets: []string{"/v"}, TrackedTargets: []string{"/v", "/a"},
+		AffectedTargets: []skillinstall.AffectedTarget{{Path: "/a", State: "drifted", Recovery: []string{"fix"}}},
+		Recovery:        []string{"redo"},
+		ExternalInspection: skillinstall.ExternalInspection{
+			State:   skillinstall.ExternalInspectionPerformed,
+			Targets: []skillinstall.ExternalTarget{{Path: "/e", Identity: skillinstall.ExternalIdentityLegacy}},
+		},
+	}, nil)
+	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
+	want := `{"schemaVersion":1,"receiptPath":"/r","status":"drifted","installerVersion":"0.5.0","programVersion":"0.6.0",` +
+		`"verifiedTargets":["/v"],"trackedTargets":["/v","/a"],"affectedTargets":[{"path":"/a","state":"drifted","recovery":["fix"]}],` +
+		`"recovery":["redo"],"externalInspection":{"state":"performed","targets":[{"path":"/e","identity":"legacy"}]}}` + "\n"
+	if code != 3 || stdout != want || stderr != "" {
+		t.Errorf("drifted = (%d, %q, %q), want exit 3 and %q", code, stdout, stderr, want)
 	}
 
-	receipt := skillinstall.Receipt{
-		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "1",
-		SkillsVersion:    "1",
-		Outcome:          skillinstall.OutcomeBlocked,
-		Targets: []skillinstall.Target{{
-			Path: managed,
-			Kind: "canonical",
-			Files: []skillinstall.FileHash{
-				{Path: "tool.txt", SHA256: hashString(t, "managed")},
-				{Path: skillinstall.IdentityFile, SHA256: hashString(t, skillinstall.IdentityContent)},
-			},
-		}, {
-			Path:  drifted,
-			Kind:  "canonical",
-			Files: []skillinstall.FileHash{{Path: "tool.txt", SHA256: hashString(t, "drifted")}},
-		}},
-		AffectedTargets: []skillinstall.AffectedTarget{{
-			Path:     managed,
-			State:    skillinstall.AffectedUnmanaged,
-			Recovery: []string{"backup managed"},
-		}, {
-			Path:     drifted,
-			State:    skillinstall.AffectedDrifted,
-			Recovery: []string{"backup drifted"},
-		}, {
-			Path:     foreign,
-			State:    skillinstall.AffectedConflicting,
-			Recovery: []string{"backup foreign"},
-		}},
-		Recovery: []string{"global remove all"},
-	}
-	path := filepath.Join(root, "skill-install.json")
-	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status mixed json = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if strings.Count(strings.TrimSpace(stdout), "\n") != 0 {
-		t.Fatalf("status mixed is not one document: %q", stdout)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode mixed JSON %q: %v", stdout, err)
-	}
-	if got.Status != skillinstall.StatusBlocked {
-		t.Fatalf("status = %s", got.Status)
-	}
-	if len(got.AffectedTargets) != 3 {
-		t.Fatalf("got affected = %v", got.AffectedTargets)
-	}
-	if got.AffectedTargets[0].State != skillinstall.AffectedDrifted || got.AffectedTargets[1].State != skillinstall.AffectedConflicting || got.AffectedTargets[2].State != skillinstall.AffectedUnmanaged {
-		t.Fatalf("affected states = %v", got.AffectedTargets)
-	}
-	if containsRecovery(got.Recovery, "global remove all") {
-		t.Fatalf("mixed affected paths should omit global recovery: %v", got.Recovery)
-	}
-
-	// Human output validates per-target recovery lines.
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status mixed = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "status: blocked") {
-		t.Fatalf("human status = %q", stdout)
-	}
-	if !strings.Contains(stdout, managed+" (unmanaged)") || !strings.Contains(stdout, "backup managed") {
-		t.Fatalf("human managed recovery = %q", stdout)
-	}
-	if !strings.Contains(stdout, drifted+" (drifted)") || !strings.Contains(stdout, "backup drifted") {
-		t.Fatalf("human drifted recovery = %q", stdout)
-	}
-	if !strings.Contains(stdout, foreign+" (conflicting)") || !strings.Contains(stdout, "backup foreign") {
-		t.Fatalf("human conflicting recovery = %q", stdout)
-	}
-}
-
-func TestSkillStatusMarkerlessUnmanagedConflictingPathOmitsGlobalRecovery(t *testing.T) {
-	root := t.TempDir()
-	managed := filepath.Join(root, "pi-worker")
-	writeFileForSkillTest(t, filepath.Join(managed, "tool.txt"), "tool")
-	receipt := skillinstall.Receipt{
-		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "1",
-		SkillsVersion:    "1",
-		Outcome:          skillinstall.OutcomeBlocked,
-		Targets: []skillinstall.Target{{
-			Path:  managed,
-			Kind:  "canonical",
-			Files: []skillinstall.FileHash{{Path: "tool.txt", SHA256: hashString(t, "tool")}},
-		}},
-		AffectedTargets: []skillinstall.AffectedTarget{{
-			Path:     managed,
-			State:    skillinstall.AffectedUnmanaged,
-			Recovery: []string{"backup managed"},
-		}},
-		Recovery: []string{"global remove all"},
-	}
-	path := filepath.Join(root, "skill-install.json")
-	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status markerless = (%d, %q, %q)", code, stdout, stderr)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode markerless JSON %q: %v", stdout, err)
-	}
-	if containsRecovery(got.Recovery, "global remove all") {
-		t.Fatalf("global recovery unexpectedly exposed: %v", got.Recovery)
-	}
-}
-
-func TestSkillStatusFailedReceiptExposesOnlyExactSafeRecovery(t *testing.T) {
-	for _, recovery := range [][]string{{skillinstall.SafeRecoveryCommand}, {"arbitrary"}, {skillinstall.SafeRecoveryCommand, "arbitrary"}} {
-		t.Run(strings.Join(recovery, "+"), func(t *testing.T) {
-			root := t.TempDir()
-			receipt := skillinstall.Receipt{
-				SchemaVersion:    skillinstall.SchemaVersion,
-				InstallerVersion: "1",
-				SkillsVersion:    "1",
-				Outcome:          skillinstall.OutcomeFailed,
-				Recovery:         recovery,
-			}
-			path := filepath.Join(root, "skill-install.json")
-			writeReceiptForSkillTest(t, path, receipt)
-			installSkillReceiptPath(t, path)
-
-			code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-			if code != 3 || stderr != "" {
-				t.Fatalf("status failed = (%d, %q, %q)", code, stdout, stderr)
-			}
-			var got skillinstall.Inspection
-			if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-				t.Fatalf("decode status JSON %q: %v", stdout, err)
-			}
-			want := []string{}
-			if len(recovery) == 1 && recovery[0] == skillinstall.SafeRecoveryCommand {
-				want = []string{skillinstall.SafeRecoveryCommand}
-			}
-			if !equalStringSlice(got.Recovery, want) {
-				t.Fatalf("recovery = %v, want %v", got.Recovery, want)
-			}
-		})
-	}
-}
-
-func TestSkillStatusSkippedAndFailedOutcomesReturnReadyStyleExit3(t *testing.T) {
-	for _, outcome := range []skillinstall.Outcome{skillinstall.OutcomeSkipped, skillinstall.OutcomeFailed} {
-		t.Run(string(outcome), func(t *testing.T) {
-			root := t.TempDir()
-			receipt := skillinstall.Receipt{
-				SchemaVersion:    skillinstall.SchemaVersion,
-				InstallerVersion: "1",
-				SkillsVersion:    "1",
-				Outcome:          outcome,
-			}
-			path := filepath.Join(root, "skill-install.json")
-			writeReceiptForSkillTest(t, path, receipt)
-			installSkillReceiptPath(t, path)
-
-			code, stdout, stderr := runCLI(t, []string{"skill", "status"}, "")
-			if code != 3 || stderr != "" {
-				t.Fatalf("status %s = (%d, %q, %q)", outcome, code, stdout, stderr)
-			}
-			if !strings.Contains(stdout, "status: "+string(outcome)) {
-				t.Fatalf("status output = %q", stdout)
-			}
-		})
-	}
-}
-
-func TestSkillStatusMalformedReceiptIsInternalFailure(t *testing.T) {
+	// The real inspection, of a receipt that does not exist and of a corrupt one.
+	cli = newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
-	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"installerVersion":"1","outcome":"installed"`), 0o600); err != nil {
-		t.Fatalf("write malformed receipt: %v", err)
-	}
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 9 || stdout != "" || !strings.Contains(stderr, "inspect skill status") {
-		t.Fatalf("malformed status = (%d, %q, %q)", code, stdout, stderr)
-	}
-}
-
-func TestSkillStatusUsageAndCancellationHaveNoStdout(t *testing.T) {
-	installSkillReceiptPath(t, filepath.Join(t.TempDir(), "skill-install.json"))
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json", "extra"}, "")
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
-		t.Fatalf("status usage = (%d, %q, %q)", code, stdout, stderr)
+	cli.useReceiptPath(path)
+	code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
+	want = fmt.Sprintf(`{"schemaVersion":1,"receiptPath":%q,"status":"missing","verifiedTargets":[],"trackedTargets":[],"affectedTargets":[],`+
+		`"recovery":["npm install -g --foreground-scripts pi-worker"],"externalInspection":{"state":"unavailable","targets":[]}}`, path) + "\n"
+	if code != 3 || stdout != want || stderr != "" {
+		t.Errorf("missing = (%d, %q, %q), want exit 3 and %q", code, stdout, stderr, want)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	code, stdout, stderr = runCLIWithContext(t, ctx, []string{"skill", "status", "--json"}, "")
-	if code != 8 || stdout != "" || !strings.Contains(stderr, "skill cancelled") {
-		t.Fatalf("status cancelled = (%d, %q, %q)", code, stdout, stderr)
+	writeFile(t, path, "{")
+	code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
+	if code != 9 || stdout != "" || !strings.HasPrefix(stderr, "pi-worker: inspect skill status: ") {
+		t.Errorf("corrupt receipt = (%d, %q, %q), want exit 9 and no document", code, stdout, stderr)
 	}
 }
 
-func TestSkillStatusCancellationAfterInspectionDoesNotRenderResult(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "skill-install.json")
-	installSkillReceiptPath(t, path)
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	installSkillInspector(t, func(string) (skillinstall.Inspection, error) {
-		close(entered)
-		<-release
-		return skillinstall.Inspection{
-			SchemaVersion: skillinstall.SchemaVersion,
-			ReceiptPath:   path,
-			Status:        skillinstall.StatusVerified,
-		}, nil
-	})
-
-	ctx, cancel := context.WithCancel(context.Background())
-	type result struct {
+func TestSkillReceiptPathAndFailures(t *testing.T) {
+	relative := filepath.Join("relative", "receipt.json")
+	at := func(path string, err error) func(*testCLI) {
+		return func(cli *testCLI) { cli.env.receiptPath = func() (string, error) { return path, err } }
+	}
+	for _, test := range []struct {
+		args   string
+		setup  func(*testCLI)
 		code   int
 		stdout string
 		stderr string
-	}
-	done := make(chan result, 1)
-	go func() {
-		code, stdout, stderr := runCLIWithContext(t, ctx, []string{"skill", "status", "--json"}, "")
-		done <- result{code: code, stdout: stdout, stderr: stderr}
-	}()
-	<-entered
-	cancel()
-	close(release)
-	got := <-done
-	if got.code != 8 || got.stdout != "" || !strings.Contains(got.stderr, "skill cancelled") {
-		t.Fatalf("status cancelled after inspection = (%d, %q, %q)", got.code, got.stdout, got.stderr)
+	}{
+		{args: "skill receipt-path", setup: at(absoluteReceiptPath, nil), stdout: absoluteReceiptPath + "\n"},
+		{args: "skill receipt-path --json", setup: at(absoluteReceiptPath, nil), stdout: fmt.Sprintf(`{"schemaVersion":1,"receiptPath":%q}`, absoluteReceiptPath) + "\n"},
+		{args: "skill receipt-path --json", setup: at(relative, nil), code: 9, stderr: fmt.Sprintf("skill receipt path must be absolute: %q", relative)},
+		{args: "skill status", setup: at(relative, nil), code: 9, stderr: fmt.Sprintf("skill receipt path must be absolute: %q", relative)},
+		{args: "skill receipt-path", setup: at("", errors.New("no home")), code: 9, stderr: "determine skill receipt path: no home"},
+		{args: "skill status --json", setup: func(cli *testCLI) { cli.useInspection(skillinstall.Inspection{}, errors.New("broken")) }, code: 9, stderr: "inspect skill status: broken"},
+	} {
+		cli := newTestCLI()
+		test.setup(cli)
+		if test.stderr != "" {
+			test.stderr = "pi-worker: " + test.stderr + "\n"
+		}
+		code, stdout, stderr := cli.run(t, strings.Fields(test.args), "")
+		if code != test.code || stdout != test.stdout || stderr != test.stderr {
+			t.Errorf("%s = (%d, %q, %q), want (%d, %q, %q)", test.args, code, stdout, stderr, test.code, test.stdout, test.stderr)
+		}
 	}
 }
 
-func TestSkillStatusStaleReportsVersionsAndRecovery(t *testing.T) {
-	installBuildVersion(t, "v0.6.0")
-	root := t.TempDir()
-	target := filepath.Join(root, "canonical")
-	writeFileForSkillTest(t, filepath.Join(target, "one.txt"), "one")
-	writeFileForSkillTest(t, filepath.Join(target, skillinstall.IdentityFile), skillinstall.IdentityContent)
-	writeFileForSkillTest(t, filepath.Join(target, "SKILL.md"), "---\nname: pi-worker\n---\n")
+// A command whose context ends at any step reports that and prints no result.
+func TestSkillEnded(t *testing.T) {
+	for _, during := range []string{"start", "path", "inspection"} {
+		for _, args := range []string{"skill status --json", "skill receipt-path"} {
+			if during == "inspection" && strings.HasPrefix(args, "skill receipt-path") {
+				continue
+			}
+			cli := newTestCLI()
+			ctx, cancel := context.WithCancel(context.Background())
+			end := func(at string) {
+				if at == during {
+					cancel()
+				}
+			}
+			end("start")
+			cli.env.receiptPath = func() (string, error) {
+				end("path")
+				return absoluteReceiptPath, nil
+			}
+			cli.env.inspectReceipt = func(string) (skillinstall.Inspection, error) {
+				if during != "inspection" {
+					t.Errorf("%s ended at %s inspected the receipt", args, during)
+				}
+				end("inspection")
+				return skillinstall.Inspection{Status: skillinstall.StatusVerified}, nil
+			}
+			code, stdout, stderr := cli.runContext(t, ctx, strings.Fields(args), "")
+			if code != 8 || stdout != "" || stderr != "pi-worker: skill cancelled\n" {
+				t.Errorf("%s ended at %s = (%d, %q, %q), want exit 8", args, during, code, stdout, stderr)
+			}
+		}
+	}
 
-	receipt := skillinstall.Receipt{
+	ctx, cancel := context.WithTimeout(context.Background(), 0)
+	defer cancel()
+	code, stdout, stderr := newTestCLI().runContext(t, ctx, []string{"skill", "status"}, "")
+	if code != 7 || stdout != "" || stderr != "pi-worker: skill timed out\n" {
+		t.Errorf("past its deadline = (%d, %q, %q), want exit 7", code, stdout, stderr)
+	}
+}
+
+// The installer writes this document and Load reads it back.
+func TestDurableReceiptJSONShape(t *testing.T) {
+	data, err := json.Marshal(skillinstall.Receipt{
 		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "0.5.0",
-		SkillsVersion:    skillinstall.PinnedSkillsVersion,
-		Outcome:          skillinstall.OutcomeInstalled,
-		Targets: []skillinstall.Target{{
-			Path: target,
-			Kind: "canonical",
-			Files: []skillinstall.FileHash{
-				{Path: "one.txt", SHA256: hashString(t, "one")},
-				{Path: skillinstall.IdentityFile, SHA256: hashString(t, skillinstall.IdentityContent)},
-				{Path: "SKILL.md", SHA256: hashString(t, "---\nname: pi-worker\n---\n")},
-			},
-		}},
-	}
-	path := filepath.Join(root, "skill-install.json")
-	writeReceiptForSkillTest(t, path, receipt)
-	installSkillReceiptPath(t, path)
-
-	code, stdout, stderr := runCLI(t, []string{"skill", "status", "--json"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status stale json = (%d, %q, %q)", code, stdout, stderr)
-	}
-	var got skillinstall.Inspection
-	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
-		t.Fatalf("decode status JSON %q: %v", stdout, err)
-	}
-	if got.Status != skillinstall.StatusStale {
-		t.Fatalf("status = %s, want %s", got.Status, skillinstall.StatusStale)
-	}
-	if got.InstallerVersion != "0.5.0" || got.ProgramVersion != "0.6.0" {
-		t.Fatalf("versions = (%q, %q), want (0.5.0, 0.6.0)", got.InstallerVersion, got.ProgramVersion)
-	}
-	if !equalStringSlice(got.Recovery, []string{skillinstall.SafeRecoveryCommand}) {
-		t.Fatalf("recovery = %v, want safe recovery", got.Recovery)
-	}
-	var document map[string]any
-	if err := json.Unmarshal([]byte(stdout), &document); err != nil {
-		t.Fatalf("decode status document %q: %v", stdout, err)
-	}
-	if document["installerVersion"] != "0.5.0" || document["programVersion"] != "0.6.0" {
-		t.Fatalf("document versions = (%v, %v)", document["installerVersion"], document["programVersion"])
-	}
-
-	code, stdout, stderr = runCLI(t, []string{"skill", "status"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("status stale human = (%d, %q, %q)", code, stdout, stderr)
-	}
-	if !strings.Contains(stdout, "status: stale") || !strings.Contains(stdout, "0.5.0") ||
-		!strings.Contains(stdout, "0.6.0") || !strings.Contains(stdout, skillinstall.SafeRecoveryCommand) {
-		t.Fatalf("human status = %q", stdout)
-	}
-}
-
-func installBuildVersion(t *testing.T, version string) {
-	t.Helper()
-	original := buildinfo.Version
-	buildinfo.Version = version
-	t.Cleanup(func() { buildinfo.Version = original })
-}
-
-func installSkillReceiptPathFunc(t *testing.T, resolver func() (string, error)) {
-	t.Helper()
-	original := resolveSkillReceiptPath
-	resolveSkillReceiptPath = resolver
-	t.Cleanup(func() { resolveSkillReceiptPath = original })
-}
-
-func installSkillReceiptPath(t *testing.T, path string) {
-	t.Helper()
-	installSkillReceiptPathFunc(t, func() (string, error) { return path, nil })
-}
-
-func installSkillInspector(t *testing.T, inspect func(string) (skillinstall.Inspection, error)) {
-	t.Helper()
-	original := inspectSkillReceipt
-	inspectSkillReceipt = inspect
-	t.Cleanup(func() { inspectSkillReceipt = original })
-}
-
-func writeReceiptForSkillTest(t *testing.T, path string, receipt skillinstall.Receipt) {
-	t.Helper()
-	if receipt.Targets == nil {
-		receipt.Targets = []skillinstall.Target{}
-	}
-	if receipt.AffectedTargets == nil {
-		receipt.AffectedTargets = []skillinstall.AffectedTarget{}
-	}
-	if receipt.Recovery == nil {
-		receipt.Recovery = []string{}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir %q: %v", filepath.Dir(path), err)
-	}
-	data, err := json.Marshal(receipt)
+		InstallerVersion: "0.1.0",
+		SkillsVersion:    "1.7.0",
+		Outcome:          skillinstall.OutcomeSkipped,
+		Targets:          []skillinstall.Target{},
+		AffectedTargets:  []skillinstall.AffectedTarget{},
+		Recovery:         []string{},
+	})
 	if err != nil {
-		t.Fatalf("marshal receipt: %v", err)
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatalf("write receipt: %v", err)
+	const want = `{"schemaVersion":1,"installerVersion":"0.1.0","skillsVersion":"1.7.0","outcome":"skipped","targets":[],"affectedTargets":[],"recovery":[]}`
+	if string(data) != want {
+		t.Errorf("receipt = %s, want %s", data, want)
 	}
-}
-
-func writeFileForSkillTest(t *testing.T, path, content string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("mkdir %q: %v", filepath.Dir(path), err)
+	path := filepath.Join(t.TempDir(), "receipt.json")
+	writeFile(t, path, want+"\n")
+	if _, err := skillinstall.Load(path); err != nil {
+		t.Errorf("load the written receipt: %v", err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write %q: %v", path, err)
-	}
-}
-
-func hashString(t *testing.T, value string) string {
-	t.Helper()
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
-
-func equalStringSlice(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			return false
-		}
-	}
-	return true
-}
-
-func containsRecovery(recovery []string, want string) bool {
-	for _, value := range recovery {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }

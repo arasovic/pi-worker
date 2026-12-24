@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/arasovic/pi-worker/internal/pi"
 )
 
 // schemaVersion is the current supported document version.
@@ -20,8 +22,8 @@ type Config struct {
 	MaxModelWorkers int    `json:"maxModelWorkers"`
 }
 
-// Empty returns a valid configuration with no default model.
-func Empty() Config {
+// empty returns the configuration of a machine with no document.
+func empty() Config {
 	return Config{SchemaVersion: schemaVersion, MaxModelWorkers: 3}
 }
 
@@ -44,17 +46,16 @@ func UserPath() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
-// Validate reports whether cfg is a well-formed configuration document.
-// The schema version must be 2. DefaultModel may be empty; a non-empty
-// value must be an exact provider/model selector: it must split at its
-// first slash into a non-empty provider and a non-empty id. Nothing about
-// the id's contents is inspected: the catalog a default is chosen from is
-// the authority on whether a name is usable, and this rule only decides
-// whether a name has a shape a name can have. The one asymmetry is the
-// provider half: a selector names the provider as everything before the
-// first slash, so a catalog entry whose provider itself contains a slash
-// can never be named by any selector. MaxModelWorkers must be positive.
-func Validate(cfg Config) error {
+// AdmissionDir returns the directory of the admission gate that belongs to the
+// configuration document at configPath.
+func AdmissionDir(configPath string) string {
+	return filepath.Join(filepath.Dir(configPath), "admission")
+}
+
+// validate requires schema version 2, a positive worker limit and, unless it is
+// empty, a default model of the form provider/id. The provider ends at the first
+// slash. The id is not inspected: the catalog decides which names exist.
+func validate(cfg Config) error {
 	if cfg.SchemaVersion != schemaVersion {
 		return fmt.Errorf("unsupported schemaVersion %d: want %d", cfg.SchemaVersion, schemaVersion)
 	}
@@ -65,11 +66,10 @@ func Validate(cfg Config) error {
 		return nil
 	}
 	model := cfg.DefaultModel
-	provider, id, found := strings.Cut(model, "/")
-	if !found {
+	if !strings.Contains(model, "/") {
 		return fmt.Errorf("invalid defaultModel %q: must be provider/id", model)
 	}
-	if provider == "" || id == "" {
+	if _, _, ok := pi.SplitModelSelector(model); !ok {
 		return fmt.Errorf("invalid defaultModel %q: provider and id must both be non-empty", model)
 	}
 	return nil

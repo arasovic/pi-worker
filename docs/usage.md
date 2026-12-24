@@ -58,7 +58,7 @@ command -v pi-worker
 ## Source build
 
 For the current checkout, the repository declares Go 1.26 language compatibility
-and a Go 1.26.1 toolchain:
+and a Go 1.26.12 toolchain:
 
 ```sh
 go build -o ./bin/pi-worker ./cmd/pi-worker

@@ -32,23 +32,23 @@ func ParseThinkingLevel(value string) (ThinkingLevel, bool) {
 	}
 }
 
-// SessionState is the narrow Pi state projection required to confirm the
+// sessionState is the narrow Pi state projection required to confirm the
 // active exact model and effective thinking level, plus the session file Pi
 // reported, empty when it reported none.
-type SessionState struct {
+type sessionState struct {
 	Model         ModelProjection
 	ThinkingLevel ThinkingLevel
 	SessionFile   string
 }
 
-// ThinkingLevelRejectedError reports a well-formed Pi rejection of an exact
+// thinkingLevelRejectedError reports a well-formed Pi rejection of an exact
 // thinking level. Worker policy may recover only by retaining the previously
-// confirmed Pi default; protocol and transport failures use different errors.
-type ThinkingLevelRejectedError struct {
+// confirmed Pi default. Protocol and transport failures use different errors.
+type thinkingLevelRejectedError struct {
 	Level ThinkingLevel
 }
 
-func (e *ThinkingLevelRejectedError) Error() string {
+func (e *thinkingLevelRejectedError) Error() string {
 	return fmt.Sprintf("thinking level rejected: %s", e.Level)
 }
 
@@ -57,18 +57,6 @@ type thinkingOutcome struct {
 	effective ThinkingLevel
 	fallback  bool
 	warning   string
-}
-
-func (o thinkingOutcome) apply(result WorkerResult) WorkerResult {
-	result.RequestedThinkingLevel = o.requested
-	result.ThinkingLevel = o.effective
-	result.ThinkingFallback = o.fallback
-	result.Warning = o.warning
-	return result
-}
-
-func thinkingLevelsContain(levels []ThinkingLevel, requested ThinkingLevel) bool {
-	return slices.Contains(levels, requested)
 }
 
 // lowestThinkingLevel returns the least-reasoning level among levels, by
@@ -83,11 +71,10 @@ func lowestThinkingLevel(levels []ThinkingLevel) (ThinkingLevel, bool) {
 	return "", false
 }
 
-// nearestThinkingLevel returns the level in levels closest to requested by
-// thinkingLevelOrder: the nearest level below the request when one exists,
-// otherwise the nearest level above it. It reports false when levels holds
-// none of the vocabulary. The order comes from thinkingLevelOrder, never
-// from the order Pi listed the levels.
+// nearestThinkingLevel returns the level in levels closest to requested. It
+// takes the nearest lower level when one exists and the nearest higher level
+// otherwise, ordered by thinkingLevelOrder whatever order Pi listed. It
+// reports false when levels holds no known level.
 func nearestThinkingLevel(levels []ThinkingLevel, requested ThinkingLevel) (ThinkingLevel, bool) {
 	requestedIndex := slices.Index(thinkingLevelOrder, requested)
 	if requestedIndex < 0 {
@@ -125,7 +112,7 @@ func thinkingNearestWarning(requested, effective ThinkingLevel) string {
 	return fmt.Sprintf("requested thinking=%s unavailable; continuing with nearest available thinking=%s", requested, effective)
 }
 
-func validateStateModel(state SessionState, provider, id string) error {
+func validateStateModel(state sessionState, provider, id string) error {
 	if state.Model.Provider != provider || state.Model.ID != id {
 		return newProtocolError("get_state confirmed a different active model")
 	}

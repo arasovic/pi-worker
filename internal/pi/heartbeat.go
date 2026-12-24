@@ -5,122 +5,52 @@ import (
 	"time"
 )
 
-// debugTimer is the small timer seam used by the lifecycle heartbeat. Tests
-// replace the sink factory with a deterministic timer; production uses a
-// standard library timer.
-type debugTimer interface {
-	C() <-chan time.Time
-	Reset(time.Duration)
-	Stop()
-}
+// heartbeatInterval is the silence after which a heartbeat line is written.
+const heartbeatInterval = 30 * time.Second
 
-type standardDebugTimer struct{ timer *time.Timer }
-
-func (t *standardDebugTimer) C() <-chan time.Time   { return t.timer.C }
-func (t *standardDebugTimer) Reset(d time.Duration) { t.timer.Reset(d) }
-func (t *standardDebugTimer) Stop()                 { t.timer.Stop() }
-
-func newStandardDebugTimer(d time.Duration) debugTimer {
-	return &standardDebugTimer{timer: time.NewTimer(d)}
-}
-
-// startHeartbeat starts the one lifecycle-wide liveness clock for this
-// worker. It deliberately does nothing for a disabled scope, and its returned
-// closure stops and joins the loop before returning.
-func (w *WorkerScope) startHeartbeat(alive func() bool) func() {
-	if !w.enabled() {
+// startHeartbeat writes a line for every interval in which this worker wrote
+// none, for as long as alive reports true. The returned function ends that and
+// waits for it. A nil scope starts nothing.
+func (w *WorkerScope) startHeartbeat(alive func() bool) (stop func()) {
+	if w == nil {
 		return func() {}
 	}
-
-	timerFactory := w.sink.newHeartbeatTimer
-	if timerFactory == nil {
-		timerFactory = newStandardDebugTimer
-	}
-	timer := timerFactory(debugHeartbeatInterval)
-	if timer == nil {
-		return func() {}
-	}
-
-	w.heartbeatMu.Lock()
-	if w.heartbeatRunning {
-		stop := w.heartbeatStop
-		w.heartbeatMu.Unlock()
-		timer.Stop()
-		return stop
-	}
-	stopCh := make(chan struct{})
-	done := make(chan struct{})
-	activity := make(chan struct{}, 1)
-	w.heartbeatRunning = true
-	w.heartbeatActivity = activity
-	w.lastActivity = w.Elapsed()
-	var stopOnce sync.Once
-	stop := func() {
-		stopOnce.Do(func() {
-			close(stopCh)
-			timer.Stop()
-			<-done
-			w.heartbeatMu.Lock()
-			w.heartbeatRunning = false
-			w.heartbeatActivity = nil
-			w.heartbeatStop = nil
-			w.heartbeatMu.Unlock()
-		})
-	}
-	w.heartbeatStop = stop
-	w.heartbeatMu.Unlock()
-
+	w.mu.Lock()
+	w.lastLine = time.Now()
+	w.mu.Unlock()
+	stopping, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		defer timer.Stop()
+		wait := w.sink.heartbeatInterval
 		for {
 			select {
-			case <-stopCh:
+			case <-stopping:
 				return
-			case <-activity:
-				resetDebugTimer(timer, debugHeartbeatInterval)
-			case tick := <-timer.C():
-				if alive != nil && !alive() {
-					return
-				}
-				elapsed := w.Elapsed()
-				w.heartbeatMu.Lock()
-				lastActivity := w.lastActivity
-				lastPhase := w.lastPhase
-				w.heartbeatMu.Unlock()
-				silence := elapsed - lastActivity
-				if silence < debugHeartbeatInterval {
-					resetDebugTimer(timer, debugHeartbeatInterval-silence)
-					continue
-				}
-				if lastPhase == "" {
-					lastPhase = "starting"
-				}
-				// The timer value is intentionally not used for the reported
-				// duration: the sink clock describes visible-line silence.
-				_ = tick
-				if w.sink.logHeartbeat(w, "phase=waiting-for-pi", "last-phase="+lastPhase,
-					"silence="+silence.Round(time.Millisecond).String(), "process=alive") {
-					// The heartbeat is itself a visible debug line, so the next
-					// silence interval begins here without feeding the loop's
-					// activity channel back into itself.
-					w.heartbeatMu.Lock()
-					w.lastActivity = elapsed
-					w.heartbeatMu.Unlock()
-				}
-				resetDebugTimer(timer, debugHeartbeatInterval)
+			case <-time.After(wait):
 			}
+			if !alive() {
+				return
+			}
+			wait = w.beat()
 		}
 	}()
-
-	return stop
+	return sync.OnceFunc(func() {
+		close(stopping)
+		<-done
+	})
 }
 
-func resetDebugTimer(timer debugTimer, d time.Duration) {
-	timer.Stop()
-	select {
-	case <-timer.C():
-	default:
+// beat writes a heartbeat line after a whole interval of silence. It returns how
+// long to wait before looking again.
+func (w *WorkerScope) beat() time.Duration {
+	interval := w.sink.heartbeatInterval
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	silence := time.Since(w.lastLine)
+	if silence < interval {
+		return interval - silence
 	}
-	timer.Reset(d)
+	w.writeLocked(&w.sink.heartbeat, debugWaiting,
+		"last-phase="+w.phase, "silence="+milliseconds(silence), "process=alive")
+	return interval
 }

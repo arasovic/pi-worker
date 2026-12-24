@@ -2,48 +2,30 @@ package buildinfo
 
 import "testing"
 
-func withBuildInfo(t *testing.T, version, commit, buildDate string) {
-	t.Helper()
-	oldVersion, oldCommit, oldBuildDate := Version, Commit, BuildDate
-	Version, Commit, BuildDate = version, commit, buildDate
-	t.Cleanup(func() {
-		Version = oldVersion
-		Commit = oldCommit
-		BuildDate = oldBuildDate
-	})
-}
-
-func TestCurrentReturnsSourceIdentity(t *testing.T) {
-	withBuildInfo(t, "dev", "unknown", "unknown")
-	if got := Current(); got != (Info{Version: "dev", Commit: "unknown", BuildDate: "unknown"}) {
-		t.Fatalf("got = %#v, want version=dev commit=unknown buildDate=unknown", got)
+func TestCurrent(t *testing.T) {
+	if got, want := Current(), (Info{"dev", "unknown", "unknown"}); got != want {
+		t.Errorf("Current() of a source build = %+v, want %+v", got, want)
+	}
+	version, commit, date := Version, Commit, BuildDate
+	t.Cleanup(func() { Version, Commit, BuildDate = version, commit, date })
+	Version, Commit, BuildDate = "v0.1.0", "abc123", "2026-08-11T00:00:00Z"
+	if got, want := Current(), (Info{"v0.1.0", "abc123", "2026-08-11T00:00:00Z"}); got != want {
+		t.Errorf("Current() = %+v, want %+v", got, want)
 	}
 }
 
-func TestCurrentReturnsValueCopy(t *testing.T) {
-	withBuildInfo(t, "v0.1.0", "0123456789abcdef0123456789abcdef01234567", "2026-08-11T00:00:00Z")
-	got := Current()
-	got.Version = "mutated"
-	if Version == "mutated" {
-		t.Fatalf("Current() returned alias to global state")
-	}
-}
-
-func TestInfoStringSourceBuild(t *testing.T) {
-	info := Info{Version: "dev", Commit: "unknown", BuildDate: "unknown"}
-	if got := info.String(); got != "dev" {
-		t.Fatalf("info.String() = %q, want %q", got, "dev")
-	}
-}
-
-func TestVersionStringForInjectedMetadata(t *testing.T) {
-	info := Info{
-		Version:   "v0.1.0",
-		Commit:    "0123456789abcdef0123456789abcdef01234567",
-		BuildDate: "2026-08-11T00:00:00Z",
-	}
-	const want = "v0.1.0 (commit 0123456789abcdef0123456789abcdef01234567, built 2026-08-11T00:00:00Z)"
-	if got := info.String(); got != want {
-		t.Fatalf("info.String() = %q, want %q", got, want)
+func TestInfoString(t *testing.T) {
+	for _, test := range []struct {
+		info Info
+		want string
+	}{
+		{Info{"v0.1.0", "abc123", "2026-08-11"}, "v0.1.0 (commit abc123, built 2026-08-11)"},
+		{Info{"dev", "abc123", "2026-08-11"}, "dev"},
+		{Info{"v0.1.0", "unknown", "2026-08-11"}, "v0.1.0"},
+		{Info{"v0.1.0", "abc123", "unknown"}, "v0.1.0"},
+	} {
+		if got := test.info.String(); got != test.want {
+			t.Errorf("%#v.String() = %q, want %q", test.info, got, test.want)
+		}
 	}
 }

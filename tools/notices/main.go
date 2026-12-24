@@ -1,12 +1,13 @@
+// Command notices writes THIRD_PARTY_NOTICES, or checks that the file matches
+// the modules a release bundles.
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"strings"
 
 	"github.com/arasovic/pi-worker/internal/releasenotice"
 )
@@ -33,7 +34,7 @@ func run(args []string) error {
 	}
 	path := remaining[0]
 
-	moduleCache, err := gomodcache()
+	moduleCache, err := releasenotice.ModuleCache(context.Background())
 	if err != nil {
 		return err
 	}
@@ -57,16 +58,4 @@ func run(args []string) error {
 		return err
 	}
 	return nil
-}
-
-func gomodcache() (string, error) {
-	cacheBytes, err := exec.Command("go", "env", "GOMODCACHE").Output()
-	if err != nil {
-		return "", err
-	}
-	cache := strings.TrimSpace(string(cacheBytes))
-	if cache == "" {
-		return "", fmt.Errorf("GOMODCACHE is empty")
-	}
-	return cache, nil
 }

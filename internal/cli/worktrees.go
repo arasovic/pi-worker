@@ -1,28 +1,27 @@
 package cli
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// worktreesOptions carries one parsed `pi-worker worktrees` invocation.
+// worktreesSchemaVersion versions the documents of "worktrees".
+const worktreesSchemaVersion = 1
+
 type worktreesOptions struct {
 	command string
 	name    string
-	json    bool
+	format  outputFormat
 	yes     bool
 }
-
-const worktreesSchemaVersion = 1
 
 type worktreeListEntry struct {
 	Name   string `json:"name"`
@@ -32,256 +31,171 @@ type worktreeListEntry struct {
 	Merged bool   `json:"merged"`
 }
 
-func worktreesCommand(parent context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+type removedWorktree struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Branch string `json:"branch"`
+}
+
+func (a *app) parseWorktrees(args []string) (action, error) {
 	opts, err := parseWorktreesArgs(args)
 	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: %v\n", err)
-		printUsage(stderr)
-		return 2
+		return nil, err
 	}
-	switch opts.command {
-	case "list":
-		return worktreesListCommand(parent, opts, stdout, stderr)
-	case "remove":
-		return worktreesRemoveCommand(parent, opts, stdin, stdout, stderr)
-	default:
-		fmt.Fprintf(stderr, "pi-worker: unknown worktrees command %q\n", opts.command)
-		printUsage(stderr)
-		return 2
-	}
+	return func(ctx context.Context) int {
+		if opts.command == "remove" {
+			return a.removeWorktree(ctx, opts)
+		}
+		return a.listWorktrees(ctx, opts.format)
+	}, nil
 }
 
-func worktreesRemoveCommand(parent context.Context, opts worktreesOptions, stdin io.Reader, stdout, stderr io.Writer) int {
-	if !opts.yes && (opts.json || !stdinIsTerminal()) {
-		fmt.Fprint(stderr, "pi-worker: worktrees remove needs --yes when it cannot ask\n")
-		return 2
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: determine workspace: %v\n", err)
-		return 9
-	}
-	entries, err := worktreeList(parent, cwd)
-	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: list worktrees: %v\n", err)
-		return 9
-	}
-	var selected *worktree.Entry
-	for i := range entries {
-		if entries[i].Name == opts.name {
-			v := entries[i]
-			selected = &v
-			break
-		}
-	}
-	if selected == nil {
-		fmt.Fprintf(stderr, "pi-worker: worktree %q not found\n", opts.name)
-		return 2
-	}
-	if err := worktree.ValidateRemove(*selected); err != nil {
-		fmt.Fprintf(stderr, "pi-worker: %v\n", err)
-		return 2
-	}
-	if !opts.yes {
-		renderWorktreeTable(stderr, []worktree.Entry{*selected})
-		fmt.Fprintln(stderr, "files git ignores in this checkout (for example build output, dependencies or local environment files) are deleted with it")
-		fmt.Fprintf(stderr, "remove worktree %q on branch %q at %q? [y/N] ", selected.Name, selected.Branch, selected.Path)
-		answerCh := make(chan string, 1)
-		go func() {
-			line, err := bufio.NewReader(stdin).ReadString('\n')
-			if err != nil && !errors.Is(err, io.EOF) {
-				line = ""
-			}
-			answerCh <- strings.ToLower(strings.TrimSpace(line))
-		}()
-		select {
-		case <-parent.Done():
-			fmt.Fprintln(stderr, "pi-worker: worktrees remove cancelled")
-			return 9
-		case answer := <-answerCh:
-			if answer != "y" && answer != "yes" {
-				if parent.Err() != nil {
-					fmt.Fprintln(stderr, "pi-worker: worktrees remove cancelled")
-					return 9
-				}
-				fmt.Fprintln(stdout, "nothing removed")
-				return 0
-			}
-			if parent.Err() != nil {
-				fmt.Fprintln(stderr, "pi-worker: worktrees remove cancelled")
-				return 9
-			}
-		}
-	}
-	if parent.Err() != nil {
-		fmt.Fprintln(stderr, "pi-worker: worktrees remove cancelled")
-		return 9
-	}
-	if err := worktree.Remove(parent, cwd, *selected); err != nil {
-		fmt.Fprintf(stderr, "pi-worker: %v\n", err)
-		return 9
-	}
-	if opts.json {
-		output := struct {
-			SchemaVersion int `json:"schemaVersion"`
-			Removed       struct {
-				Name   string `json:"name"`
-				Path   string `json:"path"`
-				Branch string `json:"branch"`
-			} `json:"removed"`
-		}{
-			SchemaVersion: worktreesSchemaVersion,
-		}
-		output.Removed.Name = selected.Name
-		output.Removed.Path = selected.Path
-		output.Removed.Branch = selected.Branch
-		data, err := json.Marshal(output)
-		if err != nil {
-			fmt.Fprintf(stderr, "pi-worker: encode worktrees: %v\n", err)
-			return 9
-		}
-		fmt.Fprintln(stdout, string(data))
-		return 0
-	}
-	fmt.Fprintf(stdout, "removed worktree %q on branch %q\n", selected.Name, selected.Branch)
-	return 0
-}
-
-func worktreesListCommand(parent context.Context, opts worktreesOptions, stdout, stderr io.Writer) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: determine workspace: %v\n", err)
-		return 9
-	}
-	entries, err := worktreeList(parent, cwd)
-	if err != nil {
-		fmt.Fprintf(stderr, "pi-worker: list worktrees: %v\n", err)
-		return 9
-	}
-	if entries == nil {
-		entries = []worktree.Entry{}
-	}
-	if opts.json {
-		listEntries := make([]worktreeListEntry, 0, len(entries))
-		for _, e := range entries {
-			listEntries = append(listEntries, worktreeListEntry{Name: e.Name, Path: e.Path, Branch: e.Branch, Dirty: e.Dirty, Merged: e.Merged})
-		}
-		output := struct {
-			SchemaVersion int                 `json:"schemaVersion"`
-			Worktrees     []worktreeListEntry `json:"worktrees"`
-		}{
-			SchemaVersion: worktreesSchemaVersion,
-			Worktrees:     listEntries,
-		}
-		data, err := json.Marshal(output)
-		if err != nil {
-			fmt.Fprintf(stderr, "pi-worker: encode worktrees: %v\n", err)
-			return 9
-		}
-		fmt.Fprintln(stdout, string(data))
-		return 0
-	}
-	if len(entries) == 0 {
-		fmt.Fprintln(stdout, "no managed worktrees")
-		return 0
-	}
-	renderWorktreeTable(stdout, entries)
-	return 0
-}
-
-func renderWorktreeTable(w io.Writer, entries []worktree.Entry) {
-	tab := tabwriter.NewWriter(w, 0, 4, 4, ' ', 0)
-	fmt.Fprintln(tab, "NAME\tPATH\tBRANCH\tDIRTY\tMERGED")
-	for _, e := range entries {
-		fmt.Fprintf(tab, "%s\t%s\t%s\t%t\t%t\n", e.Name, e.Path, e.Branch, e.Dirty, e.Merged)
-	}
-	tab.Flush()
-}
-
-// parseWorktreesArgs parses the `pi-worker worktrees` argv. Accepted
-// forms are `list [--json]` and `remove <name> [--yes] [--json]` where
-// the name is validated with worktree.ValidName and the two value-less
-// flags may appear in either order after the name. Every refusal is an
-// ordinary descriptive error: the top-level exit handling and usage
-// printing belong to the command wiring.
+// parseWorktreesArgs accepts "list [--json]" and "remove <name>" with --yes and
+// --json after the name.
 func parseWorktreesArgs(args []string) (worktreesOptions, error) {
-	opts := worktreesOptions{}
+	var opts worktreesOptions
 	if len(args) == 0 {
 		return opts, errors.New("worktrees requires a subcommand")
 	}
-	switch args[0] {
+	opts.command = args[0]
+	flags := args[1:]
+	switch opts.command {
 	case "list":
-		opts.command = args[0]
 	case "remove":
-		opts.command = args[0]
+		if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+			return opts, errors.New("worktrees remove requires a name")
+		}
+		if !worktree.ValidName(args[1]) {
+			return opts, invalidWorktreeNameError(args[1])
+		}
+		opts.name, flags = args[1], args[2:]
 	default:
 		return opts, fmt.Errorf("unknown worktrees command %q", args[0])
 	}
 
-	if opts.command == "list" {
-		seen := map[string]bool{}
-		for i := 1; i < len(args); i++ {
-			arg := args[i]
-			name, _, hasValue := strings.Cut(arg, "=")
-			switch name {
-			case "--json":
-				if hasValue {
-					return opts, fmt.Errorf("flag %s does not take a value", name)
-				}
-				if seen[name] {
-					return opts, fmt.Errorf("flag %s specified more than once", name)
-				}
-				seen[name] = true
-				opts.json = true
-			case "--yes":
-				return opts, fmt.Errorf("flag --yes is not valid with worktrees list")
-			default:
-				if strings.HasPrefix(arg, "-") {
-					return opts, fmt.Errorf("unknown flag %q", arg)
-				}
-				return opts, fmt.Errorf("unexpected argument %q", arg)
-			}
-		}
-		return opts, nil
-	}
-
-	if len(args) < 2 {
-		return opts, errors.New("worktrees remove requires a name")
-	}
-	nameArg := args[1]
-	if strings.HasPrefix(nameArg, "-") {
-		return opts, errors.New("worktrees remove requires a name")
-	}
-	if !worktree.ValidName(nameArg) {
-		return opts, invalidWorktreeNameError(nameArg)
-	}
-	opts.name = nameArg
-
-	seen := map[string]bool{}
-	for i := 2; i < len(args); i++ {
-		arg := args[i]
-		name, _, hasValue := strings.Cut(arg, "=")
-		switch name {
-		case "--json", "--yes":
-			if hasValue {
-				return opts, fmt.Errorf("flag %s does not take a value", name)
-			}
-			if seen[name] {
-				return opts, fmt.Errorf("flag %s specified more than once", name)
-			}
-			seen[name] = true
-			if name == "--json" {
-				opts.json = true
-			} else {
-				opts.yes = true
-			}
+	s := scanArgs(flags)
+	for s.scan() {
+		var err error
+		switch {
+		case s.name == "--json":
+			opts.format = jsonOutput
+			err = s.boolean()
+		case s.name == "--yes" && opts.command == "remove":
+			opts.yes = true
+			err = s.boolean()
+		case s.name == "--yes":
+			err = errors.New("flag --yes is not valid with worktrees list")
 		default:
-			if strings.HasPrefix(arg, "-") {
-				return opts, fmt.Errorf("unknown flag %q", arg)
-			}
-			return opts, fmt.Errorf("unexpected argument %q", arg)
+			err = s.unexpected()
+		}
+		if err != nil {
+			return opts, err
 		}
 	}
-
 	return opts, nil
+}
+
+// managedWorktrees lists the managed worktrees of the repository around dir,
+// the current directory. It returns a non-zero exit code, the reason reported,
+// when it cannot.
+func (a *app) managedWorktrees(ctx context.Context) (dir string, entries []worktree.Entry, code int) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", nil, a.fail("determine workspace: %v", err)
+	}
+	entries, err = a.env.worktrees(ctx, dir)
+	if err != nil {
+		return "", nil, a.fail("list worktrees: %v", err)
+	}
+	return dir, entries, exitOK
+}
+
+func (a *app) listWorktrees(ctx context.Context, format outputFormat) int {
+	_, entries, code := a.managedWorktrees(ctx)
+	if code != exitOK {
+		return code
+	}
+	if format == jsonOutput {
+		listed := make([]worktreeListEntry, 0, len(entries))
+		for _, entry := range entries {
+			listed = append(listed, worktreeListEntry(entry))
+		}
+		return a.printJSON("worktrees", struct {
+			SchemaVersion int                 `json:"schemaVersion"`
+			Worktrees     []worktreeListEntry `json:"worktrees"`
+		}{worktreesSchemaVersion, listed})
+	}
+	if len(entries) == 0 {
+		fmt.Fprintln(a.stdout, "no managed worktrees")
+		return exitOK
+	}
+	printWorktreeTable(a.stdout, entries)
+	return exitOK
+}
+
+func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
+	if !opts.yes && (opts.format == jsonOutput || !a.env.isTerminal()) {
+		fmt.Fprintln(a.stderr, "pi-worker: worktrees remove needs --yes when it cannot ask")
+		return exitUsage
+	}
+	dir, entries, code := a.managedWorktrees(ctx)
+	if code != exitOK {
+		return code
+	}
+	i := slices.IndexFunc(entries, func(e worktree.Entry) bool { return e.Name == opts.name })
+	if i < 0 {
+		fmt.Fprintf(a.stderr, "pi-worker: worktree %q not found\n", opts.name)
+		return exitUsage
+	}
+	selected := entries[i]
+	if err := worktree.ValidateRemove(selected); err != nil {
+		fmt.Fprintf(a.stderr, "pi-worker: %v\n", err)
+		return exitUsage
+	}
+
+	if !opts.yes {
+		confirmed, err := a.confirmRemoval(ctx, selected)
+		if err != nil {
+			return a.reportCancelledRemoval()
+		}
+		if !confirmed {
+			fmt.Fprintln(a.stdout, "nothing removed")
+			return exitOK
+		}
+	}
+	if ctx.Err() != nil {
+		return a.reportCancelledRemoval()
+	}
+	if err := worktree.Remove(ctx, dir, selected); err != nil {
+		return a.fail("%v", err)
+	}
+	if opts.format == jsonOutput {
+		return a.printJSON("worktrees", struct {
+			SchemaVersion int             `json:"schemaVersion"`
+			Removed       removedWorktree `json:"removed"`
+		}{worktreesSchemaVersion, removedWorktree{selected.Name, selected.Path, selected.Branch}})
+	}
+	fmt.Fprintf(a.stdout, "removed worktree %q on branch %q\n", selected.Name, selected.Branch)
+	return exitOK
+}
+
+// confirmRemoval shows what a removal deletes and asks.
+func (a *app) confirmRemoval(ctx context.Context, entry worktree.Entry) (bool, error) {
+	printWorktreeTable(a.stderr, []worktree.Entry{entry})
+	fmt.Fprintln(a.stderr, "files git ignores in this checkout (for example build output, dependencies or local environment files) are deleted with it")
+	return a.confirm(ctx, fmt.Sprintf("remove worktree %q on branch %q at %q? [y/N] ", entry.Name, entry.Branch, entry.Path))
+}
+
+// reportCancelledRemoval exits 9, where other cancelled commands exit 8.
+func (a *app) reportCancelledRemoval() int {
+	return a.fail("worktrees remove cancelled")
+}
+
+func printWorktreeTable(w io.Writer, entries []worktree.Entry) {
+	table := tabwriter.NewWriter(w, 0, 4, 4, ' ', 0)
+	fmt.Fprintln(table, "NAME\tPATH\tBRANCH\tDIRTY\tMERGED")
+	for _, entry := range entries {
+		fmt.Fprintf(table, "%s\t%s\t%s\t%t\t%t\n", entry.Name, entry.Path, entry.Branch, entry.Dirty, entry.Merged)
+	}
+	table.Flush()
 }

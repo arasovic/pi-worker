@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for git in tests, linked as "git" on PATH. It is committed because
+# macOS scans each newly written script for seconds before its first run.
+[ -n "$FAKE_GIT_HANG" ] && exec /bin/sleep 60
+# Fail the FAKE_GIT_NTH command that contains FAKE_GIT_FAIL, pass the others on.
+case "$*" in
+*"$FAKE_GIT_FAIL"*)
+	echo >>"$FAKE_GIT_COUNT"
+	[ "$(wc -l <"$FAKE_GIT_COUNT")" -eq "$FAKE_GIT_NTH" ] && exit 2
+	;;
+esac
+exec "$FAKE_GIT_REAL" "$@"

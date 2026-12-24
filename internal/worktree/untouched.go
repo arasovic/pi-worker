@@ -4,120 +4,75 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"time"
 )
 
-// RemoveUntouched removes exactly the managed checkout and its local
-// branch described by expected. Callers must supply a Prepared value
-// they have independently proven was never started; the function
-// itself verifies the worktree and branch are still untouched by
-// re-inventorying, checking HEADs, and atomically compare-and-deleting
-// the branch ref. It cannot know whether a worker started.
+// RemoveUntouched removes a worktree that Prepare made and that nothing has
+// written to. The caller must know that no worker started. It can only check
+// that the checkout is clean and that checkout and branch are still at the
+// prepared HEAD. Whether the branch is merged is not asked, because the
+// caller's HEAD may have moved since.
 func RemoveUntouched(ctx context.Context, cwd string, expected Prepared) error {
-	// Validate name before any Git call.
+	return newRepository().removeUntouched(ctx, cwd, expected)
+}
+
+func (r repository) removeUntouched(ctx context.Context, cwd string, expected Prepared) error {
 	if !ValidName(expected.Name) {
 		return fmt.Errorf("invalid worktree name %q", expected.Name)
 	}
-
-	// Resolve the repository root from cwd.
-	root, err := resolveMainRoot(ctx, cwd)
+	root, err := r.resolveMainRoot(ctx, cwd)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("resolve repository root: %w", ctxErr)
-		}
-		return fmt.Errorf("resolve repository root: %v", err)
+		return endedOr(ctx, "resolve repository root", fmt.Errorf("resolve repository root: %v", err))
+	}
+	if err := checkPrepared(root, expected); err != nil {
+		return err
 	}
 
-	// Compute exact managed path and branch; require expected identity.
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", expected.Name)
-	wantBranch := "run/" + expected.Name
-	if !samePath(expected.Path, wantPath) {
-		return fmt.Errorf("expected path %q does not match computed %q", expected.Path, wantPath)
-	}
-	if expected.Branch != wantBranch {
-		return fmt.Errorf("expected branch %q does not match computed %q", expected.Branch, wantBranch)
-	}
-
-	// Head must be non-empty for an untouched worktree.
-	if expected.Head == "" {
-		return fmt.Errorf("expected head is empty for worktree %q", expected.Name)
-	}
-
-	// List immediately before mutation to reconfirm the snapshot.
-	freshList, err := List(ctx, cwd)
+	fresh, err := r.find(ctx, cwd, expected.Name)
 	if err != nil {
-		return fmt.Errorf("list worktrees: %w", err)
+		return err
 	}
-	var fresh *Entry
-	for i := range freshList {
-		if freshList[i].Name == expected.Name {
-			v := freshList[i]
-			fresh = &v
-			break
-		}
-	}
-	if fresh == nil {
-		return fmt.Errorf("worktree %q not found: retry", expected.Name)
-	}
-
-	// Require the same checkout directory, branch, and Dirty=false. The
-	// two spellings are compared by identity: git lists the physical path
-	// of a repository reached through a symlink, so a string compare
-	// would call the same checkout a different one and every retry of a
-	// start that was refused would leave it behind. Ignore Merged because
-	// the caller HEAD may have moved or changed branch while the run
-	// waited.
 	if !samePath(fresh.Path, expected.Path) || fresh.Branch != expected.Branch {
-		return fmt.Errorf("worktree %q changed: retry", expected.Name)
+		return errChanged(expected.Name)
 	}
 	if fresh.Dirty {
 		return fmt.Errorf("refuse to remove worktree %q: checkout is dirty", expected.Name)
 	}
+	if err := r.requireHead(ctx, "checkout", expected, fresh.Path, "rev-parse", "HEAD"); err != nil {
+		return err
+	}
+	ref := "refs/heads/" + fresh.Branch
+	if err := r.requireHead(ctx, "branch", expected, root, "rev-parse", "--verify", "--quiet", ref); err != nil {
+		return err
+	}
+	// update-ref compares and deletes in one step, so a branch another process
+	// moves in the meantime survives.
+	return r.removeCheckout(ctx, root, fresh, "update-ref", "-d", ref, expected.Head)
+}
 
-	// Reconfirm checkout HEAD still equals expected.Head.
-	checkoutHead, err := runGitFunc(ctx, fresh.Path, "rev-parse", "HEAD")
+// checkPrepared requires expected to be what Prepare would have made in root.
+func checkPrepared(root string, expected Prepared) error {
+	path := filepath.Join(managedDir(root), expected.Name)
+	if !samePath(expected.Path, path) {
+		return fmt.Errorf("expected path %q does not match computed %q", expected.Path, path)
+	}
+	if branch := BranchFor(expected.Name); expected.Branch != branch {
+		return fmt.Errorf("expected branch %q does not match computed %q", expected.Branch, branch)
+	}
+	if expected.Head == "" {
+		return fmt.Errorf("expected head is empty for worktree %q", expected.Name)
+	}
+	return nil
+}
+
+// requireHead refuses unless the git command in dir still answers the prepared
+// HEAD.
+func (r repository) requireHead(ctx context.Context, what string, expected Prepared, dir string, args ...string) error {
+	head, err := r.git(ctx, dir, args...)
 	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("resolve checkout HEAD: %w", ctxErr)
-		}
-		return fmt.Errorf("worktree %q changed: retry", expected.Name)
+		return endedOr(ctx, "resolve "+what+" HEAD", errChanged(expected.Name))
 	}
-	if checkoutHead != expected.Head {
-		return fmt.Errorf("worktree %q changed: retry", expected.Name)
-	}
-
-	// Reconfirm branch ref HEAD still equals expected.Head.
-	branchRef := "refs/heads/" + fresh.Branch
-	branchHead, err := runGitFunc(ctx, root, "rev-parse", "--verify", "--quiet", branchRef)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return fmt.Errorf("resolve branch HEAD: %w", ctxErr)
-		}
-		return fmt.Errorf("worktree %q changed: retry", expected.Name)
-	}
-	if branchHead != expected.Head {
-		return fmt.Errorf("worktree %q changed: retry", expected.Name)
-	}
-
-	// All checks passed: remove the checkout without force.
-	if _, err := runGitFunc(ctx, root, "worktree", "remove", fresh.Path); err != nil {
-		return fmt.Errorf("remove worktree %q: %w", fresh.Path, err)
-	}
-
-	// Atomically delete the branch only if HEAD still matches.
-	// Passing expected.Head as the old value makes deletion fail rather
-	// than delete if another process moves the branch between validation
-	// and deletion.
-	branchRefDelete := "refs/heads/" + fresh.Branch
-	if _, err := runGitFunc(ctx, root, "update-ref", "-d", branchRefDelete, expected.Head); err != nil {
-		branchErr := err
-		// Attempt one restoration using WithoutCancel with a 10-second timeout.
-		restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		if _, restoreErr := runGitFunc(restoreCtx, root, "worktree", "add", fresh.Path, fresh.Branch); restoreErr != nil {
-			return fmt.Errorf("delete branch %q: %w; restore checkout %q from branch %q failed: %v", fresh.Branch, branchErr, fresh.Path, fresh.Branch, restoreErr)
-		}
-		return fmt.Errorf("delete branch %q: %w; checkout %q restored from branch %q", fresh.Branch, branchErr, fresh.Path, fresh.Branch)
+	if head != expected.Head {
+		return errChanged(expected.Name)
 	}
 	return nil
 }

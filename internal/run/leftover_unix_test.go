@@ -3,20 +3,23 @@
 package run
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strconv"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/pi"
 )
 
-// TestLeftoverHelperProcess is the helper entry point the leftover tests
-// start as a detached child. It returns at once in the ordinary test run
-// and sleeps when the child environment asks it to stay alive.
+// TestLeftoverHelperProcess is the detached child of the tests below.
 func TestLeftoverHelperProcess(t *testing.T) {
 	if os.Getenv("PI_WORKER_LEFTOVER_TEST_HELPER") != "1" {
 		return
@@ -24,29 +27,22 @@ func TestLeftoverHelperProcess(t *testing.T) {
 	time.Sleep(60 * time.Second)
 }
 
-// startLeftoverHelper starts this test binary as a detached helper in its
-// own session, carrying marker in its environment when non-empty, and
-// registers cleanup that kills and reaps it.
-func startLeftoverHelper(t *testing.T, marker string) *exec.Cmd {
-	t.Helper()
-	env := append(os.Environ(), "PI_WORKER_LEFTOVER_TEST_HELPER=1")
-	if marker != "" {
-		env = append(env, marker)
-	}
-	return startLeftoverHelperArgs(t, os.Args[0], env)
-}
-
-// startLeftoverHelperArgs starts this test binary as a detached helper
-// in its own session, with argv0 as argument zero and env as its
-// environment, and registers cleanup that kills and reaps it.
-func startLeftoverHelperArgs(t *testing.T, argv0 string, env []string) *exec.Cmd {
+// startHelper starts this test binary in a session of its own, with argv0 as
+// argument zero, and kills it when the test ends. extra goes first in its
+// environment.
+func startHelper(t *testing.T, argv0 string, extra ...string) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestLeftoverHelperProcess$")
 	cmd.Args[0] = argv0
-	cmd.Env = env
+	cmd.Env = append(extra, "PI_WORKER_LEFTOVER_TEST_HELPER=1")
+	for _, entry := range os.Environ() {
+		if len(extra) == 0 || !strings.HasPrefix(entry, runMarkerEnv+"=") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		t.Fatalf("start leftover helper: %v", err)
+		t.Fatalf("start helper: %v", err)
 	}
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
@@ -55,92 +51,77 @@ func startLeftoverHelperArgs(t *testing.T, argv0 string, env []string) *exec.Cmd
 	return cmd
 }
 
-func TestFindRunProcessesReportsOnlyTheMarkedProcess(t *testing.T) {
-	id := "leftover-test-" + strconv.Itoa(os.Getpid())
+func waitFor(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !done(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for " + what)
+		}
+	}
+}
+
+func TestFindRunProcesses(t *testing.T) {
+	// Unique, so that a second run of this test on the machine is not found.
+	id := fmt.Sprintf("leftover-%s-%d", t.Name(), os.Getpid())
 	since := time.Now()
-	first := startLeftoverHelper(t, RunMarkerEnv+"="+id)
-	startLeftoverHelper(t, RunMarkerEnv+"="+id+"x")
-	startLeftoverHelper(t, "")
+	marked := startHelper(t, os.Args[0], runMarkerEnv+"="+id)
+	startHelper(t, os.Args[0], runMarkerEnv+"="+id+"x")
+	startHelper(t, os.Args[0])
 
 	var found []LeftoverProcess
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		found = findRunProcesses(id, since)
-		if len(found) > 0 {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	want := []LeftoverProcess{{PID: first.Process.Pid, Name: filepath.Base(os.Args[0])}}
+	waitFor(t, "the marked helper", func() bool {
+		found = findRunProcesses(id, since, defaultProcessEnviron)
+		return len(found) > 0
+	})
+	want := []LeftoverProcess{{PID: marked.Process.Pid, Name: filepath.Base(os.Args[0])}}
 	if !reflect.DeepEqual(found, want) {
-		t.Fatalf("findRunProcesses = %+v, want %+v", found, want)
+		t.Errorf("found %+v, want %+v", found, want)
+	}
+
+	// A process older than the run is skipped without reading it.
+	got := findRunProcesses(id, time.Now().Add(time.Hour), func(int32) ([]string, error) {
+		t.Error("read the environment of an older process")
+		return nil, nil
+	})
+	if got != nil {
+		t.Errorf("found %+v after the run, want none", got)
 	}
 }
 
-func TestFindRunProcessesSkipsProcessesOlderThanSince(t *testing.T) {
-	id := "leftover-skip-" + strconv.Itoa(os.Getpid())
-	since := time.Now()
-	startLeftoverHelper(t, RunMarkerEnv+"="+id)
-
-	deadline := time.Now().Add(5 * time.Second)
-	found := false
-	for time.Now().Before(deadline) {
-		if len(findRunProcesses(id, since)) > 0 {
-			found = true
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !found {
-		t.Fatal("helper carrying the marker was never found")
-	}
-
-	original := processEnviron
-	var calls int
-	processEnviron = func(pid int32) ([]string, error) {
-		calls++
-		return original(pid)
-	}
-	t.Cleanup(func() { processEnviron = original })
-
-	got := findRunProcesses(id, time.Now().Add(time.Hour))
-	if len(got) != 0 {
-		t.Fatalf("findRunProcesses = %+v, want empty", got)
-	}
-	if calls != 0 {
-		t.Fatalf("processEnviron called %d times, want 0", calls)
-	}
-}
-
-// TestProcessEnvironReadsFirstEntryWithEmptyArgv0 is a regression test
-// for macOS: with an empty argv[0] the parser must not treat that empty
-// chunk as padding and skip a real environment entry. The marker is the
-// first environment entry, so a mis-parse hides it.
+// An empty argv[0] must not be taken for padding on macOS, which would skip
+// the first environment entry.
 func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
-	id := "leftover-argv0-" + strconv.Itoa(os.Getpid())
-	marker := RunMarkerEnv + "=" + id
-	env := []string{marker}
-	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, RunMarkerEnv+"=") {
-			continue
-		}
-		env = append(env, entry)
-	}
-	env = append(env, "PI_WORKER_LEFTOVER_TEST_HELPER=1")
-	cmd := startLeftoverHelperArgs(t, "", env)
+	marker := runMarkerEnv + "=argv0-" + t.Name()
+	cmd := startHelper(t, "", marker)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		got, err := processEnviron(int32(cmd.Process.Pid))
-		if err == nil {
-			for _, entry := range got {
-				if entry == marker {
-					return
-				}
-			}
+	waitFor(t, "the first environment entry", func() bool {
+		env, err := defaultProcessEnviron(int32(cmd.Process.Pid))
+		return err == nil && slices.Contains(env, marker)
+	})
+}
+
+func TestRunMarksItsProcessesAndReportsThoseLeft(t *testing.T) {
+	accepted := admitted(t, 1)
+	var helper *exec.Cmd
+	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+		if got := os.Getenv(runMarkerEnv); got != accepted.RunID {
+			t.Errorf("marker = %q, want %q", got, accepted.RunID)
 		}
-		time.Sleep(50 * time.Millisecond)
+		helper = startHelper(t, os.Args[0]) // inherits the environment
+		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed}
+	})
+
+	result, err := New(worker, accepted).Run(context.Background(), validRequest("a"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatalf("processEnviron never returned %q", marker)
+
+	want := []LeftoverProcess{{PID: helper.Process.Pid, Name: filepath.Base(os.Args[0])}}
+	if !reflect.DeepEqual(result.LeftoverProcesses, want) {
+		t.Errorf("leftovers = %+v, want %+v", result.LeftoverProcesses, want)
+	}
+	data, err := json.Marshal(want)
+	if err != nil || !strings.HasPrefix(string(data), `[{"pid":`) || !strings.Contains(string(data), `,"name":`) {
+		t.Errorf("leftovers JSON = %s, %v", data, err)
+	}
 }

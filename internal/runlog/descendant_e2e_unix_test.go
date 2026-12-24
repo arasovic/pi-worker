@@ -3,10 +3,13 @@
 package runlog
 
 import (
-	"bytes"
+	"bufio"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,120 +19,83 @@ import (
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
-// TestRecorderRecordsDetachedDescendantThatSurvives is the end-to-end
-// guard for the descendant sweeper: a real worker spawns a real
-// descendant in its own session, the recorder records that descendant
-// while the run is alive, and after the worker is SIGKILLed the record
-// still names the survivor, so Leftovers reports it. Without the sweeper
-// the descendant survives but the record never names it, and the final
-// assertion is where the guard fails.
-func TestRecorderRecordsDetachedDescendantThatSurvives(t *testing.T) {
-	oldInterval := descendantSweepInterval
-	descendantSweepInterval = 20 * time.Millisecond
-	t.Cleanup(func() { descendantSweepInterval = oldInterval })
+const roleEnv = "PI_WORKER_RUNLOG_TEST_ROLE"
 
-	binDir := t.TempDir()
-	bin := filepath.Join(binDir, "fakepi")
-	build := exec.Command("go", "build", "-o", bin, "github.com/arasovic/pi-worker/internal/testutil/fakepi")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build fakepi: %v\n%s", err, out)
+// TestHelperDetachedWorker is a worker that starts a descendant in a session of
+// its own, prints its pid and waits, as Pi does for a command of its bash tool.
+func TestHelperDetachedWorker(t *testing.T) {
+	switch os.Getenv(roleEnv) {
+	case "worker":
+		child := exec.Command(os.Args[0], "-test.run=^TestHelperDetachedWorker$")
+		child.Env = append(os.Environ(), roleEnv+"=descendant")
+		child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := child.Start(); err != nil {
+			os.Exit(1)
+		}
+		fmt.Println(child.Process.Pid)
+		io.Copy(io.Discard, os.Stdin)
+		os.Exit(0)
+	case "descendant":
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
+}
 
-	pidFile := filepath.Join(t.TempDir(), "detached.pid")
-	cmd := exec.Command(bin, "--mode", "rpc", "--tools", "read")
-	stdin, err := cmd.StdinPipe()
+// The record has to name the descendant while the run is alive, because nothing
+// links it to the run afterwards.
+func TestSurvivorsFindsADetachedDescendantOfAKilledWorker(t *testing.T) {
+	worker := exec.Command(os.Args[0], "-test.run=^TestHelperDetachedWorker$")
+	worker.Env = append(os.Environ(), roleEnv+"=worker")
+	worker.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := worker.StdinPipe()
 	if err != nil {
-		t.Fatalf("stdin pipe: %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = stdin.Close() })
-	cmd.Env = append(os.Environ(), "FAKEPI_SPAWN_DETACH_PIDFILE="+pidFile, "FAKEPI_HOLD=1")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start fakepi: %v", err)
+	defer stdin.Close()
+	stdout, err := worker.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := worker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { worker.Process.Kill() })
+	line, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil {
+		t.Fatalf("read the pid of the descendant: %v", err)
+	}
+	detached, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(detached, syscall.SIGKILL) })
 
+	machine := newScriptedMachine()
+	machine.sweepEvery = 10 * time.Millisecond
 	dir := t.TempDir()
-	recorder, err := Start(dir, time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	runDir := writeRunDir(t, dir, RunID(time.Now()), nil)
+	recorder, err := machine.start(runDir, filepath.Base(runDir), time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	recorder.WorkerProcess(time.Now(), 1, cmd.Process.Pid)
-
-	detachedPID := pollPIDFile(t, pidFile)
-	t.Cleanup(func() {
-		_ = syscall.Kill(detachedPID, syscall.SIGKILL)
-	})
-
-	// Poll the record for the descendant line. Do not fail inside the
-	// poll: the SIGKILL below is what the guard needs to reach, and the
-	// single failure point is the Leftovers assertion after Finish.
-	deadline := time.Now().Add(5 * time.Second)
-	found := false
-	for time.Now().Before(deadline) {
-		entries, _ := os.ReadDir(dir)
-		var content []byte
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".jsonl") {
-				content, _ = os.ReadFile(filepath.Join(dir, entry.Name()))
-			}
+	recorder.WorkerProcess(time.Now(), 1, worker.Process.Pid)
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		content, err := os.ReadFile(filepath.Join(runDir, RecordFileName))
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("no descendant line: %v: %s", err, content)
 		}
-		if bytes.Contains(content, []byte(`"event":"descendant"`)) {
-			found = true
+		if strings.Contains(string(content), `"event":"descendant"`) {
 			break
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
-	if !found {
-		t.Logf("record never named the detached descendant %d before the deadline", detachedPID)
-	}
-
-	_ = syscall.Kill(cmd.Process.Pid, syscall.SIGKILL)
-	if err := cmd.Wait(); err == nil {
-		t.Fatal("Wait after SIGKILL returned nil")
-	}
-
-	result := run.Result{SchemaVersion: 1, Status: "completed", Outcome: "completed"}
-	if err := recorder.Finish(time.Now(), &result, nil); err != nil {
+	worker.Process.Kill()
+	worker.Wait()
+	if err := recorder.Finish(time.Now(), &run.Result{}, nil); err != nil {
 		t.Fatalf("Finish: %v", err)
 	}
 
-	leftovers, err := Leftovers(dir)
-	if err != nil {
-		t.Fatalf("Leftovers: %v", err)
+	got, err := machine.reader(dir).Survivors()
+	if err != nil || len(got) != 1 || !slices.Contains(got[0].PIDs, detached) {
+		t.Fatalf("Survivors = %v, %v, want the detached descendant %d", got, err, detached)
 	}
-	if len(leftovers) != 1 {
-		t.Fatalf("leftovers = %+v, want exactly one entry", leftovers)
-	}
-	if !containsPID(leftovers[0].PIDs, detachedPID) {
-		t.Fatalf("leftover pids = %v, want the detached descendant %d", leftovers[0].PIDs, detachedPID)
-	}
-}
-
-// pollPIDFile polls path until it holds a positive pid.
-func pollPIDFile(t *testing.T, path string) int {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil && pid > 0 {
-				return pid
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pid file %s never became readable: %v", path, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// containsPID reports whether pids contains pid.
-func containsPID(pids []int, pid int) bool {
-	for _, p := range pids {
-		if p == pid {
-			return true
-		}
-	}
-	return false
 }

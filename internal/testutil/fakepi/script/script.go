@@ -28,6 +28,8 @@ type Step struct {
 	// directory, before continuing the sequence. It lets scripts leave a
 	// workspace path behind mid-run the way a real worker's tools would.
 	WriteFile string `json:"writeFile,omitempty"`
+	// WaitFile pauses until the file at path exists.
+	WaitFile string `json:"waitFile,omitempty"`
 	// SleepMS pauses before the next step.
 	SleepMS int `json:"sleepMs,omitempty"`
 	// Exit terminates fakepi immediately without further output.

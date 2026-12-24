@@ -2,404 +2,125 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// newRepoAt creates a one-commit repo at dir and chdirs into it.
-func newRepoAt(t *testing.T, dir string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatalf("mkdir repo: %v", err)
+// listedBy is a repository at root whose git lists the given worktrees and refs.
+func listedBy(root, worktrees, refs string) repository {
+	answers := map[string]string{
+		"rev-parse --git-dir":                                         filepath.Join(root, ".git"),
+		"rev-parse --git-common-dir":                                  filepath.Join(root, ".git"),
+		"rev-parse --show-toplevel":                                   root,
+		"rev-parse HEAD":                                              "abc123",
+		"worktree list --porcelain":                                   worktrees,
+		"for-each-ref --format=%(refname) refs/heads":                 refs,
+		"for-each-ref --merged=abc123 --format=%(refname) refs/heads": refs,
 	}
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("HOME", t.TempDir())
-	git := func(args ...string) {
-		t.Helper()
-		cmd := exec.Command("git", args...)
-		cmd.Dir = dir
-		if o, e := cmd.CombinedOutput(); e != nil {
-			t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), e, o)
-		}
-	}
-	git("init", "-q")
-	git("config", "user.email", "test@pi-worker")
-	git("config", "user.name", "pi-worker test")
-	if err := os.WriteFile(filepath.Join(dir, "file.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatalf("write file: %v", err)
-	}
-	git("add", "file.txt")
-	git("commit", "-q", "-m", "initial")
-	orig, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("getwd: %v", err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatalf("chdir: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(orig); err != nil {
-			t.Errorf("cleanup chdir: %v", err)
-		}
-	})
+	return repository{git: func(_ context.Context, _ string, args ...string) (string, error) {
+		return answers[strings.Join(args, " ")], nil // no answer is a clean status
+	}}
 }
 
-// --- List ---
-
-func TestListNoManagedWorktrees(t *testing.T) {
-	root := newTempRepo(t)
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 0 {
-		t.Fatalf("got %#v, want none", got)
-	}
-}
-
-func TestListOneExactCleanMergedPair(t *testing.T) {
-	root := newTempRepo(t)
-	if _, err := Prepare(context.Background(), root, "probe"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("got %#v, want one entry", got)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "probe")
-	if got[0] != (Entry{Name: "probe", Path: wantPath, Branch: "run/probe", Dirty: false, Merged: true}) {
-		t.Fatalf("entry = %#v", got[0])
-	}
-}
-
-// TestListTagDoesNotShadowManagedBranch verifies that an unrelated tag
-// with the same short name as a managed branch does not hide the real
-// branch from the inventory.
-func TestListTagDoesNotShadowManagedBranch(t *testing.T) {
-	root := newTempRepo(t)
-	if _, err := Prepare(context.Background(), root, "probe"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	gitRun(t, root, "tag", "run/probe")
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("got %#v, want one entry", got)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "probe")
-	if got[0] != (Entry{Name: "probe", Path: wantPath, Branch: "run/probe", Dirty: false, Merged: true}) {
-		t.Fatalf("entry = %#v", got[0])
-	}
-}
-
-func TestListDirtyAndUnmergedReportingSorted(t *testing.T) {
-	root := newTempRepo(t)
-	bravoPrep, err := Prepare(context.Background(), root, "bravo")
-	if err != nil {
-		t.Fatalf("Prepare bravo: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(bravoPrep.Path, "file.txt"), []byte("one\nmodified\n"), 0o644); err != nil {
-		t.Fatalf("dirty bravo: %v", err)
-	}
-	alphaPrep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare alpha: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(alphaPrep.Path, "file.txt"), []byte("alpha\n"), 0o644); err != nil {
-		t.Fatalf("stage alpha: %v", err)
-	}
-	gitRun(t, alphaPrep.Path, "add", "file.txt")
-	gitRun(t, alphaPrep.Path, "commit", "-q", "-m", "advance alpha")
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("got %#v, want two", got)
-	}
-	alphaP := filepath.Join(root, ".pi-worker", "worktrees", "alpha")
-	bravoP := filepath.Join(root, ".pi-worker", "worktrees", "bravo")
-	want := []Entry{
-		{Name: "alpha", Path: alphaP, Branch: "run/alpha", Dirty: false, Merged: false},
-		{Name: "bravo", Path: bravoP, Branch: "run/bravo", Dirty: true, Merged: true},
-	}
-	if got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("got %#v, want %#v", got, want)
-	}
-}
-
-func TestListDirtyWithUntrackedFilesHidden(t *testing.T) {
-	root := newTempRepo(t)
-	gitRun(t, root, "config", "status.showUntrackedFiles", "no")
-	prep, err := Prepare(context.Background(), root, "probe")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(prep.Path, "untracked.txt"), []byte("new\n"), 0o644); err != nil {
-		t.Fatalf("write untracked: %v", err)
-	}
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("got %#v, want one entry", got)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "probe")
-	if got[0] != (Entry{Name: "probe", Path: wantPath, Branch: "run/probe", Dirty: true, Merged: true}) {
-		t.Fatalf("entry = %#v", got[0])
-	}
-}
-
-func TestListIgnoresUnrelatedWorktreesAndBranches(t *testing.T) {
-	root := newTempRepo(t)
-	otherWorktree := filepath.Join(t.TempDir(), "other worktree")
-	gitRun(t, root, "worktree", "add", "-b", "feature", otherWorktree)
-	gitRun(t, root, "branch", "unrelated")
-	if _, err := Prepare(context.Background(), root, "probe"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "probe")
-	if len(got) != 1 || got[0] != (Entry{Name: "probe", Path: wantPath, Branch: "run/probe", Dirty: false, Merged: true}) {
-		t.Fatalf("got %#v, want one probe entry", got)
-	}
-}
-
-func TestListRejectsMissingCheckoutAndMismatchedBranch(t *testing.T) {
-	t.Run("managed branch without checkout", func(t *testing.T) {
-		root := newTempRepo(t)
-		gitRun(t, root, "branch", "run/missing")
-		got, err := List(context.Background(), root)
-		if err == nil || !strings.Contains(err.Error(), `managed branch "run/missing" is missing its checkout`) {
-			t.Fatalf("err = %v, want missing-checkout refusal", err)
-		}
-		if got != nil {
-			t.Fatalf("got %#v, want nil", got)
-		}
-	})
-
-	t.Run("managed checkout without branch", func(t *testing.T) {
-		root := t.TempDir()
-		withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
-			switch strings.Join(args, " ") {
-			case "rev-parse --git-dir":
-				return filepath.Join(root, ".git"), nil
-			case "rev-parse --git-common-dir":
-				return filepath.Join(root, ".git"), nil
-			case "rev-parse --show-toplevel":
-				return root, nil
-			case "rev-parse HEAD":
-				return "abc123", nil
-			case "worktree list --porcelain":
-				return "worktree " + filepath.Join(root, ".pi-worker", "worktrees", "alpha") + "\n", nil
-			case "for-each-ref --format=%(refname) refs/heads":
-				return "refs/heads/run/alpha\n", nil
-			case "for-each-ref --merged=abc123 --format=%(refname) refs/heads":
-				return "refs/heads/run/alpha\n", nil
-			default:
-				t.Fatalf("unexpected git call: %q in %q", strings.Join(args, " "), dir)
-				return "", nil
-			}
-		})
-		got, err := List(context.Background(), root)
-		if err == nil || !strings.Contains(err.Error(), "is missing its branch") {
-			t.Fatalf("err = %v, want missing-branch refusal", err)
-		}
-		if got != nil {
-			t.Fatalf("got %#v, want nil", got)
-		}
-	})
-
-	t.Run("managed checkout with mismatched branch", func(t *testing.T) {
-		root := t.TempDir()
-		withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
-			switch strings.Join(args, " ") {
-			case "rev-parse --git-dir":
-				return filepath.Join(root, ".git"), nil
-			case "rev-parse --git-common-dir":
-				return filepath.Join(root, ".git"), nil
-			case "rev-parse --show-toplevel":
-				return root, nil
-			case "rev-parse HEAD":
-				return "abc123", nil
-			case "worktree list --porcelain":
-				return "worktree " + filepath.Join(root, ".pi-worker", "worktrees", "alpha") + "\nbranch refs/heads/run/beta\n", nil
-			case "for-each-ref --format=%(refname) refs/heads":
-				return "refs/heads/run/beta\n", nil
-			case "for-each-ref --merged=abc123 --format=%(refname) refs/heads":
-				return "refs/heads/run/beta\n", nil
-			default:
-				t.Fatalf("unexpected git call: %q in %q", strings.Join(args, " "), dir)
-				return "", nil
-			}
-		})
-		got, err := List(context.Background(), root)
-		if err == nil || !strings.Contains(err.Error(), `points to "refs/heads/run/beta"`) {
-			t.Fatalf("err = %v, want mismatched-branch refusal", err)
-		}
-		if got != nil {
-			t.Fatalf("got %#v, want nil", got)
-		}
-	})
-}
-
-func TestListSpacesAndSubdirectoryInvocation(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "repo with spaces")
-	newRepoAt(t, dir)
-	root, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatalf("evalsymlinks: %v", err)
-	}
-	subdir := filepath.Join(root, "nested", "dir")
-	if err := os.MkdirAll(subdir, 0o755); err != nil {
-		t.Fatalf("mkdir subdir: %v", err)
-	}
-	if err := os.Chdir(subdir); err != nil {
-		t.Fatalf("chdir subdir: %v", err)
-	}
-	if _, err := Prepare(context.Background(), subdir, "spacey"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	got, err := List(context.Background(), subdir)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "spacey")
-	if len(got) != 1 || got[0] != (Entry{Name: "spacey", Path: wantPath, Branch: "run/spacey", Dirty: false, Merged: true}) {
-		t.Fatalf("got %#v, want one spacey entry", got)
-	}
-}
-
-func TestListMergedEvaluatedAgainstCallerHEAD(t *testing.T) {
-	root := newTempRepo(t)
-	gitRun(t, root, "branch", "-q", "-m", "caller-branch")
-	if _, err := Prepare(context.Background(), root, "advance"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	advancePath := filepath.Join(root, ".pi-worker", "worktrees", "advance")
-	if err := os.WriteFile(filepath.Join(advancePath, "file.txt"), []byte("one\nfrom managed\n"), 0o644); err != nil {
-		t.Fatalf("write advance: %v", err)
-	}
-	gitRun(t, advancePath, "add", "file.txt")
-	gitRun(t, advancePath, "commit", "-q", "-m", "advance the managed pair")
-	if b := gitRun(t, root, "rev-parse", "--abbrev-ref", "HEAD"); b != "caller-branch" {
-		t.Fatalf("caller HEAD = %q, want caller-branch", b)
-	}
-	got, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "advance")
-	if len(got) != 1 || got[0] != (Entry{Name: "advance", Path: wantPath, Branch: "run/advance", Dirty: false, Merged: false}) {
-		t.Fatalf("got %#v, want advance unmerged", got)
-	}
-}
-
-func TestListCheckoutStatusFailureSurfacesPath(t *testing.T) {
+// Nothing is listed, and so nothing can be removed, when git says anything that
+// the managed layout does not explain.
+func TestListJudgesWhatGitSays(t *testing.T) {
 	root := t.TempDir()
-	managedPath := filepath.Join(root, ".pi-worker", "worktrees", "alpha")
-	withRunGitFunc(t, func(ctx context.Context, dir string, args ...string) (string, error) {
-		cmd := strings.Join(args, " ")
-		if isStatusCall(cmd) {
-			return "", fmt.Errorf("mock status failure for %q", dir)
+	dir := managedDir(root)
+	path := func(name string) string { return filepath.Join(dir, name) }
+	at := func(path string, lines ...string) string {
+		return "worktree " + path + "\n" + strings.Join(lines, "\n") + "\n\n"
+	}
+	managed := func(name string, extra ...string) string {
+		return at(path(name), append([]string{"HEAD abc123", "branch refs/heads/run/" + name}, extra...)...)
+	}
+	ref := func(name string) string { return "refs/heads/run/" + name + "\n" }
+	long := strings.Repeat("a", 64)
+
+	for name, tc := range map[string]struct {
+		worktrees, refs string
+		names           []string
+		want            string
+	}{
+		"nothing": {},
+		"sorted by name": {
+			worktrees: managed("bravo") + managed("alpha"),
+			refs:      ref("bravo") + ref("alpha"),
+			names:     []string{"alpha", "bravo"},
+		},
+		"other worktrees and refs are ignored": {
+			worktrees: at("/elsewhere", "detached", "bare", "locked reason", "prunable stale") +
+				at(filepath.Dir(dir), "branch refs/heads/feature") + managed(long),
+			refs:  "refs/tags/run/a\nrun/b\nrefs/heads/feature/run/c\n\nrefs/heads/main\n" + ref(long),
+			names: []string{long},
+		},
+		"block without a path":     {worktrees: "branch refs/heads/run/alpha\n", want: "entry missing worktree path"},
+		"two path lines":           {worktrees: at(path("alpha"), "worktree "+path("alpha")), want: "duplicate worktree line"},
+		"two branch lines":         {worktrees: managed("alpha", "branch refs/heads/run/alpha"), want: "duplicate branch line"},
+		"unknown line":             {worktrees: managed("alpha", "bogus value"), want: "unexpected line"},
+		"overlong line":            {worktrees: at(strings.Repeat("x", 128*1024)), want: "token too long"},
+		"too many worktrees":       {worktrees: strings.Repeat(at("/x", "branch refs/heads/x"), 4097), want: "too many entries"},
+		"no branch":                {worktrees: at(path("alpha")), refs: ref("alpha"), want: "is missing its branch"},
+		"detached":                 {worktrees: at(path("alpha"), "detached"), refs: ref("alpha"), want: "is missing its branch"},
+		"another branch":           {worktrees: at(path("alpha"), "branch refs/heads/run/beta"), refs: ref("beta"), want: `points to "refs/heads/run/beta"`},
+		"bare":                     {worktrees: managed("alpha", "bare"), want: "is bare"},
+		"locked":                   {worktrees: managed("alpha", "locked"), want: "is locked"},
+		"prunable":                 {worktrees: managed("alpha", "prunable"), want: "is prunable"},
+		"listed twice":             {worktrees: managed("alpha") + managed("alpha"), want: "duplicate managed checkout"},
+		"the managed directory":    {worktrees: at(dir), want: "is missing a name"},
+		"nested path":              {worktrees: at(path("a/b")), want: "is nested"},
+		"invalid name":             {worktrees: at(path("Bad_Name")), want: "has invalid name"},
+		"overlong name":            {worktrees: at(path(long + "a")), want: "has invalid name"},
+		"relative path":            {worktrees: at("relative/path"), want: "is not absolute"},
+		"unclean path":             {worktrees: at(dir + "/./alpha"), want: "is not clean"},
+		"checkout without its ref": {worktrees: managed("alpha"), want: `is missing branch "run/alpha"`},
+		"ref without its checkout": {refs: ref("alpha"), want: `managed branch "run/alpha" is missing its checkout`},
+		"invalid ref name":         {refs: ref("Bad"), want: "has invalid name"},
+		"ref twice":                {refs: ref("alpha") + ref("alpha"), want: "duplicate managed branch"},
+		"too many refs":            {refs: strings.Repeat("refs/heads/x\n", 4097), want: "too many entries"},
+		"overlong ref":             {refs: ref(strings.Repeat("x", 128*1024)), want: "token too long"},
+	} {
+		entries, err := listedBy(root, tc.worktrees, tc.refs).list(t.Context(), root)
+		if tc.want != "" {
+			if entries != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("%s: list = %+v, %v, want %q", name, entries, err, tc.want)
+			}
+			continue
 		}
-		switch cmd {
-		case "rev-parse --git-dir":
-			return filepath.Join(root, ".git"), nil
-		case "rev-parse --git-common-dir":
-			return filepath.Join(root, ".git"), nil
-		case "rev-parse --show-toplevel":
-			return root, nil
-		case "rev-parse HEAD":
-			return "abc123", nil
-		case "worktree list --porcelain":
-			return "worktree " + root + "\nHEAD abc123\nbranch refs/heads/main\n\n" +
-				"worktree " + managedPath + "\nHEAD abc123\nbranch refs/heads/run/alpha\n", nil
-		case "for-each-ref --format=%(refname) refs/heads":
-			return "refs/heads/main\nrefs/heads/run/alpha\n", nil
-		case "for-each-ref --merged=abc123 --format=%(refname) refs/heads":
-			return "refs/heads/main\nrefs/heads/run/alpha\n", nil
-		default:
-			t.Fatalf("unexpected git call: %q in %q", cmd, dir)
-			return "", nil
+		var want []Entry
+		for _, listed := range tc.names {
+			want = append(want, Entry{Name: listed, Path: path(listed), Branch: BranchFor(listed), Merged: true})
 		}
-	})
-	got, err := List(context.Background(), root)
-	if err == nil || !strings.Contains(err.Error(), managedPath) {
-		t.Fatalf("err = %v, want it to contain managed path %q", err, managedPath)
-	}
-	if !strings.Contains(err.Error(), "mock status failure") {
-		t.Fatalf("err = %v, want it to contain mock failure", err)
-	}
-	if got != nil {
-		t.Fatalf("got %#v, want nil", got)
-	}
-}
-
-// TestListDifferentlyCasedRoot finds a managed checkout when the
-// repository is reached through a spelling of the root that differs from
-// the one git recorded.
-func TestListDifferentlyCasedRoot(t *testing.T) {
-	root := newTempRepo(t)
-	if _, err := Prepare(context.Background(), root, "probe"); err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-	want, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List from canonical root: %v", err)
-	}
-	if len(want) != 1 {
-		t.Fatalf("got %#v, want the probe entry", want)
-	}
-
-	alt := alternateCase(root)
-	altInfo, altErr := os.Stat(alt)
-	rootInfo, rootErr := os.Stat(root)
-	if altErr != nil || rootErr != nil || !os.SameFile(altInfo, rootInfo) {
-		t.Skipf("%q is not the same directory as %q: this test needs a case-insensitive filesystem", alt, root)
-	}
-
-	got, err := List(context.Background(), alt)
-	if err != nil {
-		t.Fatalf("List from differently-cased root %q: %v", alt, err)
-	}
-	if len(got) != len(want) {
-		t.Fatalf("got %#v, want %#v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("entry %d = %#v, want %#v", i, got[i], want[i])
+		if err != nil || !slices.Equal(entries, want) {
+			t.Errorf("%s: list = %+v, %v, want %+v", name, entries, err, want)
 		}
 	}
 }
 
-// alternateCase flips the case of the last ASCII letter in path, naming
-// the same file on a case-insensitive filesystem.
-func alternateCase(path string) string {
-	b := []byte(path)
-	for i := len(b) - 1; i >= 0; i-- {
-		c := b[i]
-		switch {
-		case c >= 'a' && c <= 'z':
-			b[i] = c - ('a' - 'A')
-			return string(b)
-		case c >= 'A' && c <= 'Z':
-			b[i] = c + ('a' - 'A')
-			return string(b)
+func TestListFailsWhenAStepFails(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha := mustPrepare(t, root, "alpha")
+	for step, want := range map[string]string{
+		"rev-parse --git-dir":                     "resolve repository root: ",
+		"rev-parse HEAD":                          "resolve caller HEAD: ",
+		"worktree list":                           "list worktrees: ",
+		"for-each-ref --format":                   "list run branches: ",
+		"for-each-ref --merged":                   "list merged run branches: ",
+		"-c status.showUntrackedFiles=all status": fmt.Sprintf("inspect worktree %q: ", alpha.Path),
+	} {
+		repo := gitWith(func(_ context.Context, command string) error {
+			if strings.HasPrefix(command, step) {
+				return errors.New("injected")
+			}
+			return nil
+		})
+		if entries, err := repo.list(t.Context(), root); entries != nil || err == nil || err.Error() != want+"injected" {
+			t.Errorf("%s fails: list = %+v, %v, want %q", step, entries, err, want+"injected")
 		}
 	}
-	return ""
 }

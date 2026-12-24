@@ -184,6 +184,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			switch {
 			case step.Exit:
 				return 0
+			case step.WaitFile != "":
+				for _, err := os.Stat(step.WaitFile); err != nil; _, err = os.Stat(step.WaitFile) {
+					time.Sleep(10 * time.Millisecond)
+				}
 			case step.SleepMS > 0:
 				time.Sleep(time.Duration(step.SleepMS) * time.Millisecond)
 			case step.Response != nil:

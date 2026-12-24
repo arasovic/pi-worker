@@ -1,0 +1,59 @@
+package gitchange
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseNumstat(t *testing.T) {
+	t.Parallel()
+	got, err := parseNumstatTracked("1\t2\ta b\x00-\t-\tbin\x003\t0\ttab\there\x00")
+	want := []FileChange{{Path: "a b", Added: 1, Deleted: 2}, {Path: "bin", Binary: true}, {Path: "tab\there", Added: 3}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("tracked = %+v, %v, want %+v", got, err, want)
+	}
+	for _, record := range []string{"1", "1\t2", "x\t1\ta", "1\tx\ta", "-\t1\ta", "1\t1\t"} {
+		if got, err := parseNumstatTracked(record + "\x00"); err == nil {
+			t.Errorf("tracked %q = %+v, want an error", record, got)
+		}
+	}
+
+	one, err := parseNumstatNoIndex("4\t0\t\x00/dev/null\x00new\x00")
+	if err != nil || one != (FileChange{Path: "new", Added: 4}) {
+		t.Errorf("no-index = %+v, %v, want new +4", one, err)
+	}
+	for _, out := range []string{"", "1\t0\t\x00", "\x00/dev/null\x00new\x00", "x\t0\t\x00a\x00b\x00", "1\t0\tpath\x00a\x00b\x00", "1\t0\t\x00/dev/null\x00\x00"} {
+		if got, err := parseNumstatNoIndex(out); err == nil {
+			t.Errorf("no-index %q = %+v, want an error", out, got)
+		}
+	}
+}
+
+func TestParseIndexMarkers(t *testing.T) {
+	t.Parallel()
+	for out, unsafe := range map[string]bool{
+		"H a\x00M b\x00": false,
+		"H a\x00S b\x00": true,
+		"h a\x00":        true,
+		"z a\x00":        true,
+	} {
+		if got, err := parseIndexMarkers(out); err != nil || got != unsafe {
+			t.Errorf("markers %q = %v, %v, want %v", out, got, err, unsafe)
+		}
+	}
+	for _, out := range []string{"H\x00", "H \x00", "Hxa\x00"} {
+		if _, err := parseIndexMarkers(out); err == nil {
+			t.Errorf("markers %q: no error", out)
+		}
+	}
+}
+
+// A scanner would stop at 64 KiB and drop every stash entry after it.
+func TestNonEmptyLinesKeepsALongLine(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("a", 70000)
+	if got := nonEmptyLines(long + "\n\nshort\n"); !reflect.DeepEqual(got, []string{long, "short"}) {
+		t.Errorf("got %d lines, want the long one and short", len(got))
+	}
+}

@@ -2,381 +2,137 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/config"
 	"github.com/arasovic/pi-worker/internal/doctor"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
-	"github.com/arasovic/pi-worker/internal/run"
-	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
-func readyDoctorDependencies() doctor.Dependencies {
+// readyDoctor is a machine that passes every check, listing its models from
+// catalog.
+func readyDoctor(catalog *stubCatalog) doctor.Dependencies {
+	catalog.models = []pi.ModelProjection{{Provider: "acme", ID: "model"}}
 	return doctor.Dependencies{
 		Lookup:  func(string) (string, error) { return "pi", nil },
 		Version: func(context.Context, string) (string, error) { return piversion.VerifiedVersion, nil },
 		LoadConfig: func() (config.Config, error) {
 			return config.Config{SchemaVersion: 1, DefaultModel: "acme/model"}, nil
 		},
-		Catalog:   &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}},
-		Workspace: func() (string, error) { return ".", nil },
-		GitInspector: &doctorInspector{
-			state: &run.GitState{Head: "deadbeef", Branch: "main"},
+		CatalogFactory: func(string) pi.ModelCatalog { return catalog },
+		Workspace:      func() (string, error) { return ".", nil },
+		InspectGit: func(context.Context, string) (*gitchange.State, error) {
+			return &gitchange.State{Head: "deadbeef", Branch: "main"}, nil
 		},
 	}
 }
 
-// doctorInspector is a hermetic GitInspector for CLI tests: it returns the
-// configured state without running git, so doctor's human output and JSON
-// stay deterministic.
-type doctorInspector struct {
-	state *run.GitState
-	err   error
-}
-
-func (d *doctorInspector) Inspect(context.Context, string) (*run.GitState, error) {
-	return d.state, d.err
-}
-
-func installDoctorDependencies(t *testing.T, deps doctor.Dependencies) {
-	t.Helper()
-	original := newDoctorDependencies
-	newDoctorDependencies = func(debug *pi.DebugSink) doctor.Dependencies {
-		deps.Debug = debug
-		return deps
-	}
-	t.Cleanup(func() { newDoctorDependencies = original })
-}
-
-func TestDoctorHumanOutputKeepsSixChecksInOrder(t *testing.T) {
-	// This catches a CLI formatter that hides a check or changes the runner's
-	// contract order, making readiness diagnosis ambiguous.
-	installDoctorDependencies(t, readyDoctorDependencies())
-	code, stdout, stderr := runCLI(t, []string{"doctor"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr)
-	}
-	want := []string{
-		"pi-executable: ok - Pi executable found", "pi-version: ok - Pi version " + piversion.VerifiedVersion + " is supported", "config: ok - Pi-worker configuration is valid", "model-catalog: ok - Pi model catalog is available", "default-model: ok - Configured default model is available", "workspace: ok - Workspace is inside a confirmed git work tree", "ready: yes",
-	}
-	for i, line := range strings.Split(strings.TrimSpace(stdout), "\n") {
-		if i >= len(want) || line != want[i] {
-			t.Fatalf("output line %d = %q, want %q\nfull output: %q", i, line, want[i], stdout)
+func TestDoctorReport(t *testing.T) {
+	cli := newTestCLI()
+	catalog := &stubCatalog{}
+	cli.useDoctor(readyDoctor(catalog))
+	catalog.during = func(ctx context.Context) {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) < 29*time.Second || time.Until(deadline) > 30*time.Second {
+			t.Errorf("catalog deadline = %v (%t), want the 30s default", time.Until(deadline), ok)
 		}
+		catalog.asked[len(catalog.asked)-1].Debug.Worker(1).Log("rpc=get_available_models")
 	}
-	if len(strings.Split(strings.TrimSpace(stdout), "\n")) != len(want) {
-		t.Fatalf("output = %q, want %d concise lines", stdout, len(want))
+	supported := "Pi version " + piversion.VerifiedVersion + " is supported"
+	code, stdout, stderr := cli.run(t, []string{"doctor"}, "")
+	want := "pi-executable: ok - Pi executable found\n" +
+		"pi-version: ok - " + supported + "\n" +
+		"config: ok - Pi-worker configuration is valid\n" +
+		"model-catalog: ok - Pi model catalog is available\n" +
+		"default-model: ok - Configured default model is available\n" +
+		"workspace: ok - Workspace is inside a confirmed git work tree\n" +
+		"ready: yes\n"
+	if code != 0 || stdout != want || stderr != "" {
+		t.Errorf("doctor = (%d, %q, %q), want %q", code, stdout, stderr, want)
 	}
-}
 
-func TestDoctorJSONIsOneDocumentAndDebugStaysOnStderr(t *testing.T) {
-	// This catches debug diagnostics corrupting the machine-readable result.
-	deps := readyDoctorDependencies()
-	deps.Catalog = &fakeCatalog{list: func(_ context.Context, req pi.CatalogRequest) ([]pi.ModelProjection, error) {
-		req.Debug.Worker(1).Log("rpc=get_available_models", "status=completed")
-		return []pi.ModelProjection{{Provider: "acme", ID: "model"}}, nil
-	}}
-	installDoctorDependencies(t, deps)
-	code, stdout, stderr := runCLI(t, []string{"doctor", "--json", "--debug"}, "")
-	if code != 0 || strings.Count(strings.TrimSpace(stdout), "\n") != 0 || strings.Contains(stdout, "[pi-worker +") || !strings.Contains(stderr, "[pi-worker +") {
-		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	// Debug lines stay off the document.
+	code, stdout, stderr = cli.run(t, []string{"doctor", "--json", "--debug"}, "")
+	check := func(name, message string) string {
+		return `{"name":"` + name + `","status":"ok","message":"` + message + `"}`
 	}
-	var result doctor.Result
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil || len(result.Checks) != 6 || result.SchemaVersion != 1 {
-		t.Fatalf("JSON = %q, result = %#v, err = %v", stdout, result, err)
+	want = `{"schemaVersion":1,"ready":true,"checks":[` + strings.Join([]string{
+		check("pi-executable", "Pi executable found"),
+		check("pi-version", supported),
+		check("config", "Pi-worker configuration is valid"),
+		check("model-catalog", "Pi model catalog is available"),
+		check("default-model", "Configured default model is available"),
+		check("workspace", "Workspace is inside a confirmed git work tree"),
+	}, ",") + "]}\n"
+	if code != 0 || stdout != want || !strings.Contains(stderr, "rpc=get_available_models") {
+		t.Errorf("doctor --json --debug = (%d, %q, %q), want %q and the debug line", code, stdout, stderr, want)
 	}
-}
 
-func TestDoctorExitClassification(t *testing.T) {
-	// This catches each public exit class being collapsed into a generic error.
-	for _, test := range []struct {
-		name       string
-		ctx        context.Context
-		deps       func() doctor.Dependencies
-		want       int
-		wantOutput bool
-	}{
-		{"ready", context.Background(), readyDoctorDependencies, 0, true},
-		{"readiness", context.Background(), func() doctor.Dependencies {
-			d := readyDoctorDependencies()
-			d.Lookup = func(string) (string, error) { return "", errors.New("missing") }
-			return d
-		}, 3, true},
-		{"internal", context.Background(), func() doctor.Dependencies {
-			d := readyDoctorDependencies()
-			d.Catalog = &fakeCatalog{err: &pi.ProtocolError{Message: "bad"}}
-			return d
-		}, 9, false},
-		{"timeout", expiredDoctorContext(t, context.DeadlineExceeded), readyDoctorDependencies, 7, false},
-		{"cancellation", expiredDoctorContext(t, context.Canceled), readyDoctorDependencies, 8, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			installDoctorDependencies(t, test.deps())
-			code, stdout, stderr := runCLIWithContext(t, test.ctx, []string{"doctor", "--json"}, "")
-			if code != test.want {
-				t.Fatalf("exit = %d, want %d", code, test.want)
-			}
-			if test.wantOutput != (stdout != "") {
-				t.Fatalf("stdout = %q, want output = %v", stdout, test.wantOutput)
-			}
-			if test.name == "internal" {
-				wantErr := "pi-worker: the model catalog could not be inspected; run `pi-worker models` for the detailed error"
-				if stderr != wantErr+"\n" {
-					t.Fatalf("stderr = %q, want %q", stderr, wantErr+"\n")
-				}
-			}
-		})
-	}
-}
-
-// TestDoctorInternalFailureUsesFixedWordingAndNeverEchoesTheCause pins the
-// issue-66 contract: an unexpected doctor failure keeps exit 9 and empty
-// stdout/JSON, and the stderr line is fixed wording naming the failed area
-// and the next command — the underlying protocol error's prose is never
-// echoed, in human mode or JSON mode.
-func TestDoctorInternalFailureUsesFixedWordingAndNeverEchoesTheCause(t *testing.T) {
-	const seeded = "seeded-internal-detail"
-	for _, format := range []struct {
-		name string
-		args []string
-	}{
-		{name: "human", args: []string{"doctor"}},
-		{name: "json", args: []string{"doctor", "--json"}},
-	} {
-		t.Run(format.name, func(t *testing.T) {
-			deps := readyDoctorDependencies()
-			deps.Catalog = &fakeCatalog{err: &pi.ProtocolError{Message: "bad " + seeded}}
-			installDoctorDependencies(t, deps)
-
-			code, stdout, stderr := runCLI(t, format.args, "")
-			if code != 9 {
-				t.Fatalf("exit = %d, want 9", code)
-			}
-			if stdout != "" {
-				t.Fatalf("stdout = %q, want empty: an aborted inspection renders no result", stdout)
-			}
-			wantErr := "pi-worker: the model catalog could not be inspected; run `pi-worker models` for the detailed error\n"
-			if stderr != wantErr {
-				t.Fatalf("stderr = %q, want fixed wording %q", stderr, wantErr)
-			}
-			if strings.Contains(stderr, seeded) || strings.Contains(stderr, "protocol error") || strings.Contains(stderr, "encountered an internal error") {
-				t.Fatalf("stderr echoes the underlying cause: %q", stderr)
-			}
-		})
-	}
-}
-
-func TestDoctorAbortAfterPartialChecksDoesNotRenderResult(t *testing.T) {
-	for _, format := range []struct {
-		name string
-		args []string
-	}{
-		{name: "human", args: []string{"doctor", "--timeout", "1ms"}},
-		{name: "json", args: []string{"doctor", "--json", "--timeout", "1ms"}},
-	} {
-		t.Run("timeout/"+format.name, func(t *testing.T) {
-			deps := readyDoctorDependencies()
-			deps.Version = func(ctx context.Context, _ string) (string, error) {
-				<-ctx.Done()
-				return "", ctx.Err()
-			}
-			installDoctorDependencies(t, deps)
-
-			code, stdout, stderr := runCLI(t, format.args, "")
-			if code != 7 || stdout != "" || !strings.Contains(stderr, "doctor timed out") {
-				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
-			}
-		})
-
-		t.Run("cancellation/"+format.name, func(t *testing.T) {
-			parent, cancel := context.WithCancel(context.Background())
-			deps := readyDoctorDependencies()
-			deps.Version = func(ctx context.Context, _ string) (string, error) {
-				cancel()
-				<-ctx.Done()
-				return "", ctx.Err()
-			}
-			installDoctorDependencies(t, deps)
-
-			code, stdout, stderr := runCLIWithContext(t, parent, format.args, "")
-			if code != 8 || stdout != "" || !strings.Contains(stderr, "doctor cancelled") {
-				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
-			}
-		})
-	}
-}
-
-func TestDoctorMissingExecutableKeepsReadinessExitWithoutCatalogProcess(t *testing.T) {
-	deps := readyDoctorDependencies()
+	deps := readyDoctor(&stubCatalog{})
 	deps.Lookup = func(string) (string, error) { return "", errors.New("missing") }
-	factoryCalls := 0
-	deps.CatalogFactory = func(string) pi.ModelCatalog {
-		factoryCalls++
-		return &fakeCatalog{models: []pi.ModelProjection{{Provider: "acme", ID: "model"}}}
-	}
-	installDoctorDependencies(t, deps)
-
-	code, stdout, stderr := runCLI(t, []string{"doctor"}, "")
-	if code != 3 || stderr != "" || factoryCalls != 0 {
-		t.Fatalf("exit = %d, stderr = %q, factory calls = %d", code, stderr, factoryCalls)
-	}
-	want := []string{
-		"pi-executable: failed - Pi executable is unavailable",
-		"pi-version: failed - Pi version could not be checked",
-		"config: ok - Pi-worker configuration is valid",
-		"model-catalog: failed - Pi model catalog is unavailable",
-		"default-model: failed - Configured default model is unavailable",
-		"workspace: ok - Workspace is inside a confirmed git work tree",
-		"ready: no",
-	}
-	got := strings.Split(strings.TrimSpace(stdout), "\n")
-	if len(got) != len(want) {
-		t.Fatalf("output = %#v, want %#v", got, want)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("output line %d = %q, want %q", i, got[i], want[i])
-		}
+	cli.useDoctor(deps)
+	code, stdout, stderr = cli.run(t, []string{"doctor"}, "")
+	if code != 3 || !strings.HasPrefix(stdout, "pi-executable: failed - ") || !strings.HasSuffix(stdout, "ready: no\n") || stderr != "" {
+		t.Errorf("doctor without Pi = (%d, %q, %q), want exit 3 and a report that is not ready", code, stdout, stderr)
 	}
 }
 
-func TestDoctorDefaultTimeoutIs30Seconds(t *testing.T) {
-	// This catches doctor accidentally inheriting run's 30-minute timeout.
-	deadlineSeen := make(chan time.Duration, 1)
-	deps := readyDoctorDependencies()
-	deps.Catalog = &fakeCatalog{list: func(ctx context.Context, _ pi.CatalogRequest) ([]pi.ModelProjection, error) {
-		deadline, ok := ctx.Deadline()
-		if !ok {
-			t.Fatal("catalog context has no deadline")
-		}
-		deadlineSeen <- time.Until(deadline)
-		return []pi.ModelProjection{{Provider: "acme", ID: "model"}}, nil
-	}}
-	installDoctorDependencies(t, deps)
-	code, _, stderr := runCLI(t, []string{"doctor"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr)
-	}
-	if remaining := <-deadlineSeen; remaining < 29*time.Second || remaining > 31*time.Second {
-		t.Fatalf("timeout = %v, want about 30s", remaining)
-	}
-}
-
-func TestDoctorRejectsInvalidFlags(t *testing.T) {
-	// This catches accepting malformed input and starting an inspection anyway.
-	for _, args := range [][]string{
-		{"doctor", "--unknown"}, {"doctor", "--json", "--json"}, {"doctor", "--debug=true"}, {"doctor", "--timeout"}, {"doctor", "--timeout", "0s"}, {"doctor", "--timeout=bad"},
-	} {
-		t.Run(strings.Join(args[1:], " "), func(t *testing.T) {
-			code, stdout, stderr := runCLI(t, args, "")
-			if code != 2 || stdout != "" || !strings.Contains(stderr, "pi-worker:") {
-				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+// An inspection that did not finish prints no report, which could claim a
+// readiness the remaining checks never established. The cause is not printed
+// either, as it may carry text that is not safe to show.
+func TestDoctorAborted(t *testing.T) {
+	for _, format := range []string{"doctor", "doctor --json"} {
+		for _, test := range []struct {
+			name   string
+			change func(*doctor.Dependencies, *stubCatalog, context.CancelFunc)
+			flags  []string
+			code   int
+			stderr string
+		}{
+			{
+				name: "broken catalog",
+				change: func(_ *doctor.Dependencies, catalog *stubCatalog, _ context.CancelFunc) {
+					catalog.err = &pi.ProtocolError{Message: "bad secret-token"}
+				},
+				code:   9,
+				stderr: "the model catalog could not be inspected; run `pi-worker models` for the detailed error",
+			},
+			{
+				name: "timeout",
+				change: func(deps *doctor.Dependencies, _ *stubCatalog, _ context.CancelFunc) {
+					deps.Version = func(ctx context.Context, _ string) (string, error) {
+						<-ctx.Done()
+						return "", ctx.Err()
+					}
+				},
+				flags:  []string{"--timeout", "1ms"},
+				code:   7,
+				stderr: "doctor timed out",
+			},
+			{
+				name: "cancelled",
+				change: func(deps *doctor.Dependencies, catalog *stubCatalog, cancel context.CancelFunc) {
+					catalog.during = func(context.Context) { cancel() }
+				},
+				code:   8,
+				stderr: "doctor cancelled",
+			},
+		} {
+			cli := newTestCLI()
+			ctx, cancel := context.WithCancel(context.Background())
+			catalog := &stubCatalog{}
+			deps := readyDoctor(catalog)
+			test.change(&deps, catalog, cancel)
+			cli.useDoctor(deps)
+			code, stdout, stderr := cli.runContext(t, ctx, append(strings.Fields(format), test.flags...), "")
+			if want := "pi-worker: " + test.stderr + "\n"; code != test.code || stdout != "" || stderr != want {
+				t.Errorf("%s: %s = (%d, %q, %q), want (%d, \"\", %q)", test.name, format, code, stdout, stderr, test.code, want)
 			}
-		})
-	}
-}
-
-func TestDoctorRealFakePiUsesOnlyCatalogRequest(t *testing.T) {
-	// This catches wiring doctor through the worker path, which would submit a
-	// prompt or activate a model instead of performing a read-only catalog check.
-	setupFakePiScript(t, &script.Script{Triggers: map[string][]script.Step{
-		"get_available_models": {{Response: &script.Response{Success: true, Data: json.RawMessage(`{"models":[{"provider":"acme","id":"model"}]}`)}}},
-	}})
-	logPath := os.Getenv("FAKEPI_LOG")
-	deps := readyDoctorDependencies()
-	deps.Lookup = func(string) (string, error) { return fakePiBin, nil }
-	deps.Version = func(context.Context, string) (string, error) { return piversion.VerifiedVersion, nil }
-	deps.Catalog = pi.NewCatalog(fakePiBin)
-	deps.Workspace = func() (string, error) { return t.TempDir(), nil }
-	installDoctorDependencies(t, deps)
-
-	code, stdout, stderr := runCLI(t, []string{"doctor", "--json"}, "")
-	if code != 0 || stderr != "" {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr)
-	}
-	var result doctor.Result
-	if err := json.Unmarshal([]byte(stdout), &result); err != nil || !result.Ready {
-		t.Fatalf("JSON = %q, err = %v", stdout, err)
-	}
-	waitForRequestLog(t, logPath, "get_available_models")
-	data, err := os.ReadFile(logPath)
-	if err != nil || strings.Count(string(data), `"type":"get_available_models"`) != 1 || strings.Contains(string(data), `"type":"prompt"`) {
-		t.Fatalf("requests = %q, err = %v", data, err)
-	}
-}
-
-func expiredDoctorContext(t *testing.T, kind error) context.Context {
-	t.Helper()
-	if errors.Is(kind, context.DeadlineExceeded) {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
-		t.Cleanup(cancel)
-		<-ctx.Done()
-		return ctx
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	return ctx
-}
-
-func TestDoctorDanglingConfigLinkReadsAsFailedNotMissing(t *testing.T) {
-	// Doctor's config check must not read a dangling final-component link
-	// as a missing configuration: the command exits 3 (readiness failure),
-	// never 0 with the ready-warning shape of a missing file, and the link
-	// stays untouched. The deps are defaulted — only the
-	// executable/version/catalog/workspace seams are faked — and the
-	// LoadConfig reads through the cli's own userConfigPath seam, the
-	// same UserPath-plus-Load shape the doctor package wires in its
-	// loadUserConfig, so the check inspects the symlink this test builds.
-	missingTarget := filepath.Join(t.TempDir(), "not", "there", "pi-worker.json")
-	path := installCLIConfigPath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(missingTarget, path); err != nil {
-		t.Fatal(err)
-	}
-	deps := readyDoctorDependencies()
-	deps.LoadConfig = func() (config.Config, error) {
-		p, err := userConfigPath()
-		if err != nil {
-			return config.Config{}, err
+			cancel()
 		}
-		return config.Load(p)
-	}
-	installDoctorDependencies(t, deps)
-
-	code, stdout, stderr := runCLI(t, []string{"doctor"}, "")
-	if code != 3 || stderr != "" {
-		t.Fatalf("doctor dangling link = (%d, %q), want readiness exit 3", code, stderr)
-	}
-	for _, line := range []string{
-		"config: failed - Pi-worker configuration is invalid",
-		"default-model: failed - Configured default model could not be checked",
-		"ready: no",
-	} {
-		if !strings.Contains(stdout, line) {
-			t.Fatalf("doctor output = %q, want it to contain %q", stdout, line)
-		}
-	}
-	if strings.Contains(stdout, "No pi-worker configuration found") {
-		t.Fatalf("doctor output = %q, a dangling link must not read as a missing configuration", stdout)
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink == 0 {
-		t.Fatalf("config symlink replaced = %v, %v", info, err)
-	}
-	if got, err := os.Readlink(path); err != nil || got != missingTarget {
-		t.Fatalf("config symlink target = %q, %v; want %q", got, err, missingTarget)
-	}
-	if _, err := os.Stat(missingTarget); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("Stat(%q) after doctor = %v, want fs.ErrNotExist", missingTarget, err)
 	}
 }

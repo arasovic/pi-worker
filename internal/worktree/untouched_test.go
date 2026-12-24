@@ -9,329 +9,83 @@ import (
 	"testing"
 )
 
-// TestRemoveUntouchedSuccess removes a clean untouched worktree whose
-// managed branch is not merged into caller HEAD. Remove would refuse
-// (Merged=false) but RemoveUntouched ignores Merged and removes the
-// exact pair.
-func TestRemoveUntouchedSuccess(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
+func TestRemoveUntouchedRefuses(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha := mustPrepare(t, root, "alpha")
+	beta := mustPrepare(t, root, "beta")
+	dirty := mustPrepare(t, root, "dirty")
+	ahead := mustPrepare(t, root, "ahead")
+	if err := os.WriteFile(filepath.Join(dirty.Path, "untracked.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
+	gitRun(t, ahead.Path, "commit", "-q", "--allow-empty", "-m", "ahead")
+	change := func(edit func(*Prepared)) Prepared {
+		changed := alpha
+		edit(&changed)
+		return changed
+	}
+	ghost := Prepared{Name: "ghost", Path: filepath.Join(managedDir(root), "ghost"), Branch: "run/ghost", Head: alpha.Head}
 
-	// Move main onto an orphan branch so run/alpha is no longer merged
-	// into caller HEAD.
-	gitRun(t, root, "checkout", "--orphan", "unrelated")
-	gitRun(t, root, "commit", "--allow-empty", "-q", "-m", "orphan")
-
-	// Verify the fresh inventory reports Merged=false.
-	entries, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
+	for name, tc := range map[string]struct {
+		expected Prepared
+		want     string
+	}{
+		"missing path":             {change(func(p *Prepared) { p.Path = "/nonexistent" }), "does not match computed"},
+		"path of another checkout": {change(func(p *Prepared) { p.Path = beta.Path }), "does not match computed"},
+		"other branch":             {change(func(p *Prepared) { p.Branch = "run/other" }), `expected branch "run/other" does not match`},
+		"no head":                  {change(func(p *Prepared) { p.Head = "" }), "expected head is empty"},
+		"gone":                     {ghost, `worktree "ghost" not found: retry`},
+		"dirty":                    {dirty, `refuse to remove worktree "dirty": checkout is dirty`},
+		"HEAD moved":               {ahead, `worktree "ahead" changed: retry`},
+	} {
+		if err := RemoveUntouched(t.Context(), root, tc.expected); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: RemoveUntouched = %v, want %q", name, err, tc.want)
+		}
 	}
-	if len(entries) != 1 {
-		t.Fatalf("want 1 entry, got %d", len(entries))
-	}
-	if entries[0].Merged {
-		t.Fatal("expected Merged=false after orphan")
-	}
-
-	// Remove would refuse because branch is not merged into HEAD.
-	wantPath := filepath.Join(root, ".pi-worker", "worktrees", "alpha")
-	wantBranch := "run/alpha"
-	err = Remove(context.Background(), root, Entry{
-		Name:   prep.Name,
-		Path:   wantPath,
-		Branch: wantBranch,
-		Dirty:  false,
-		Merged: false,
-	})
-	if err == nil || !strings.Contains(err.Error(), "not merged") {
-		t.Fatalf("Remove should refuse unmerged: %v", err)
-	}
-
-	// Pair must still exist.
-	if _, err := os.Stat(wantPath); err != nil {
-		t.Fatalf("checkout gone after refused Remove: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+wantBranch) {
-		t.Fatal("branch gone after refused Remove")
-	}
-
-	// RemoveUntouched succeeds because it ignores Merged.
-	if err := RemoveUntouched(context.Background(), root, prep); err != nil {
-		t.Fatalf("RemoveUntouched: %v", err)
-	}
-
-	if _, err := os.Stat(wantPath); err == nil {
-		t.Fatalf("checkout still exists at %s", wantPath)
-	} else if !os.IsNotExist(err) {
-		t.Fatalf("stat checkout: unexpected error %v", err)
-	}
-	if gitRefExists(t, root, "refs/heads/"+wantBranch) {
-		t.Fatal("branch still exists")
-	}
-}
-
-// TestRemoveUntouchedDirtyRefused verifies that a dirty prepared
-// checkout is refused and remains intact.
-func TestRemoveUntouchedDirtyRefused(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	// Make the checkout dirty.
-	if err := os.WriteFile(filepath.Join(prep.Path, "dirty.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write dirty: %v", err)
-	}
-
-	err = RemoveUntouched(context.Background(), root, prep)
-	if err == nil || !strings.Contains(err.Error(), "dirty") {
-		t.Fatalf("err = %v, want dirty refusal", err)
-	}
-
-	// Checkout and branch remain.
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedCheckoutHeadAdvanced verifies that when the
-// managed branch HEAD has advanced from the recorded creation Head,
-// RemoveUntouched refuses and the pair remains intact.
-func TestRemoveUntouchedCheckoutHeadAdvanced(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	// Advance the managed branch by committing in the checkout.
-	if err := os.WriteFile(filepath.Join(prep.Path, "adv.txt"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	gitRun(t, prep.Path, "add", "adv.txt")
-	gitRun(t, prep.Path, "commit", "-q", "-m", "advance")
-
-	// The recorded Head is stale; RemoveUntouched must refuse.
-	err = RemoveUntouched(context.Background(), root, prep)
-	if err == nil || !strings.Contains(err.Error(), "retry") {
-		t.Fatalf("err = %v, want retry for advanced HEAD", err)
-	}
-
-	// Pair remains intact.
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedInvalidNameRefuses verifies that an invalid
-// name returns an error and makes zero Git calls.
-func TestRemoveUntouchedInvalidNameRefuses(t *testing.T) {
-	var calls int
-	withRunGitFunc(t, func(_ context.Context, _ string, _ ...string) (string, error) {
-		calls++
-		return "", nil
-	})
-	err := RemoveUntouched(context.Background(), ".", Prepared{Name: "BadName"})
-	if err == nil || !strings.Contains(err.Error(), "invalid worktree name") {
-		t.Fatalf("err = %v, want invalid-name error", err)
-	}
-	if calls != 0 {
-		t.Fatalf("runGitFunc called %d times, want 0", calls)
-	}
-}
-
-// TestRemoveUntouchedMismatchedPath verifies that a mismatched Path
-// is rejected and the real pair remains.
-func TestRemoveUntouchedMismatchedPath(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	bad := prep
-	bad.Path = "/nonexistent/path"
-
-	err = RemoveUntouched(context.Background(), root, bad)
-	if err == nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("err = %v, want path-mismatch error", err)
-	}
-
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedOtherExistingPathRefused verifies that comparing
-// paths by identity still refuses a Path that names a different real
-// checkout directory: the two paths both exist, so neither fails to
-// stat, and only identity keeps alpha from being removed through
-// beta's directory.
-func TestRemoveUntouchedOtherExistingPathRefused(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare alpha: %v", err)
-	}
-	beta, err := Prepare(context.Background(), root, "beta")
-	if err != nil {
-		t.Fatalf("Prepare beta: %v", err)
-	}
-
-	wrong := prep
-	wrong.Path = beta.Path
-
-	err = RemoveUntouched(context.Background(), root, wrong)
-	if err == nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("err = %v, want path-mismatch error", err)
-	}
-	requirePairIntact(t, root, prep)
-	requirePairIntact(t, root, beta)
-}
-
-// TestRemoveUntouchedMismatchedBranch verifies that a mismatched
-// Branch is rejected and the real pair remains.
-func TestRemoveUntouchedMismatchedBranch(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	bad := prep
-	bad.Branch = "run/wrong"
-
-	err = RemoveUntouched(context.Background(), root, bad)
-	if err == nil || !strings.Contains(err.Error(), "does not match") {
-		t.Fatalf("err = %v, want branch-mismatch error", err)
-	}
-
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedEmptyHead verifies that an empty Head returns
-// without removing the real pair.
-func TestRemoveUntouchedEmptyHead(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	bad := prep
-	bad.Head = ""
-
-	err = RemoveUntouched(context.Background(), root, bad)
-	if err == nil || !strings.Contains(err.Error(), "empty") {
-		t.Fatalf("err = %v, want empty-head error", err)
-	}
-
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedMissingTargetReturnsRetry verifies that a
-// non-existent name returns retry with no mutation.
-func TestRemoveUntouchedMissingTargetReturnsRetry(t *testing.T) {
-	root := newTempRepo(t)
-	keep := prepareCleanMerged(t, root, "keep")
-
-	err := RemoveUntouched(context.Background(), root, Prepared{
-		Name:   "ghost",
-		Path:   filepath.Join(root, ".pi-worker", "worktrees", "ghost"),
-		Branch: "run/ghost",
-		Head:   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-	})
-	if err == nil || !strings.Contains(err.Error(), "retry") {
-		t.Fatalf("err = %v, want retry error", err)
-	}
-
-	// keep must remain.
-	entries, err := List(context.Background(), root)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	if len(entries) != 1 || entries[0].Name != keep.Name {
-		t.Fatalf("unrelated pair disturbed: %#v", entries)
-	}
-}
-
-// TestRemoveUntouchedLockedWorktreeRefused verifies that a locked
-// managed worktree is refused and remains intact. List() returns an
-// error for locked worktrees.
-func TestRemoveUntouchedLockedWorktreeRefused(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	// Lock the managed worktree.
-	gitRun(t, root, "worktree", "lock", prep.Path)
-
-	err = RemoveUntouched(context.Background(), root, prep)
-	if err == nil || !strings.Contains(err.Error(), "locked") {
-		t.Fatalf("err = %v, want locked refusal", err)
-	}
-
-	// Checkout and branch remain.
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
-	}
-}
-
-// TestRemoveUntouchedCancelledContext verifies that an
-// already-cancelled context surfaces cancellation and leaves the
-// pair intact.
-func TestRemoveUntouchedCancelledContext(t *testing.T) {
-	root := newTempRepo(t)
-	prep, err := Prepare(context.Background(), root, "alpha")
-	if err != nil {
-		t.Fatalf("Prepare: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
+	ended, cancel := context.WithCancel(t.Context())
 	cancel()
+	if err := RemoveUntouched(ended, root, alpha); !errors.Is(err, context.Canceled) {
+		t.Errorf("RemoveUntouched with an ended context = %v, want context.Canceled", err)
+	}
+	gitRun(t, root, "worktree", "lock", alpha.Path)
+	if err := RemoveUntouched(t.Context(), root, alpha); err == nil || !strings.Contains(err.Error(), "is locked") {
+		t.Errorf("RemoveUntouched of a locked worktree = %v, want a refusal", err)
+	}
+	for _, kept := range []Prepared{alpha, beta, dirty, ahead} {
+		requirePair(t, root, kept)
+	}
+}
 
-	err = RemoveUntouched(ctx, root, prep)
-	if err == nil {
-		t.Fatal("expected error for cancelled context")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
+func TestRemoveUntouchedKeepsABranchThatMoves(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ before, want string }{
+		"before its head is checked": {"rev-parse --verify", `worktree "alpha" changed: retry`},
+		// Only the compare and delete of update-ref can notice this one.
+		"after every check": {"worktree remove", "restored from branch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := newRepo(t)
+			alpha := mustPrepare(t, root, "alpha")
+			moved := ""
+			repo := gitWith(func(_ context.Context, command string) error {
+				if strings.HasPrefix(command, tc.before) {
+					gitRun(t, alpha.Path, "commit", "-q", "--allow-empty", "-m", "moved")
+					moved = gitRun(t, alpha.Path, "rev-parse", "HEAD")
+				}
+				return nil
+			})
 
-	// Pair remains intact.
-	if _, err := os.Stat(prep.Path); err != nil {
-		t.Fatalf("checkout gone: %v", err)
-	}
-	if !gitRefExists(t, root, "refs/heads/"+prep.Branch) {
-		t.Fatal("branch gone")
+			err := repo.removeUntouched(t.Context(), root, alpha)
+
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("RemoveUntouched = %v, want %q", err, tc.want)
+			}
+			requirePair(t, root, alpha)
+			if got := gitRun(t, root, "rev-parse", alpha.Branch); got != moved {
+				t.Errorf("branch = %q, want the moved %q", got, moved)
+			}
+		})
 	}
 }

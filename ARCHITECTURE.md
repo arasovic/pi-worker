@@ -89,6 +89,47 @@ process is present and the creation time matches, liveness is confirmed.
 When the owner's process-table row cannot be read or the creation time
 is unreadable, the ticket is retained and continues to occupy capacity.
 
+## Code Layout
+
+One run crosses three process roles. All three are the same binary. The command
+starts the supervisor, the supervisor starts one worker host for each task, and
+each worker host starts one Pi process.
+
+```text
+command       internal/cli -> internal/background
+supervisor    background/supervisor -> internal/run
+worker host   background/workerhost -> internal/pi -> Pi RPC
+```
+
+| Package | Owns |
+| --- | --- |
+| `internal/cli` | The command table, argument parsing, output and exit codes |
+| `internal/background` | Starting, reading, waiting for and cancelling a supervised run |
+| `internal/background/supervisor` | Accepting a run, driving it and storing how it ended |
+| `internal/background/workerhost` | Running one Pi worker in a process of its own |
+| `internal/background/roleproc` | Starting this binary in a private role, and the pipes to it |
+| `internal/background/snapshot` | The state document of a run, its rules and its store |
+| `internal/run` | Running the tasks of one run and turning their results into one |
+| `internal/admission` | The machine-wide queue |
+| `internal/pi` | The Pi process, its RPC protocol, the model and thinking checks |
+| `internal/gitchange` | What a run changed in the git workspace |
+| `internal/worktree` | The private checkout of a `--worktree` run |
+| `internal/runlog` | The run record, the owner lock and every file name in a run directory |
+| `internal/history` | The list of all runs on disk, and prune |
+| `internal/contracts` | Run status, outcome and exit code |
+
+`internal/gitexec` is the one place that starts git for these packages.
+`internal/durable` holds the shared rules for state files, which are a safe open,
+atomic replacement, directory sync and strict decoding.
+
+Three rules keep the parts separate:
+
+- The supervisor is the only writer of a run's snapshot after acceptance.
+  Every other process reads it.
+- `internal/run` knows nothing about process roles, snapshots or the command
+  line. It receives a worker and the queue tickets, and returns one result.
+- Only `internal/cli` prints results and returns the exit code of a command.
+
 ## Validation Boundary
 
 Model and thinking values may originate in an LLM-generated command, so Pi
