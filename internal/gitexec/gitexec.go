@@ -6,31 +6,41 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
+	"strings"
 )
 
-// Error is a git command that did not start or did not exit zero. Its text is
-// the text of Err, so each caller adds its own prefix and stderr.
+// Error is a git command that did not start or did not exit zero.
 type Error struct {
 	Args []string
 	// ExitCode is -1 when git did not exit with a status: it did not start, or
 	// a signal ended it.
 	ExitCode int
 	Stderr   string
-	// Err is the error from os/exec.
+	// Err is the error from os/exec, or the cause of a context that ended.
 	Err error
 }
 
-func (e *Error) Error() string { return e.Err.Error() }
+// maxSaid bounds the stderr in an error text. git can warn about every file
+// before it says why it failed.
+const maxSaid = 1 << 10
+
+// Error states the command, how it ended and what git said, on one line.
+func (e *Error) Error() string {
+	text := fmt.Sprintf("git %s: %v", strings.Join(e.Args, " "), e.Err)
+	if said := strings.TrimSpace(e.Stderr); said != "" {
+		said = said[max(0, len(said)-maxSaid):]
+		text += ": " + strings.ReplaceAll(said, "\n", "; ")
+	}
+	return text
+}
 
 func (e *Error) Unwrap() error { return e.Err }
 
 // Run runs git with args in dir and returns its stdout. A failure is an *Error.
 // The stdout is returned on failure too, because some git commands print a
 // meaningful answer and then exit non-zero.
-//
-// A context that ends while git runs kills it. Err is then an *exec.ExitError,
-// not the context error.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
@@ -40,6 +50,11 @@ func Run(ctx context.Context, dir string, args ...string) (string, error) {
 	err := cmd.Run()
 	if err == nil {
 		return stdout.String(), nil
+	}
+	if ctx.Err() != nil {
+		// The status of a killed git does not say why, and on Windows it is 1,
+		// which some commands use as an answer.
+		return stdout.String(), &Error{Args: args, ExitCode: -1, Err: context.Cause(ctx)}
 	}
 	exitCode := -1
 	var exitErr *exec.ExitError

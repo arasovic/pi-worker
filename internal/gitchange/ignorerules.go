@@ -33,15 +33,15 @@ func snapshotIgnoreRules(ctx context.Context, root string) (ignoreRules, error) 
 		return rules, err
 	}
 	if rules.exclude, err = statMetadata(rules.excludePath); err != nil {
-		return rules, fmt.Errorf("stat %s: %w", rules.excludePath, err)
+		return rules, err
 	}
 	if rules.excludesFile, err = gitConfigValue(ctx, root, "core.excludesFile"); err != nil {
-		return rules, fmt.Errorf("git config core.excludesFile: %w", err)
+		return rules, err
 	}
 	rules.excludesFilePath = resolveExcludesFile(root, rules.excludesFile)
 	if rules.excludesFilePath != "" {
 		if rules.excludes, err = statMetadata(rules.excludesFilePath); err != nil {
-			return rules, fmt.Errorf("stat %s: %w", rules.excludesFilePath, err)
+			return rules, err
 		}
 	}
 	rules.tree, err = snapshotTreeRules(ctx, root)
@@ -116,7 +116,7 @@ func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, 
 	for _, args := range listings {
 		out, err := gitexec.Run(ctx, root, args...)
 		if err != nil {
-			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+			return nil, err
 		}
 		for _, path := range nulSplit(out) {
 			stamp, err := stampRuleFile(root, path)
@@ -130,12 +130,12 @@ func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, 
 }
 
 func stampRuleFile(root, path string) (ruleStamp, error) {
-	info, err := os.Lstat(filepath.Join(root, path))
+	info, err := lstat(root, path)
 	if os.IsNotExist(err) {
 		return ruleStamp{absent: true}, nil
 	}
 	if err != nil {
-		return ruleStamp{}, fmt.Errorf("stat %s: %w", path, err)
+		return ruleStamp{}, err
 	}
 	hash, hashed, err := hashPathContent(root, path, info)
 	return ruleStamp{contentHash: hash, hashed: hashed}, err
@@ -145,7 +145,7 @@ func stampRuleFile(root, path string) (ruleStamp, error) {
 func gitPath(ctx context.Context, root, name string) (string, error) {
 	out, err := gitexec.Run(ctx, root, "rev-parse", "--git-path", name)
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse --git-path %s: %w", name, err)
+		return "", err
 	}
 	path := strings.TrimSpace(out)
 	if path == "" {

@@ -2,8 +2,6 @@ package worktree
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,13 +19,11 @@ func newRepository() repository {
 	return repository{git: runGit}
 }
 
-// runGit runs one git command in dir and returns its trimmed stdout. A failure
-// states the command and git's stderr.
+// runGit runs one git command in dir and returns its trimmed stdout.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	out, err := gitexec.Run(ctx, dir, args...)
-	var gitErr *gitexec.Error
-	if errors.As(err, &gitErr) {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(gitErr.Stderr))
+	if err != nil {
+		return "", err
 	}
 	return strings.TrimSpace(out), nil
 }

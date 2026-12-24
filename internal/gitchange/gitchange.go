@@ -8,7 +8,6 @@ package gitchange
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -88,7 +87,7 @@ func (b *Baseline) captureFiles(ctx context.Context) error {
 	b.root = root
 	prefix, err := gitexec.Run(ctx, b.dir, "rev-parse", "--show-prefix")
 	if err != nil {
-		return fmt.Errorf("git rev-parse --show-prefix: %w", err)
+		return err
 	}
 	// Declared paths must be spelled like git's paths, even when dir differs
 	// from them in letter case only.

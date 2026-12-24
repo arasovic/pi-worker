@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"strings"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
@@ -23,13 +22,13 @@ func snapshotTrust(ctx context.Context, root string) (*trustInputs, error) {
 	var trust trustInputs
 	var err error
 	if trust.unsafeIndex, err = readIndexMarkers(ctx, root); err != nil {
-		return nil, fmt.Errorf("git ls-files metadata: %w", err)
+		return nil, err
 	}
 	if trust.trustCtime, err = readBoolSetting(ctx, root, "core.trustctime"); err != nil {
-		return nil, fmt.Errorf("git config core.trustctime: %w", err)
+		return nil, err
 	}
 	if trust.fileMode, err = readBoolSetting(ctx, root, "core.fileMode"); err != nil {
-		return nil, fmt.Errorf("git config core.fileMode: %w", err)
+		return nil, err
 	}
 	if trust.ignores, err = snapshotIgnoreRules(ctx, root); err != nil {
 		return nil, err
@@ -86,15 +85,19 @@ func readBoolSetting(ctx context.Context, root, key string) (bool, error) {
 	return false, fmt.Errorf("unexpected %s value %q", key, value)
 }
 
-// gitConfigValue returns "" for an unset key, for which git exits 1.
+// gitConfigValue returns "" for an unset key.
 func gitConfigValue(ctx context.Context, root string, args ...string) (string, error) {
 	out, err := gitexec.Run(ctx, root, append([]string{"config", "--get"}, args...)...)
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(out) == "" {
-			return "", nil
-		}
-		return "", err
+	value := strings.TrimSpace(out)
+	if value == "" && exitedOne(err) {
+		return "", nil
 	}
-	return strings.TrimSpace(out), nil
+	return value, err
+}
+
+// exitedOne reports whether git exited 1. That is an answer from git config
+// for an unset key, and from git diff --no-index for a difference.
+func exitedOne(err error) bool {
+	var gitErr *gitexec.Error
+	return errors.As(err, &gitErr) && gitErr.ExitCode == 1
 }

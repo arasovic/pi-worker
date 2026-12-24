@@ -3,7 +3,6 @@ package gitchange
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -146,7 +145,7 @@ func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 		if found.inBase[f.Path] {
 			present, err := filePresent(m.root, f.Path)
 			if err != nil {
-				return fmt.Errorf("stat %s: %w", f.Path, err)
+				return err
 			}
 			f.Status = statusModified
 			if !present {
@@ -197,7 +196,7 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		}
 		present, err := filePresent(m.root, path)
 		if err != nil {
-			return fmt.Errorf("stat %s: %w", path, err)
+			return err
 		}
 		f := FileChange{Path: path, Directory: stamp.dir, Status: statusModified}
 		switch {
