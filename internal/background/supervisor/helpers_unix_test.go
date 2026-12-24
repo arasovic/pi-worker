@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -182,24 +181,5 @@ func recordStart(t *testing.T) (*spawned, startFunc) {
 		s.proc, s.pid = p, p.PID()
 		close(s.ready)
 		return p, nil
-	}
-}
-
-// leakCheck returns a check that no goroutine or descriptor was left behind.
-func leakCheck(t *testing.T) func() {
-	t.Helper()
-	fds, goroutines := bgtest.CountFDs(), runtime.NumGoroutine()
-	return func() {
-		t.Helper()
-		deadline := time.Now().Add(time.Second)
-		for runtime.NumGoroutine() > goroutines && time.Now().Before(deadline) {
-			time.Sleep(10 * time.Millisecond)
-		}
-		if got := runtime.NumGoroutine(); got > goroutines {
-			t.Errorf("goroutines = %d, want at most %d", got, goroutines)
-		}
-		if got := bgtest.CountFDs(); fds > 0 && got > fds {
-			t.Errorf("open fds = %d, want at most %d", got, fds)
-		}
 	}
 }

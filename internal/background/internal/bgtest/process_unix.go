@@ -62,6 +62,25 @@ func CountFDs() int {
 	return len(entries)
 }
 
+// LeakCheck returns a check that no goroutine or descriptor was left behind.
+func LeakCheck(t *testing.T) func() {
+	t.Helper()
+	fds, goroutines := CountFDs(), runtime.NumGoroutine()
+	return func() {
+		t.Helper()
+		deadline := time.Now().Add(time.Second)
+		for runtime.NumGoroutine() > goroutines && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := runtime.NumGoroutine(); got > goroutines {
+			t.Errorf("goroutines = %d, want at most %d", got, goroutines)
+		}
+		if got := CountFDs(); fds > 0 && got > fds {
+			t.Errorf("open fds = %d, want at most %d", got, fds)
+		}
+	}
+}
+
 // CheckCloexec fails when one of the files would be inherited across exec. Nil
 // files are skipped.
 func CheckCloexec(files ...*os.File) error {

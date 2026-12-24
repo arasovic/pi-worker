@@ -20,9 +20,31 @@ import (
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
+// requirePiStart fails unless the Pi that wrote metaPath ran in the workspace of
+// req, with nothing of the task in its arguments.
+func requirePiStart(t *testing.T, metaPath string, req pi.WorkerRequest) {
+	t.Helper()
+	var meta struct {
+		Argv []string `json:"argv"`
+		Cwd  string   `json:"cwd"`
+	}
+	data, err := os.ReadFile(metaPath)
+	if err == nil {
+		err = json.Unmarshal(data, &meta)
+	}
+	if err != nil || meta.Cwd != req.Workspace {
+		t.Errorf("Pi ran in %q, %v, want %q", meta.Cwd, err, req.Workspace)
+	}
+	for _, arg := range meta.Argv {
+		if arg == req.Prompt || arg == req.Model || arg == string(req.ThinkingLevel) || arg == req.Workspace {
+			t.Errorf("Pi argv %q holds %q", meta.Argv, arg)
+		}
+	}
+}
+
 // One run carries the request to Pi and every report back.
 func TestAdapterRunsATaskInAHost(t *testing.T) {
-	checkLeaks := leakCheck(t)
+	checkLeaks := bgtest.LeakCheck(t)
 	runDir := filepath.Join(t.TempDir(), "20260930T120000Z-1")
 	if err := os.Mkdir(runDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -79,23 +101,7 @@ func TestAdapterRunsATaskInAHost(t *testing.T) {
 	if types := bgtest.RequestLog(logPath); !slices.Contains(types, "set_thinking_level") {
 		t.Errorf("Pi requests = %v, want the thinking level set", types)
 	}
-	var meta struct {
-		Argv []string `json:"argv"`
-		Cwd  string   `json:"cwd"`
-	}
-	data, err := os.ReadFile(metaPath)
-	if err == nil {
-		err = json.Unmarshal(data, &meta)
-	}
-	if err != nil || meta.Cwd != req.Workspace {
-		t.Errorf("Pi ran in %q, %v, want %q", meta.Cwd, err, req.Workspace)
-	}
-	// Nothing of the task is visible in Pi's argv.
-	for _, arg := range meta.Argv {
-		if arg == req.Prompt || arg == req.Model || arg == string(req.ThinkingLevel) || arg == req.Workspace {
-			t.Errorf("Pi argv %q holds %q", meta.Argv, arg)
-		}
-	}
+	requirePiStart(t, metaPath, req)
 	if info, err := os.Stat(filepath.Dir(transcript)); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("transcript directory = %v, %v, want mode 0700", info, err)
 	}
@@ -130,7 +136,7 @@ func TestAdapterStopsARunningHost(t *testing.T) {
 		{"deadline", 2 * time.Second, false, pi.StatusTimedOut, "timed out"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			checkLeaks := leakCheck(t)
+			checkLeaks := bgtest.LeakCheck(t)
 			a := servingAdapter(t)
 			bgtest.UseFakePi(t, bgtest.StuckPath())
 			pidPath := filepath.Join(t.TempDir(), "pi.pid")

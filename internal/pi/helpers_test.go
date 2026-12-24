@@ -238,22 +238,35 @@ func readRequestLog(path string) []string {
 	return types
 }
 
-// readPIDFile polls path until it holds a positive pid.
-func readPIDFile(t *testing.T, path string) int {
+// readWhenWritten polls the file at path until parse accepts its content.
+func readWhenWritten(t *testing.T, path string, parse func([]byte) error) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		data, err := os.ReadFile(path)
 		if err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 0 {
-				return pid
-			}
+			err = parse(data)
+		}
+		if err == nil {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("pid file %s never became readable: %v", path, err)
+			t.Fatalf("%s never became readable: %v", path, err)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+func readPIDFile(t *testing.T, path string) (pid int) {
+	t.Helper()
+	readWhenWritten(t, path, func(data []byte) (err error) {
+		pid, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		if err == nil && pid <= 0 { // a signal would go to a whole group
+			err = fmt.Errorf("invalid pid %d", pid)
+		}
+		return err
+	})
+	return pid
 }
 
 // fakePiMeta is the launch fakepi records in FAKEPI_META.
@@ -263,22 +276,10 @@ type fakePiMeta struct {
 	Env  map[string]string `json:"env"`
 }
 
-func readMeta(t *testing.T, path string) fakePiMeta {
+func readMeta(t *testing.T, path string) (meta fakePiMeta) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var meta fakePiMeta
-		data, err := os.ReadFile(path)
-		if err == nil {
-			if err = json.Unmarshal(data, &meta); err == nil {
-				return meta
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("fakepi meta file %s never became readable: %v", path, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	readWhenWritten(t, path, func(data []byte) error { return json.Unmarshal(data, &meta) })
+	return meta
 }
 
 // sessionDirFromMeta returns the --session-dir of the launched child, so that
