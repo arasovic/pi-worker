@@ -2,13 +2,14 @@
 # Stands in for git in tests, linked as "git" on PATH. It is committed because
 # macOS scans each newly written script for seconds before its first run.
 [ -n "$FAKE_GIT_HANG" ] && exec /bin/sleep 60
-# Fail the FAKE_GIT_NTH command that contains FAKE_GIT_MATCH, or hold it until
-# the pipe FAKE_GIT_HOLD is closed. Pass the others on.
+# Fail the FAKE_GIT_NTH command that contains FAKE_GIT_MATCH with
+# FAKE_GIT_STATUS, or hold it until the pipe FAKE_GIT_HOLD is closed. Pass the
+# others on.
 case "$*" in
 *"$FAKE_GIT_MATCH"*)
 	echo >>"$FAKE_GIT_COUNT"
 	if [ "$(wc -l <"$FAKE_GIT_COUNT")" -eq "$FAKE_GIT_NTH" ]; then
-		[ -n "$FAKE_GIT_HOLD" ] || exit 2
+		[ -n "$FAKE_GIT_HOLD" ] || exit "${FAKE_GIT_STATUS:-2}"
 		read -r _ <"$FAKE_GIT_HOLD"
 	fi
 	;;

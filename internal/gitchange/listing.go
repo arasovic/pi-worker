@@ -124,7 +124,8 @@ func measureUntracked(ctx context.Context, root, path string) (FileChange, error
 		return FileChange{Path: path, Status: statusAdded, Directory: true}, nil
 	}
 	out, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-index", "-z", "--", "/dev/null", path)
-	if err != nil && !exitedOne(err) {
+	// Without a record, exit 1 is no answer. git could not read the path.
+	if err != nil && (out == "" || !exitedOne(err)) {
 		return FileChange{}, err
 	}
 	f, err := parseNumstatNoIndex(out)

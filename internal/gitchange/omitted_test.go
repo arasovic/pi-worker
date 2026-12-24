@@ -104,25 +104,28 @@ func failGit(t *testing.T, match string, nth int) (failed func() bool) {
 
 // One failed command omits the whole manifest, even when later ones succeed,
 // and accuses nobody. Stamps are taken after each of the two tasks and at the
-// end.
+// end. git diff --no-index also exits 1 when it cannot read the file.
 func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		command string
 		nth     int
+		status  string
 	}{
-		{"state at capture", "stash list", 1},
-		{"trust at capture", "config --get core.excludesFile", 1},
-		{"stamp after a task", "diff --name-only", 1},
-		{"stamp at the end", "diff --name-only", 3},
-		{"listing at the end", "ls-tree", 1},
+		{"state at capture", "stash list", 1, "2"},
+		{"trust at capture", "config --get core.excludesFile", 1, "2"},
+		{"stamp after a task", "diff --name-only", 1, "2"},
+		{"stamp at the end", "diff --name-only", 3, "2"},
+		{"listing at the end", "ls-tree", 1, "2"},
+		{"new file at the end", "diff --numstat --no-index", 1, "1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := newRepo(t)
 			failed := failGit(t, test.command, test.nth)
+			t.Setenv("FAKE_GIT_STATUS", test.status)
 
-			report := measure(t, dir, [][]string{{"file.txt"}, {}},
-				func() { write(t, dir, "file.txt", "two\n") }, func() {})
+			report := measure(t, dir, [][]string{{"new.txt"}, {}},
+				func() { write(t, dir, "new.txt", "new\n") }, func() {})
 
 			if !failed() {
 				t.Fatalf("git ran %q fewer than %d times", test.command, test.nth)
