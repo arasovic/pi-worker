@@ -16,6 +16,12 @@ Run checks appropriate to the changed surface:
 
 - `npm run verify` covers formatting (`gofmt`), vetting (`go vet ./...`), the Go suite with race detection (`go test -race -count=1 ./...`), the JavaScript suite (`npm test`), and the four project checks (`check:rules`, `check:notices`, `check:piversion`, `check:hygiene`).
 - Focused per-check commands: `npm run check:gofmt`, `npm run check:govet`, `npm run check:gotest`, `npm run check:rules`, `npm run check:notices`, `npm run check:piversion`, and `npm run check:hygiene`.
+- `npm run lint` checks the code rules below. The first run downloads and
+  compiles its three tools, golangci-lint, deadcode and dupl. CI runs it in
+  `go-linux` and `go-macos`, because the first two see only the Go files of the
+  system they run on. It is not part of `verify`, because the release workflow
+  runs `verify` in the job that may publish to npm, and the tools are
+  third-party code.
 - `check:hygiene` rule `H012` rejects model selectors (`provider/name-<number>`) in tracked files. Name test models `acme/m-1`, `acme/m-2`, and so on. If it flags something that is not a model, such as a branch name or a path, rephrase it or add its first segment to `SELECTOR_PREFIX_ALLOWLIST` in `npm/scripts/check-hygiene.mjs`; this exempts only two-segment tokens, `<prefix>/<name>`, and a token with more segments under that prefix is still rejected. Routed `acme` fixtures with more than two segments should keep a last segment without a hyphen and a number, like the existing `acme/upstream/model`.
 - `verify` does not cover `go build ./...`, which CI runs, or `git diff --check`, which you run before every commit.
 - Install the pinned npm dependencies in the checkout before `npm test` with
@@ -31,6 +37,42 @@ permissions in the current writable workspace; workers have no sandbox. Use a
 trusted workspace and keep parallel file ownership disjoint.
 
 Do not commit dist, npm/native, tgz files, credentials, Pi profiles, provider configuration, prompts, workspace contents, or generated local artifacts.
+
+## Code rules
+
+`npm run lint` checks these. The limits are in `.golangci.yml` and
+`package.json`.
+
+- A function body has at most 60 lines without its comments, at most 50
+  statements, and a cognitive complexity of at most 20, which counts branches
+  and how deep they are nested. A test function is held to the statements only,
+  because a table makes a test long without making it hard to read.
+- A file has at most 400 lines.
+- A block of code exists once, in code and in tests. The check compares the
+  syntax without the names, from 75 tokens on, which is usually 10 to 20 lines.
+- No function is reachable only from tests. Packages that only tests import are
+  exempt.
+- An exception is a `//nolint:<linter> // <reason>` on the line it is for.
+  Copies and test-only functions have none. A higher limit is a commit of its
+  own that says why.
+
+No tool checks these. Reviews do.
+
+- **Make room before you add.** When a change does not fit the function, the file
+  or the name it goes into, split that code first, in a commit of its own. That
+  is part of the change, however small the change is.
+- **Give each rule one owner.** A file format, a limit or a message lives in one
+  package, and "Code Layout" in `ARCHITECTURE.md` says which. Look there before
+  you write a helper.
+- **Test a rule once, in the package that decides it.** Delete a test further
+  away when it can only fail together with that one. The tests of `internal/cli`
+  cover what the command line adds, which is parsing, output and exit codes.
+- **Prove a fix with a row.** Add the failing case to the table that covers the
+  rule. A new test function is for a new behaviour.
+- **Pass dependencies in.** A test replaces a parameter or a field. No package
+  variable exists for a test to change.
+- **Comment the reason, in a sentence or two.** The code says what it does, and
+  the commit message says how it came to be.
 
 ## Live Pi probe
 
@@ -99,6 +141,9 @@ on its own branch:
   the dependency: read the new floor from the installed `skills` package and
   write the same number in `package.json`, `README.md`, `docs/usage.md`,
   `docs/releasing.md`, and the literal in `npm/test/readme.test.mjs`.
+- Linters: `check:lint`, `check:deadcode` and `check:copies` name their
+  versions in `package.json`, where Dependabot does not look. Raise them by
+  hand, and fix what the new version reports in the same pull request.
 - Pi: the pin lives in `compat/pi/package.json`, which Dependabot watches
   weekly. The coupled artifacts are `internal/piversion/version.go` and the
   prose mentions, and `npm run check:piversion` is what goes red. The

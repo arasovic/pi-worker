@@ -231,7 +231,7 @@ func TestOpenDebugTakesOnlyARegularFile(t *testing.T) {
 // Owner loss at any point of a run cancels it and cleans up Pi.
 func TestServeOwnerLossRace(t *testing.T) {
 	for i := range 3 {
-		checkLeaks := leakCheck(t)
+		checkLeaks := bgtest.LeakCheck(t)
 		bgtest.UseFakePi(t, bgtest.StuckPath())
 		pidPath := filepath.Join(t.TempDir(), "pi.pid")
 		t.Setenv("FAKEPI_PIDFILE", pidPath)

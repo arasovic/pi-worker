@@ -8,7 +8,7 @@ import (
 
 // decoration is the white space and ASCII punctuation that can surround a word
 // in Markdown.
-const decoration = " \t\r!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~" + "`"
+const decoration = " \t\r!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
 // markdownSites returns the sites of one Markdown file. A site is a semantic
 // version that follows "Pi" on its line, or that starts the line after one

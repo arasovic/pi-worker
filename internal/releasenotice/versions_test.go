@@ -51,7 +51,7 @@ func TestSelectedVersions(t *testing.T) {
 			errors: []string{"failed without an explanation"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			versions, err := selectedVersions(t.Context(), test.run, []string{module})
+			versions, err := selectedVersions(t.Context(), test.run, []dependency{{Module: module}})
 			if test.errors == nil {
 				if err != nil || versions[module] != test.version {
 					t.Fatalf("selectedVersions() = %v, %v, want %s", versions, err, test.version)

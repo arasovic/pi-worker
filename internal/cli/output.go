@@ -61,7 +61,7 @@ func orEmpty[T any](values []T) []T {
 // with the answer. The read itself cannot be interrupted: on cancel its
 // goroutine stays until the process exits.
 func (a *app) confirm(ctx context.Context, question string) (bool, error) {
-	io.WriteString(a.stderr, question)
+	fmt.Fprint(a.stderr, question)
 	answered := make(chan string, 1)
 	go func() {
 		line, err := bufio.NewReader(a.stdin).ReadString('\n')

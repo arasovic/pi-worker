@@ -467,6 +467,10 @@ test("manifest exposes one non-duplicated local verification pipeline", () => {
   assert.equal(manifest.scripts["check:gofmt"], "node npm/scripts/check-gofmt.mjs");
   assert.equal(manifest.scripts["check:govet"], "go vet ./...");
   assert.equal(manifest.scripts["check:govet-livepi"], "go vet -tags livepi ./...");
+  assert.match(manifest.scripts["check:lint"], /golangci-lint@v[\d.]+ run \.\/\.\.\.$/);
+  assert.equal(manifest.scripts.lint, "npm run check:lint && npm run check:deadcode && npm run check:copies");
+  assert.match(manifest.scripts["check:deadcode"], /deadcode@v[\d.]+ \.\/cmd\/\.\.\. \.\/tools\/\.\.\.\)/);
+  assert.match(manifest.scripts["check:copies"], /dupl@v[\d.]+ -plumbing -t 75 cmd internal tools\)/);
   assert.equal(manifest.scripts["check:livepiprobe"], "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...");
   assert.equal(manifest.scripts["check:gotest"], "go test -race -count=1 ./...");
   assert.match(manifest.scripts.test, /npm\/test\/\*\.test\.mjs/);

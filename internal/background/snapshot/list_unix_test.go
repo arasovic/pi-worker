@@ -31,6 +31,23 @@ func deadProcess(t *testing.T) ProcessIdentity {
 	return identity
 }
 
+// leaveOwnerLock puts the owner lock of a run in one of the states a reader can
+// find. held is the lock file that Create returned.
+func leaveOwnerLock(t *testing.T, held *os.File, state string) {
+	t.Helper()
+	switch state {
+	case "held":
+		t.Cleanup(func() { held.Close() })
+	case "free":
+		held.Close()
+	case "none": // as written before runs had an owner lock
+		held.Close()
+		if err := os.Remove(held.Name()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestListRuns(t *testing.T) {
 	live, err := IdentifyProcess(os.Getpid())
 	if err != nil {
@@ -63,28 +80,17 @@ func TestListRuns(t *testing.T) {
 		if outcome == "completed" {
 			snap = completed(t, snap)
 		}
-		runDir := filepath.Join(root, runID)
 		held, err := store.Create(snap)
 		if err != nil {
 			t.Fatalf("Create: %v", err)
 		}
-		switch lock {
-		case "held":
-			t.Cleanup(func() { held.Close() })
-		case "free":
-			held.Close()
-		case "none": // as written before runs had an owner lock
-			held.Close()
-			if err := os.Remove(filepath.Join(runDir, runlog.OwnerLockName)); err != nil {
-				t.Fatal(err)
-			}
-		}
+		leaveOwnerLock(t, held, lock)
 		distinct := []string{models[0]}
 		if len(models) > 1 {
 			distinct = append(distinct, models[1])
 		}
 		want = append(want, runlog.Run{RunID: runID, StartedAt: "2026-09-01T" + hour + ":00:00Z",
-			Workspace: "/ws", Tasks: len(models), Models: distinct, Outcome: outcome, Path: runDir})
+			Workspace: "/ws", Tasks: len(models), Models: distinct, Outcome: outcome, Path: filepath.Join(root, runID)})
 	}
 	add("17", dead, "free", "completed", "acme/a", "acme/b", "acme/a")
 	add("16", dead, "held", "running", "acme/a")

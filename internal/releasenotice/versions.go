@@ -15,34 +15,27 @@ const versionFormat = "{{.Path}} {{if .Replace}}{{.Replace.Path}} {{.Replace.Ver
 // errNoSelectedVersion keeps a blank version out of the notices.
 var errNoSelectedVersion = errors.New("no version selected by the go build")
 
-func inventoryModules() []string {
-	modules := make([]string, len(inventory))
-	for i, dep := range inventory {
-		modules[i] = dep.Module
-	}
-	return modules
-}
-
 // selectedVersions asks the go command for the version that the build selects
-// for each module. The command answers for the module of the working directory,
-// and a module without an answer is an error.
-func selectedVersions(ctx context.Context, run goCommand, modules []string) (map[string]string, error) {
-	versions := make(map[string]string, len(modules))
-	if len(modules) == 0 {
-		return versions, nil
-	}
+// for each dependency. The command answers for the module of the working
+// directory, and a dependency without an answer is an error.
+func selectedVersions(ctx context.Context, run goCommand, dependencies []dependency) (map[string]string, error) {
 	root, err := moduleRoot()
 	if err != nil {
 		return nil, err
 	}
-	args := append([]string{"list", "-m", "-f", versionFormat}, modules...)
+	args := []string{"list", "-m", "-f", versionFormat}
+	for _, dep := range dependencies {
+		args = append(args, dep.Module)
+	}
 	listed, err := run(ctx, root, args...)
 	if err != nil {
 		return nil, fmt.Errorf("%w: go %s in %s failed: %v: %s",
 			errNoSelectedVersion, strings.Join(args, " "), root, err, goComplaint(listed.stderr))
 	}
 	selected := parseSelections(listed.stdout)
-	for _, module := range modules {
+	versions := make(map[string]string, len(dependencies))
+	for _, dep := range dependencies {
+		module := dep.Module
 		selection, ok := selected[module]
 		if !ok {
 			return nil, fmt.Errorf("%w: module %s is not in the build list of %s: go %s answered: %s",

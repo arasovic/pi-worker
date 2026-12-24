@@ -12,14 +12,6 @@ import (
 	"testing"
 )
 
-// useInventory replaces the declared modules for one test.
-func useInventory(t *testing.T, dependencies []dependency) {
-	t.Helper()
-	original := inventory
-	inventory = dependencies
-	t.Cleanup(func() { inventory = original })
-}
-
 func writeModuleFile(t *testing.T, cache, path, content string) {
 	t.Helper()
 	path = filepath.Join(cache, filepath.FromSlash(path))
@@ -31,14 +23,15 @@ func writeModuleFile(t *testing.T, cache, path, content string) {
 	}
 }
 
-// twoModules sets up an inventory of two modules with their license files, and
-// returns the module cache and the answer of the go command.
-func twoModules(t *testing.T) (string, goCommand) {
+var twoModules = []dependency{
+	{Module: "example.com/a", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE", "PATENTS"}},
+	{Module: "example.com/b", Targets: []string{"linux"}, LicenseFiles: []string{"LICENSE"}},
+}
+
+// twoModuleBuild returns a module cache with the license files of twoModules, and
+// the answer of the go command about them.
+func twoModuleBuild(t *testing.T) (string, goCommand) {
 	t.Helper()
-	useInventory(t, []dependency{
-		{Module: "example.com/a", Targets: []string{"darwin", "linux"}, LicenseFiles: []string{"LICENSE", "PATENTS"}},
-		{Module: "example.com/b", Targets: []string{"linux"}, LicenseFiles: []string{"LICENSE"}},
-	})
 	cache := t.TempDir()
 	writeModuleFile(t, cache, "example.com/a@v1.0.0/LICENSE", "a license")
 	writeModuleFile(t, cache, "example.com/a@v1.0.0/PATENTS", "a patents\n")
@@ -49,9 +42,9 @@ func twoModules(t *testing.T) (string, goCommand) {
 }
 
 func TestRenderWritesTheDocument(t *testing.T) {
-	cache, run := twoModules(t)
+	cache, run := twoModuleBuild(t)
 
-	got, err := render(cache, run)
+	got, err := render(twoModules, cache, run)
 
 	want := preamble +
 		"## example.com/a v1.0.0\nTargets: darwin, linux\n\n### LICENSE\n\na license\n\n### PATENTS\n\na patents\n" +
@@ -68,7 +61,7 @@ func TestRenderWritesTheDocument(t *testing.T) {
 func TestRenderRefusesAnIncompleteDocument(t *testing.T) {
 	refused := func(t *testing.T, cache string, run goCommand, want string) {
 		t.Helper()
-		got, err := render(cache, run)
+		got, err := render(twoModules, cache, run)
 		if got != nil || err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("render() = %q, %v, want an error containing %q", got, err, want)
 		}
@@ -77,20 +70,20 @@ func TestRenderRefusesAnIncompleteDocument(t *testing.T) {
 		"example.com/b@v2.0.0/LICENSE": "read example.com/b v2.0.0 LICENSE",
 		"example.com/a@v1.0.0/PATENTS": "read example.com/a v1.0.0 PATENTS",
 	} {
-		cache, run := twoModules(t)
+		cache, run := twoModuleBuild(t)
 		if err := os.Remove(filepath.Join(cache, filepath.FromSlash(file))); err != nil {
 			t.Fatal(err)
 		}
 		refused(t, cache, run, want)
 	}
-	cache, _ := twoModules(t)
+	cache, _ := twoModuleBuild(t)
 	refused(t, cache, func(context.Context, string, ...string) (goRun, error) {
 		return goRun{}, errors.New("exit status 1")
 	}, "exit status 1")
 }
 
 func TestVerify(t *testing.T) {
-	versions, err := selectedVersions(t.Context(), runGo, inventoryModules())
+	versions, err := selectedVersions(t.Context(), runGo, inventory)
 	if err != nil {
 		t.Fatalf("selectedVersions() error = %v", err)
 	}
@@ -114,7 +107,7 @@ func TestVerify(t *testing.T) {
 
 // The inventory is the one place that says what the release archives bundle.
 func TestInventoryMatchesTheReleaseBuilds(t *testing.T) {
-	versions, err := selectedVersions(t.Context(), runGo, inventoryModules())
+	versions, err := selectedVersions(t.Context(), runGo, inventory)
 	if err != nil {
 		t.Fatalf("selectedVersions() error = %v", err)
 	}

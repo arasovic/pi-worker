@@ -81,7 +81,7 @@ func (a *app) run(args []string) int {
 	}
 	cmd := commands[i]
 	if cmd.asksForHelp(args[1:]) {
-		io.WriteString(a.stdout, cmd.help)
+		fmt.Fprint(a.stdout, cmd.help)
 		return exitOK
 	}
 	// Signals are intercepted only after parse: reading a prompt from stdin

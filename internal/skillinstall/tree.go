@@ -171,6 +171,22 @@ func (t *exactTree) walk(path, relative string) targetState {
 		return targetDrifted
 	}
 
+	if state := t.checkEntries(dir, path, relative); state != targetVerified {
+		return state
+	}
+
+	after, err := os.Lstat(path)
+	if err != nil {
+		return stateOfError(err)
+	}
+	if !after.IsDir() || !os.SameFile(before, after) {
+		return targetDrifted
+	}
+	return targetVerified
+}
+
+// checkEntries checks what the open directory dir holds.
+func (t *exactTree) checkEntries(dir *os.File, path, relative string) targetState {
 	for {
 		entries, readErr := dir.Readdir(directoryReadBatchSize)
 		for _, entry := range entries {
@@ -183,21 +199,12 @@ func (t *exactTree) walk(path, relative string) targetState {
 			}
 		}
 		if readErr == io.EOF {
-			break
+			return targetVerified
 		}
 		if readErr != nil {
 			return targetDrifted
 		}
 	}
-
-	after, err := os.Lstat(path)
-	if err != nil {
-		return stateOfError(err)
-	}
-	if !after.IsDir() || !os.SameFile(before, after) {
-		return targetDrifted
-	}
-	return targetVerified
 }
 
 // check checks one entry of the tree.

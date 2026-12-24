@@ -1,0 +1,42 @@
+version: "2"
+
+# The limits hold for the whole repository. "Code rules" in CONTRIBUTING.md says
+# how to work with them.
+linters:
+  default: standard
+  enable:
+    - funlen
+    - gocognit
+    - nolintlint
+    - revive
+    - unparam
+  settings:
+    funlen:
+      lines: 60
+      statements: 50
+    gocognit:
+      min-complexity: 20
+    revive:
+      rules:
+        - name: file-length-limit
+          arguments:
+            - max: 400
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    presets:
+      - std-error-handling
+      - common-false-positives
+    rules:
+      # A table makes a test long without making it hard to read, so tests are
+      # held to the number of statements.
+      - path: _test\.go
+        linters: [funlen]
+        text: is too long
+      - path: _test\.go
+        linters: [errcheck, gocognit, unparam]
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false

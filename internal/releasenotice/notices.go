@@ -41,16 +41,16 @@ const preamble = "# Third-Party Notices\n\n" +
 // Render returns the notice document, with the license files read from
 // moduleCache.
 func Render(moduleCache string) ([]byte, error) {
-	return render(moduleCache, runGo)
+	return render(inventory, moduleCache, runGo)
 }
 
-func render(moduleCache string, run goCommand) ([]byte, error) {
-	versions, err := selectedVersions(context.Background(), run, inventoryModules())
+func render(dependencies []dependency, moduleCache string, run goCommand) ([]byte, error) {
+	versions, err := selectedVersions(context.Background(), run, dependencies)
 	if err != nil {
 		return nil, err
 	}
 	var sections []string
-	for _, dep := range inventory {
+	for _, dep := range dependencies {
 		section, err := renderSection(moduleCache, versions[dep.Module], dep)
 		if err != nil {
 			return nil, err

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 )
@@ -61,7 +62,7 @@ func TestStartDetachesAnAcceptedSupervisor(t *testing.T) {
 			if tc.failCloses {
 				start = failingCloses(start)
 			}
-			checkLeaks := leakCheck(t)
+			checkLeaks := bgtest.LeakCheck(t)
 			ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 			defer cancel()
 			s := starter{start: start}
@@ -144,7 +145,7 @@ func TestStartAbandonsARunItDoesNotSeeAccepted(t *testing.T) {
 			if tc.failCloses {
 				start = failingCloses(start)
 			}
-			checkLeaks := leakCheck(t)
+			checkLeaks := bgtest.LeakCheck(t)
 			ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 			defer cancel()
 			if tc.cancel {
@@ -189,7 +190,7 @@ func TestStartAbandonsARunItDoesNotSeeAccepted(t *testing.T) {
 // one is reaped.
 func TestStartCancellationRace(t *testing.T) {
 	t.Setenv(modeEnv, "accept")
-	checkLeaks := leakCheck(t)
+	checkLeaks := bgtest.LeakCheck(t)
 	seen := map[bool]int{}
 	for _, delay := range []time.Duration{0, 100 * time.Microsecond, 500 * time.Microsecond,
 		2 * time.Millisecond, 8 * time.Millisecond, 32 * time.Millisecond, time.Minute} {
