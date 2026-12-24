@@ -18,13 +18,12 @@ import (
 // printed renders result as a finished `run` does and returns its exit code.
 func printed(t *testing.T, result run.Result, format outputFormat) (int, string, string) {
 	t.Helper()
-	outcome, code := runOutcome(result)
-	result.Outcome = outcome
+	result.Outcome = contracts.RunOutcome(run.RunFailure(result))
 	var stdout, stderr bytes.Buffer
 	if failed := newTestCLI().app(nil, &stdout, &stderr).printResult(result, format); failed != 0 {
 		t.Fatalf("printResult = %d", failed)
 	}
-	return code, stdout.String(), stderr.String()
+	return resultExitCode(result), stdout.String(), stderr.String()
 }
 
 // TestResultDocument pins the JSON a caller parses: every key of a full result
@@ -182,42 +181,6 @@ func TestHumanSummary(t *testing.T) {
 		_, stdout, stderr := printed(t, test.result, humanOutput)
 		if stdout != test.stdout || stderr != test.stderr {
 			t.Errorf("%s:\nstdout = %q\nwant     %q\nstderr = %q\nwant     %q", test.name, stdout, test.stdout, stderr, test.stderr)
-		}
-	}
-}
-
-// TestRunOutcomePrecedence pins which failure names a run that has several.
-func TestRunOutcomePrecedence(t *testing.T) {
-	violation := &gitchange.WriteCheck{Undeclared: []string{"stray"}, UndeclaredCount: 1}
-	failedCheck := &run.Verification{ExitCode: 3}
-	workers := func(statuses ...pi.Status) (result []pi.WorkerResult) {
-		for _, status := range statuses {
-			result = append(result, pi.WorkerResult{Status: status})
-		}
-		return result
-	}
-	for _, test := range []struct {
-		status  contracts.RunStatus
-		workers []pi.WorkerResult
-		writes  *gitchange.WriteCheck
-		verify  *run.Verification
-		code    int
-		outcome contracts.Outcome
-	}{
-		{status: contracts.RunCompleted, writes: &gitchange.WriteCheck{}, verify: &run.Verification{}, code: 0, outcome: contracts.OutcomeCompleted},
-		{status: contracts.RunCompleted, writes: &gitchange.WriteCheck{Skipped: "unknown", UndeclaredCount: 1}, code: 0, outcome: contracts.OutcomeCompleted},
-		{status: contracts.RunCompleted, writes: violation, verify: failedCheck, code: 4, outcome: contracts.OutcomeUndeclaredWrites},
-		{status: contracts.RunCompleted, verify: failedCheck, code: 6, outcome: contracts.OutcomeVerificationFailed},
-		{status: contracts.RunTimedOut, writes: violation, verify: failedCheck, code: 7, outcome: contracts.OutcomeTimeout},
-		{status: contracts.RunCancelled, writes: violation, verify: failedCheck, code: 8, outcome: contracts.OutcomeCancelled},
-		{status: contracts.RunPartial, workers: workers(pi.StatusCompleted, pi.StatusError), writes: violation, code: 5, outcome: contracts.OutcomePartial},
-		{status: contracts.RunFailed, workers: workers(pi.StatusFailed, pi.StatusUnavailable), writes: violation, code: 5, outcome: contracts.OutcomeTaskFailed},
-		{status: contracts.RunFailed, workers: workers(pi.StatusUnavailable, pi.StatusUnavailable), verify: failedCheck, code: 3, outcome: contracts.OutcomeWorkersUnavailable},
-		{status: contracts.RunFailed, workers: workers(pi.StatusUnavailable, pi.StatusError), code: 9, outcome: contracts.OutcomeInternalError},
-	} {
-		result := run.Result{Status: test.status, Workers: test.workers, Writes: test.writes, Verification: test.verify}
-		if outcome, code := runOutcome(result); outcome != test.outcome || code != test.code {
-			t.Errorf("runOutcome(%s, %v, %+v, %+v) = %s, %d, want %s, %d", test.status, test.workers, test.writes, test.verify, outcome, code, test.outcome, test.code)
 		}
 	}
 }

@@ -9,10 +9,8 @@ import (
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
-// runOutcome is the word and the exit code of a result, from one decision.
-func runOutcome(result run.Result) (contracts.Outcome, int) {
-	status, runError := run.RunFailure(result)
-	return contracts.RunOutcome(status, runError), contracts.ExitCode(status, runError)
+func resultExitCode(result run.Result) int {
+	return contracts.ExitCode(run.RunFailure(result))
 }
 
 // finishedExitCode is the code of a terminal snapshot. The stored outcome is
@@ -23,8 +21,7 @@ func finishedExitCode(snap snapshot.Snapshot) int {
 	case snap.Outcome != nil:
 		return contracts.OutcomeExitCode(*snap.Outcome)
 	case snap.Result != nil:
-		_, code := runOutcome(*snap.Result)
-		return code
+		return resultExitCode(*snap.Result)
 	case snap.Status != nil:
 		return contracts.ExitCode(*snap.Status, nil)
 	default:
@@ -64,7 +61,7 @@ func (a *app) printResult(result run.Result, format outputFormat) int {
 	if code := a.printJSON("result", result); code != exitOK {
 		return code
 	}
-	if _, code := runOutcome(result); code != exitOK {
+	if resultExitCode(result) != exitOK {
 		for i, worker := range result.Workers {
 			if worker.Status != pi.StatusCompleted && worker.Error != "" {
 				fmt.Fprintf(a.stderr, "pi-worker: worker %d: %s\n", i+1, worker.Error)
