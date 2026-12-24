@@ -21,6 +21,8 @@ final JSON result without debug or raw protocol output.
   other semantic versions remain usable with an explicit warning.
 - Provider authentication is configured in Pi itself. Do not pass credentials/secrets via `pi-worker` argv.
   - Open Pi interactively and use Pi's own authentication flow.
+- Optional: git. `--worktree` needs it, and with git 2.16 or newer a run also
+  reports what it changed.
 
 Pi Worker supports macOS and Linux on arm64 and x64 only; those are the
 distributed runtime targets. Windows, FreeBSD, OpenBSD, NetBSD, Solaris, and
@@ -1015,13 +1017,15 @@ two runs from distinct configuration files do not share a gate.
   and the in-tree `.gitignore` rule files
   themselves,
   enumerated with git's own listings (tracked, visible untracked, and
-  the ones git itself ignores, each restricted to `.gitignore` names)
-  and recorded by set and content identity. A new or edited in-tree
+  ignored outside an ignored directory, each restricted to `.gitignore`
+  names) and recorded by set and content identity. A new or edited in-tree
   `.gitignore` can hide an untracked path the run wrote while the
   rule-file edit itself is the only change the manifest could see, or
   hide both when the rule file is new and self-ignored, so a rule file
   that appears, disappears, or changes content during the run makes
-  the measurement unavailable like any other moved trust input. This
+  the measurement unavailable like any other moved trust input. git
+  reads no rules in an ignored directory, so a rule file there, such as
+  the one in a new virtual environment, is not watched. This
   is a watch on the rule files git's own listings name, not a full
   audit of every ignore source git could read.
   A marker or unsafe value already present at the start, a marker that

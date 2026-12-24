@@ -20,6 +20,13 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		git(t, dir, "config", "core.excludesFile", filepath.Join(dir, ".git", name))
 	}
 	type step = func(t *testing.T, dir string)
+	// newRules adds a .gitignore next to a file that it hides.
+	newRules := func(rules string) []step {
+		return []step{func(t *testing.T, dir string) {
+			write(t, dir, "sub/.gitignore", rules)
+			write(t, dir, "sub/hidden.dat", "hidden\n")
+		}}
+	}
 	gitStep := func(args ...string) step {
 		return func(t *testing.T, dir string) { git(t, dir, args...) }
 	}
@@ -66,10 +73,8 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 				write(t, dir, "sub/.gitignore", "# rules\n*.tmp\n")
 				write(t, dir, "sub/hidden.tmp", "hidden\n")
 			}}},
-		{name: "new gitignore that ignores itself", cause: `"sub/.gitignore" changed during the run`, run: []step{func(t *testing.T, dir string) {
-			write(t, dir, "sub/.gitignore", ".gitignore\nhidden.dat\n")
-			write(t, dir, "sub/hidden.dat", "hidden\n")
-		}}},
+		{name: "new gitignore", cause: `"sub/.gitignore" changed during the run`, run: newRules("hidden.dat\n")},
+		{name: "new gitignore that ignores itself", cause: `"sub/.gitignore" changed during the run`, run: newRules("*\n")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -95,14 +100,16 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 	}
 }
 
-// Settings and rules that are spelled out but do not move still measure. A
-// tracked file stays measured when an ignore rule matches it.
+// Settings and rules that are spelled out but do not move still measure, and
+// so do rule files that git never reads, which are those in an ignored
+// directory. A tracked file stays measured when an ignore rule matches it.
 func TestStableSettingsAreStillMeasured(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
-	write(t, dir, ".gitignore", "file.txt\nignored.txt\n")
+	write(t, dir, ".gitignore", "file.txt\nignored.txt\nvendor/\n")
 	git(t, dir, "add", ".gitignore")
 	git(t, dir, "commit", "-q", "-m", "ignore rules")
+	write(t, dir, "vendor/removed/.gitignore", "*\n")
 	write(t, dir, ".git/rules", "*.log\n")
 	git(t, dir, "config", "core.excludesFile", filepath.Join(dir, ".git", "rules"))
 	git(t, dir, "config", "core.trustctime", "true")
@@ -112,6 +119,9 @@ func TestStableSettingsAreStillMeasured(t *testing.T) {
 		write(t, dir, "file.txt", "two\n")
 		write(t, dir, "ignored.txt", "ignored\n")
 		write(t, dir, "run.log", "ignored\n")
+		remove(t, dir, "vendor/removed")
+		write(t, dir, "vendor/added/.gitignore", "*\n")
+		copyRepo(t, filepath.Join(dir, "vendor/checkout"))
 	})
 
 	wantFiles(t, report.Changes, "modified file.txt +1 -1")

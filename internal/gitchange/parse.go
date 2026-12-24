@@ -93,6 +93,20 @@ func parseNumstatRecord(record string) (FileChange, error) {
 	return f, nil
 }
 
+// parseOthers returns the untracked and the ignored files of git status
+// --porcelain -z. An entry that ends in a slash is a directory that git did
+// not look into.
+func parseOthers(out string) []string {
+	var files []string
+	for _, entry := range nulSplit(out) {
+		code, path, _ := strings.Cut(entry, " ")
+		if (code == "??" || code == "!!") && !strings.HasSuffix(path, "/") {
+			files = append(files, path)
+		}
+	}
+	return files
+}
+
 // parseIndexMarkers names the first entry that git ls-files -v -z marks as
 // skip-worktree (S) or assume-unchanged (a lower case letter), or returns "".
 // git may then skip comparing that file.

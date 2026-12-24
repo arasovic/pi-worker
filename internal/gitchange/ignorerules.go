@@ -107,27 +107,25 @@ type ruleStamp struct {
 	contentHash [sha256.Size]byte
 }
 
-// snapshotTreeRules asks git for the .gitignore files instead of walking the
-// tree, so nested repositories are never entered. The third listing finds a
-// file that ignores itself, whose rules still apply to its neighbours.
+// snapshotTreeRules asks git which .gitignore files it reads. A file that is
+// itself ignored is one of them, because its rules apply to its neighbours. A
+// file in an ignored directory is not. git status tells the two apart, while
+// ls-files --directory misses some of the first kind with git 2.25 and older.
 func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, error) {
-	listings := [][]string{
-		{"ls-files", "-z", "--", ":(glob)**/.gitignore"},
-		{"ls-files", "--others", "--exclude-standard", "-z", "--", ":(glob)**/.gitignore"},
-		{"ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ":(glob)**/.gitignore"},
+	const ruleFiles = ":(glob)**/.gitignore"
+	tracked, err := gitexec.Run(ctx, root, "ls-files", "-z", "--", ruleFiles)
+	if err != nil {
+		return nil, err
+	}
+	others, err := gitexec.Run(ctx, root, "--no-optional-locks", "status", "--porcelain", "-z",
+		"--untracked-files=all", "--ignored=matching", "--", ruleFiles)
+	if err != nil {
+		return nil, err
 	}
 	rules := map[string]ruleStamp{}
-	for _, args := range listings {
-		out, err := gitexec.Run(ctx, root, args...)
-		if err != nil {
+	for _, path := range append(nulSplit(tracked), parseOthers(others)...) {
+		if rules[path], err = stampRuleFile(root, path); err != nil {
 			return nil, err
-		}
-		for _, path := range nulSplit(out) {
-			stamp, err := stampRuleFile(root, path)
-			if err != nil {
-				return nil, err
-			}
-			rules[path] = stamp
 		}
 	}
 	return rules, nil

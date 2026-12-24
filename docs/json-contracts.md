@@ -802,11 +802,13 @@ starts and re-read after the run ends:
   to one during the run — or a new rule file created during the run,
   including one whose own rules exclude it — can hide untracked paths
   the run wrote. The rule files are enumerated with git's own listings
-  (the tracked ones, the visible untracked ones, and the ones git
-  itself ignores, each restricted to `.gitignore` names), never with a
-  filesystem walk and never by entering a nested repository, and their
-  set and local content identity are recorded: a rule file that
-  appears, disappears, or changes content during the run is drift.
+  (the tracked ones, the visible untracked ones, and the ignored ones
+  outside an ignored directory, each restricted to `.gitignore` names),
+  never with a filesystem walk, and their set and local content identity
+  are recorded: a rule file that appears, disappears, or changes content
+  during the run is drift. git reads no rules in an ignored directory, so
+  a rule file there, such as the one in a new virtual environment, is not
+  watched.
   Content identity means the bytes — for a symlink, its target string
   — so a same-size rewrite with a restored modification time is still
   drift, while a write that leaves the bytes identical is not. This is
