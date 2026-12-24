@@ -59,7 +59,7 @@ func TestTranscriptText(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &transcriptAccumulator{}
-			feed(t, a, tt.stream...)
+			feed(a, tt.stream...)
 			if got, deltas := a.snapshot(), a.textDeltaCount(); got != tt.want || deltas != tt.deltas {
 				t.Errorf("snapshot, deltas = %q, %d, want %q, %d", got, deltas, tt.want, tt.deltas)
 			}
@@ -98,7 +98,7 @@ func TestTranscriptHowTheLastAssistantMessageEnded(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &transcriptAccumulator{}
-			feed(t, a, tt.stream...)
+			feed(a, tt.stream...)
 			got := []any{a.assistantError(), a.assistantErrorMessage(), a.latestAssistantWithoutText()}
 			if want := []any{tt.failed, tt.message, tt.noText}; !slices.Equal(got, want) {
 				t.Errorf("error, message, without text = %v, want %v", got, want)
@@ -126,9 +126,9 @@ func TestTranscriptKeepsTheNewestTextWithinItsBudget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &transcriptAccumulator{}
 			for _, chunks := range []int{tt.earlier, tt.later} {
-				feed(t, a, event("message_start"))
+				feed(a, event("message_start"))
 				for range chunks {
-					feed(t, a, contentUpdate("text_delta", chunk))
+					feed(a, contentUpdate("text_delta", chunk))
 				}
 			}
 			if got := a.snapshot(); len(got) != tt.want || !utf8.ValidString(got) {

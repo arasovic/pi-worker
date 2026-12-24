@@ -93,7 +93,7 @@ func TestUsageAccumulator(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &usageAccumulator{}
-			feed(t, a, tt.stream...)
+			feed(a, tt.stream...)
 			if got := a.snapshot(); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("snapshot = %+v, want %+v", got, tt.want)
 			}
@@ -143,7 +143,7 @@ func TestCacheWarmAccumulator(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			a := &cacheWarmAccumulator{}
-			feed(t, a, tt.stream...)
+			feed(a, tt.stream...)
 			if got := a.snapshot(); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("snapshot = %+v, want %+v", got, tt.want)
 			}

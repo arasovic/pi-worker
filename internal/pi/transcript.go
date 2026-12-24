@@ -32,8 +32,8 @@ type transcriptAccumulator struct {
 	textDeltas        int
 }
 
-// OnEvent never returns an error. An unreadable frame adds nothing.
-func (a *transcriptAccumulator) OnEvent(event rpcEvent) error {
+// OnEvent follows the assistant messages. An unreadable frame adds nothing.
+func (a *transcriptAccumulator) OnEvent(event rpcEvent) {
 	switch event.Type {
 	case "message_start":
 		a.startMessage(event.Raw)
@@ -42,7 +42,6 @@ func (a *transcriptAccumulator) OnEvent(event rpcEvent) error {
 	case "message_end":
 		a.endMessage(event.Raw)
 	}
-	return nil
 }
 
 func (a *transcriptAccumulator) startMessage(raw json.RawMessage) {

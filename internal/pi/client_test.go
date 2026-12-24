@@ -49,9 +49,8 @@ type recordingHandler struct {
 	types []string
 }
 
-func (h *recordingHandler) OnEvent(event rpcEvent) error {
+func (h *recordingHandler) OnEvent(event rpcEvent) {
 	h.types = append(h.types, event.Type)
-	return nil
 }
 
 // rpcCalls makes one request of each type and returns what the client read.

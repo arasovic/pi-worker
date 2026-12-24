@@ -18,8 +18,7 @@ type activityAccumulator struct {
 	activity Activity
 }
 
-// OnEvent never returns an error, because a report must not fail a run.
-func (a *activityAccumulator) OnEvent(event rpcEvent) error {
+func (a *activityAccumulator) OnEvent(event rpcEvent) {
 	now := time.Now().UTC()
 	a.activity.LastEventAt = now
 	if event.Type == "tool_execution_start" {
@@ -32,12 +31,11 @@ func (a *activityAccumulator) OnEvent(event rpcEvent) error {
 		a.activity.ToolCalls++
 		a.activity.LastTool = toolName(projection.ToolName)
 		a.report(now)
-		return nil
+		return
 	}
 	if a.lastCall.IsZero() || now.Sub(a.lastCall) >= activityInterval {
 		a.report(now)
 	}
-	return nil
 }
 
 func (a *activityAccumulator) report(now time.Time) {

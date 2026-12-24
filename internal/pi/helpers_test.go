@@ -199,14 +199,9 @@ func (w cancelOnLine) Write(line []byte) (int, error) {
 	return len(line), nil
 }
 
-// feed gives h every event. An event handler returns an error only for a
-// protocol violation, which none of these events is.
-func feed(t *testing.T, h eventHandler, stream ...rpcEvent) {
-	t.Helper()
-	for i, ev := range stream {
-		if err := h.OnEvent(ev); err != nil {
-			t.Errorf("OnEvent(frame %d, %s) = %v, want nil", i, ev.Type, err)
-		}
+func feed(h eventHandler, stream ...rpcEvent) {
+	for _, ev := range stream {
+		h.OnEvent(ev)
 	}
 }
 

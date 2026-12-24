@@ -13,22 +13,19 @@ import (
 
 const eventAgentSettled = "agent_settled"
 
-// eventHandler receives every non-response frame. A handler error is a protocol
-// violation and fails the client.
+// eventHandler receives every non-response frame. It has no error result, because
+// a measurement problem must not fail a run.
 type eventHandler interface {
-	OnEvent(rpcEvent) error
+	OnEvent(rpcEvent)
 }
 
 // eventHandlers passes each event to several handlers in order.
 type eventHandlers []eventHandler
 
-func (h eventHandlers) OnEvent(event rpcEvent) error {
+func (h eventHandlers) OnEvent(event rpcEvent) {
 	for _, handler := range h {
-		if err := handler.OnEvent(event); err != nil {
-			return err
-		}
+		handler.OnEvent(event)
 	}
-	return nil
 }
 
 // rpcClient speaks Pi's JSONL RPC. It is single-flight. One goroutine sends one
@@ -141,11 +138,12 @@ func (c *rpcClient) handleFrame(frame []byte) (*wireResponse, error) {
 		}
 		return &response, nil
 	default:
-		return nil, c.handleEvent(head.Type, frame)
+		c.handleEvent(head.Type, frame)
+		return nil, nil
 	}
 }
 
-func (c *rpcClient) handleEvent(eventType string, frame []byte) error {
+func (c *rpcClient) handleEvent(eventType string, frame []byte) {
 	// A settlement that no prompt is waiting for is passed on but changes nothing.
 	switch {
 	case eventType != eventAgentSettled:
@@ -154,13 +152,9 @@ func (c *rpcClient) handleEvent(eventType string, frame []byte) error {
 		c.settled = true
 		c.trace.event(eventType, frame)
 	}
-	if c.handler == nil {
-		return nil
+	if c.handler != nil {
+		c.handler.OnEvent(rpcEvent{Type: eventType, Raw: append(json.RawMessage(nil), frame...)})
 	}
-	if err := c.handler.OnEvent(rpcEvent{Type: eventType, Raw: append(json.RawMessage(nil), frame...)}); err != nil {
-		return newProtocolError("event handler rejected %q event: %v", eventType, err)
-	}
-	return nil
 }
 
 // sentRequest is a request on the wire whose response has not arrived.

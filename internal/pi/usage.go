@@ -34,8 +34,8 @@ type usageAccumulator struct {
 	pending *Usage
 }
 
-// OnEvent never returns an error. A usage it cannot trust is skipped.
-func (a *usageAccumulator) OnEvent(event rpcEvent) error {
+// OnEvent skips a usage it cannot trust.
+func (a *usageAccumulator) OnEvent(event rpcEvent) {
 	switch event.Type {
 	case "message_start", "message_end":
 		a.commit()
@@ -44,13 +44,12 @@ func (a *usageAccumulator) OnEvent(event rpcEvent) error {
 			Usage json.RawMessage `json:"usage"`
 		}
 		if json.Unmarshal(event.Raw, &frame) != nil {
-			return nil
+			return
 		}
 		if usage, ok := parseUsage(frame.Usage); ok {
 			a.pending = &usage
 		}
 	}
-	return nil
 }
 
 // commit adds the pending figure. A message whose end never arrives is added by
@@ -145,10 +144,10 @@ type cacheWarmAccumulator struct {
 
 // OnEvent adds one completed cache-warm request, an entry_appended frame with a
 // usage entry of kind cache_warm. Anything else, including unusable usage, is
-// skipped without an error, because a measurement problem must not fail a run.
-func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) error {
+// skipped.
+func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) {
 	if event.Type != "entry_appended" {
-		return nil
+		return
 	}
 	var frame struct {
 		Entry struct {
@@ -158,10 +157,9 @@ func (a *cacheWarmAccumulator) OnEvent(event rpcEvent) error {
 		} `json:"entry"`
 	}
 	if json.Unmarshal(event.Raw, &frame) != nil || frame.Entry.Type != "usage" || frame.Entry.Kind != "cache_warm" {
-		return nil
+		return
 	}
 	if usage, ok := parseUsage(frame.Entry.Usage); ok {
 		a.add(usage)
 	}
-	return nil
 }

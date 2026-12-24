@@ -32,7 +32,7 @@ func TestActivityReportsToolStartsAndThrottlesTheRest(t *testing.T) {
 		} {
 			time.Sleep(step.after)
 			got = nil
-			feed(t, a, rpcEvent{Type: step.typ, Raw: json.RawMessage(step.body)})
+			feed(a, rpcEvent{Type: step.typ, Raw: json.RawMessage(step.body)})
 			if len(got) != step.reports {
 				t.Fatalf("%s: reports = %+v, want %d", step.typ, got, step.reports)
 			}
