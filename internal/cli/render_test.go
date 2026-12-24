@@ -104,6 +104,7 @@ func TestHumanSummary(t *testing.T) {
 	mixed := files(7)
 	mixed[0].Binary, mixed[0].Added, mixed[0].Deleted = true, 0, 0
 	mixed[1].DirtyBefore, mixed[1].NoFinalNewline, mixed[6].NoFinalNewline = true, true, true
+	mixed[2].Directory, mixed[2].Added, mixed[2].Deleted = true, 0, 0
 	var processes []run.LeftoverProcess
 	for pid := range 12 {
 		processes = append(processes, run.LeftoverProcess{PID: pid + 1, Name: "p"})
@@ -161,8 +162,8 @@ func TestHumanSummary(t *testing.T) {
 				Writes:            &gitchange.WriteCheck{Undeclared: []string{"u1", "u2", "u3", "u4", "u5", "u6"}, UndeclaredCount: 120, Truncated: true},
 				LeftoverProcesses: processes,
 			},
-			stdout: "worker 1: done\nchanges: 120 files, +12/-6 (1 already modified before the run) (2 without a final newline)\n" +
-				"  f1  binary\n  f2  +2/-1\n  f3  +2/-1\n  f4  +2/-1\n  f5  +2/-1\n  and 115 more\noutcome=undeclared-writes\n",
+			stdout: "worker 1: done\nchanges: 120 files, +10/-5 (1 already modified before the run) (2 without a final newline)\n" +
+				"  f1  binary\n  f2  +2/-1\n  f3  directory\n  f4  +2/-1\n  f5  +2/-1\n  and 115 more\noutcome=undeclared-writes\n",
 			stderr: "pi-worker: verification failed with exit code 1\na line\n" +
 				"pi-worker: warning: the run changed git state: HEAD (none) -> 8b970ca, branch main -> (none), stash removed: 8b970ca first; bbb second; ccc third; and 2 more, stash added: 8b970ca WIP on main\n" +
 				"pi-worker: write check failed: 120 undeclared paths\n  u1\n  u2\n  u3\n  u4\n  u5\n  and 115 more\n" +

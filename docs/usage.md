@@ -936,11 +936,16 @@ two runs from distinct configuration files do not share a gate.
   ignore rules exclude untracked paths only, so an ignored path is outside
   both the manifest and the write check when it is untracked and a run that
   wrote only such paths reports a clean verdict; a tracked path is measured,
-  and therefore checked, whether or not a rule matches it. Submodules are
-  the other exclusion: every diff that measures paths ignores them, so a
-  dirty submodule is never a changed path and can never be reported as an
-  undeclared write — the manifest measures this workspace's files, and a
-  submodule's contents are another repository's business.
+  and therefore checked, whether or not a rule matches it. The submodules
+  of the commit the run started from are the other exclusion: every diff
+  that measures paths ignores them, so a dirty submodule is never a changed
+  path and can never be reported as an undeclared write — the manifest
+  measures this workspace's files, and a submodule's contents are another
+  repository's business.
+- A repository that the run adds to git is a changed path. This holds for
+  `git submodule add` and for `git add` on a nested repository. git tracks
+  it as one entry, so the manifest lists it as one added directory. The
+  files in it are not listed. With `--writes`, its path must be declared.
 - A collapsed untracked nested repository is the fail-closed case:
   when outer Git reports it as a single untracked path ending in `/`
   and that path carries a `.git` marker, Pi Worker detects the marker
@@ -957,12 +962,14 @@ two runs from distinct configuration files do not share a gate.
   trailing-slash path.
 - Human mode prints one `changes: <n> files, +<a>/-<d>` line (singular
   `file` at one) on stdout after the worker summaries, followed by up to
-  five paths most churn first. When at least one listed entry was already
-  dirty before the run, the line appends `(N already modified before the
-  run)`: those entries' counts are measured against the last commit rather
-  than against pre-run content, so they include work that was already
-  there. For one of those entries, zero counts can mean the run put the
-  path back to its committed content, so that earlier work is gone.
+  five paths most churn first. Each path shows its line counts, or
+  `binary`, or `directory` for a repository. When at least one listed
+  entry was already dirty before the run, the first line appends
+  `(N already modified before the run)`: those entries' counts are
+  measured against the last commit rather than against pre-run content, so
+  they include work that was already there. For one of those entries, zero
+  counts can mean the run put the path back to its committed content, so
+  that earlier work is gone.
   It can also append `(N without a final newline)`. The sums and
   the clauses count the carried entries only, capped at 100, not all
   `<n>` files; the line is information, not a warning, so it carries no

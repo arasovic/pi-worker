@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // fileStamp identifies what was at a dirty path, so that a path the run never
@@ -31,8 +29,9 @@ type fileStamp struct {
 
 	dir       bool
 	gitMarker bool // the directory has a .git entry
-	// descendants are the untracked files in a directory that replaced a
-	// tracked file, sorted, and nil for any other directory.
+	// descendants are the untracked files in a directory that git tracks as
+	// one path, a replaced file or an added repository. They are sorted, and
+	// nil for any other directory.
 	descendants []string
 }
 
@@ -44,7 +43,7 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	if err != nil {
 		return nil, err
 	}
-	out, err := gitexec.Run(ctx, root, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", base, "--")
+	out, err := diffBase(ctx, root, base, "--name-only")
 	if err != nil {
 		return nil, err
 	}

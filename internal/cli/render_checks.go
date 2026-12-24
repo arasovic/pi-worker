@@ -121,8 +121,11 @@ func printChanges(changes *gitchange.Changes, stdout io.Writer) {
 	shown := min(len(changes.Files), shownFiles)
 	for _, file := range changes.Files[:shown] {
 		counts := fmt.Sprintf("+%d/-%d", file.Added, file.Deleted)
-		if file.Binary {
+		switch {
+		case file.Binary:
 			counts = "binary"
+		case file.Directory:
+			counts = "directory"
 		}
 		fmt.Fprintf(stdout, "  %s  %s\n", file.Path, counts)
 	}

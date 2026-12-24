@@ -32,7 +32,7 @@ type FileChange struct {
 	Status  string `json:"status"` // added, modified or deleted
 	Added   int    `json:"added"`
 	Deleted int    `json:"deleted"`
-	// Directory marks an entry that is itself a directory, with no counts.
+	// Directory marks a repository, which is one entry with no counts.
 	Directory bool `json:"directory,omitempty"`
 	Binary    bool `json:"binary,omitempty"`
 	// DirtyBefore means the counts include work that was there before the run.
@@ -132,22 +132,26 @@ func (m *manifest) add(f FileChange) {
 }
 
 // addTracked takes the status from the base commit and the workspace, because
-// line counts cannot tell a new file from a longer one.
+// line counts cannot tell a new file from a longer one. An added directory is a
+// repository, which git counts as one line.
 func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 	for _, f := range found.tracked {
 		if unchanged[f.Path] {
 			continue
 		}
-		f.Status = statusAdded
-		if found.inBase[f.Path] {
-			present, err := filePresent(m.root, f.Path)
-			if err != nil {
-				return err
-			}
+		present, err := filePresent(m.root, f.Path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case found.inBase[f.Path] && present:
 			f.Status = statusModified
-			if !present {
-				f.Status = statusDeleted
-			}
+		case found.inBase[f.Path]:
+			f.Status = statusDeleted
+		case present:
+			f.Status = statusAdded
+		default:
+			f = FileChange{Path: f.Path, Status: statusAdded, Directory: true}
 		}
 		m.add(f)
 	}
@@ -195,7 +199,7 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		if err != nil {
 			return err
 		}
-		f := FileChange{Path: path, Directory: stamp.dir, Status: statusModified}
+		f := FileChange{Path: path, Directory: stamp.dir && !present, Status: statusModified}
 		switch {
 		case !present:
 			f.Status = statusDeleted

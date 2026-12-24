@@ -103,9 +103,7 @@ func (b *Baseline) captureFiles(ctx context.Context) error {
 	if b.trust, err = snapshotTrust(ctx, root); err != nil {
 		return err
 	}
-	if b.before.Dirty {
-		b.dirty, err = snapshotDirtyStamps(ctx, b.dir, b.before.Head)
-	}
+	b.dirty, err = snapshotDirtyStamps(ctx, b.dir, b.before.Head)
 	return err
 }
 
