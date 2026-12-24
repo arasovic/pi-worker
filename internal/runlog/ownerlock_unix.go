@@ -49,7 +49,7 @@ func ProbeOwnerLock(runDir string) LockState {
 	if err != nil {
 		return LockUnknown
 	}
-	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return LockFree
 }
 

@@ -53,7 +53,7 @@ func lockState(root string) (func(), error) {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 			f.Close()
 		})
 	}, nil

@@ -167,7 +167,7 @@ func (h *handshake) receive(ctx context.Context) ([]byte, error) {
 // awaitReply waits for the reply or the end of ctx. A reply that is already
 // there wins, because the run it accepts is already stored.
 //
-// ponytail: a cancellation between the child's write and the end of Receive
+// Known limit: a cancellation between the child's write and the end of Receive
 // still reads as a refused start. Closing that window takes an acknowledgement
 // from this side before the child schedules work.
 func awaitReply(ctx context.Context, done <-chan received) (frame []byte, cancelled bool, err error) {

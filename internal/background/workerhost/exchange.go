@@ -49,7 +49,7 @@ func (c *conversation) send(ctx context.Context, payload []byte) bool {
 		_ = c.host.CloseOwnership()
 		c.why = endedByContext(ctx)
 		select {
-		case <-sent:
+		case <-sent: //nolint:errcheck // the context has already decided the outcome
 		case <-time.After(c.bound):
 		}
 		return false

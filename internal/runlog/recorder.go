@@ -38,7 +38,7 @@ type Recorder struct {
 func newRecorder() *Recorder {
 	return &Recorder{
 		procs: newSystemProcesses(),
-		// ponytail: a process started and orphaned between two sweeps is missed.
+		// Known limit: a process started and orphaned between two sweeps is missed.
 		// Shorten the interval or hook process creation if that matters.
 		sweepEvery: time.Second,
 		recorded:   make(map[pi.ProcessIdentity]bool),

@@ -13,7 +13,7 @@ import (
 // id is allocated before its directory exists, so the directory of a new run may
 // still appear, and a watermark past its id would hide it for good.
 //
-// ponytail: a directory that appears more than an hour after its id was
+// Known limit: a directory that appears more than an hour after its id was
 // allocated is missed. Creating the directory together with the id would remove
 // the window.
 const interruptedRecentWindow = time.Hour

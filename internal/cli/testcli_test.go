@@ -85,12 +85,14 @@ func (cli *testCLI) app(stdin io.Reader, stdout, stderr io.Writer) *app {
 }
 
 // execute runs one command line whose work is cancelled by ctx, so that a test
-// never sends a signal to its own process. A nil ctx keeps the real signals.
+// never sends a signal to its own process.
 func (cli *testCLI) execute(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	a := cli.app(stdin, stdout, stderr)
-	if ctx != nil {
-		a.env.signalContext = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
-	}
+	a.env.signalContext = func() (context.Context, context.CancelFunc) { return ctx, func() {} }
+	return cli.runApp(a, args)
+}
+
+func (cli *testCLI) runApp(a *app, args []string) int {
 	ran := cli.separateRunSeconds(args)
 	code := a.run(args)
 	ran(code)
@@ -99,7 +101,7 @@ func (cli *testCLI) execute(ctx context.Context, args []string, stdin io.Reader,
 
 func (cli *testCLI) run(t *testing.T, args []string, stdin string) (int, string, string) {
 	t.Helper()
-	return cli.runContext(t, nil, args, stdin)
+	return cli.runReader(t, args, strings.NewReader(stdin))
 }
 
 func (cli *testCLI) runContext(t *testing.T, ctx context.Context, args []string, stdin string) (int, string, string) {
@@ -112,7 +114,7 @@ func (cli *testCLI) runContext(t *testing.T, ctx context.Context, args []string,
 func (cli *testCLI) runReader(t *testing.T, args []string, stdin io.Reader) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	code := cli.execute(nil, args, stdin, &stdout, &stderr)
+	code := cli.runApp(cli.app(stdin, &stdout, &stderr), args)
 	return code, stdout.String(), stderr.String()
 }
 

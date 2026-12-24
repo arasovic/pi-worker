@@ -54,10 +54,10 @@ func (c *conversation) reap() hostEnd {
 	case <-time.After(c.bound):
 		if c.host.Kill() != nil {
 			// Wait returns only when the child exits, so it is not waited for.
-			// ponytail: one goroutine stays parked per unkillable host until it exits.
+			// Known limit: one goroutine stays parked per unkillable host until it exits.
 			return unkillable
 		}
-		<-waited
+		<-waited //nolint:errcheck // a killed host always reports an error
 		return killed
 	}
 }

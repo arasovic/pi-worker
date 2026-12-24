@@ -32,7 +32,7 @@ func (m *Manager) terminate(runDir string, owner snapshot.ProcessIdentity) error
 	unavailable := func(reason error) error {
 		return &SupervisorUnavailableError{PID: owner.PID, Reason: reason}
 	}
-	// ponytail: an owner that exits after these checks can leave its pid to be
+	// Known limit: an owner that exits after these checks can leave its pid to be
 	// reused before the signal. Closing that needs a signal that names the
 	// process rather than its number.
 	switch runlog.ProbeOwnerLock(runDir) {

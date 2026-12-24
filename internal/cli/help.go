@@ -1,6 +1,9 @@
 package cli
 
-import "io"
+import (
+	"fmt"
+	"io"
+)
 
 // usage is the one-screen answer to a bad command line.
 const usage = `usage: pi-worker version [--json]
@@ -22,7 +25,7 @@ const usage = `usage: pi-worker version [--json]
 Details for one command: pi-worker <command> --help
 `
 
-func printUsage(w io.Writer) { io.WriteString(w, usage) }
+func printUsage(w io.Writer) { fmt.Fprint(w, usage) }
 
 // The detailed help of each command, printed by "pi-worker <command> --help".
 // It is the command's offline contract: tests check that it names every flag

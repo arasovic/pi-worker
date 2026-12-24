@@ -122,7 +122,7 @@ func TestProbeManagedWorktreeIsWorkspace(t *testing.T) {
 	if text == "" {
 		text = doc.Workers[0].PartialExplanation
 	}
-	// ponytail: a text-level proof misses a decoy the model read and left out. A
+	// Known limit: a text-level proof misses a decoy the model read and left out. A
 	// raw tool-result observer in package pi would close that gap.
 	if !strings.Contains(text, selected) || strings.Contains(text, decoy) {
 		t.Errorf("reported text = %q, want nonce %s and not %s", text, selected, decoy)

@@ -19,7 +19,7 @@ import (
 // seeded stands for a secret in the errors that doctor must not repeat.
 const seeded = "seeded-credential-value"
 
-var seededError = errors.New("failed: " + seeded)
+var errSeeded = errors.New("failed: " + seeded)
 
 type catalogFunc func(context.Context, pi.CatalogRequest) ([]pi.ModelProjection, error)
 
@@ -95,7 +95,7 @@ func TestRunReportsEachProblem(t *testing.T) {
 		{
 			name: "no Pi executable",
 			edit: func(d *Dependencies) {
-				d.Lookup = func(string) (string, error) { return "", seededError }
+				d.Lookup = func(string) (string, error) { return "", errSeeded }
 				d.CatalogFactory = func(string) pi.ModelCatalog {
 					t.Error("the catalog was asked without an executable")
 					return nil
@@ -104,7 +104,7 @@ func TestRunReportsEachProblem(t *testing.T) {
 			want:     "ffoffo",
 			messages: map[int]string{0: "Pi executable is unavailable", 1: "Pi version could not be checked"},
 		},
-		{name: "version probe fails", edit: version("", seededError), want: "ofoooo", messages: map[int]string{1: "Pi version could not be checked"}},
+		{name: "version probe fails", edit: version("", errSeeded), want: "ofoooo", messages: map[int]string{1: "Pi version could not be checked"}},
 		{name: "unverified version", edit: version("0.99.0", nil), want: "owoooo", messages: map[int]string{1: "Pi version 0.99.0 is unverified; verified version is " + piversion.VerifiedVersion}},
 		{name: "malformed version", edit: version("pi 0.84.1", nil), want: "ofoooo", messages: map[int]string{1: "Pi version is unsupported"}},
 		{
@@ -116,7 +116,7 @@ func TestRunReportsEachProblem(t *testing.T) {
 		{
 			// The model that comes with the error must not be used.
 			name:     "invalid configuration",
-			edit:     func(d *Dependencies) { d.LoadConfig = configWithModel("acme/model", seededError) },
+			edit:     func(d *Dependencies) { d.LoadConfig = configWithModel("acme/model", errSeeded) },
 			want:     "oofofo",
 			messages: map[int]string{2: "Pi-worker configuration is invalid", 4: "Configured default model could not be checked"},
 		},
@@ -164,14 +164,14 @@ func TestRunReportsEachProblem(t *testing.T) {
 		{
 			// An error comes only after the guard confirmed the work tree.
 			name:     "git state cannot be measured",
-			edit:     inspectGit(&gitchange.State{}, seededError),
+			edit:     inspectGit(&gitchange.State{}, errSeeded),
 			want:     "ooooow",
 			messages: map[int]string{5: "Workspace is inside a confirmed git work tree, but its git state could not be fully measured; a run there would omit its change manifest and skip its declared-writes check"},
 		},
 		{
 			name: "no workspace",
 			edit: func(d *Dependencies) {
-				d.Workspace = func() (string, error) { return "", seededError }
+				d.Workspace = func() (string, error) { return "", errSeeded }
 				d.InspectGit = func(context.Context, string) (*gitchange.State, error) {
 					t.Error("git was asked without a workspace")
 					return nil, nil
@@ -249,7 +249,7 @@ func TestRunStopsWhenTheContextEnds(t *testing.T) {
 	}{
 		{"before the first check", func(_ *Dependencies, cancel context.CancelFunc) { cancel() }, 0},
 		{"during the version probe", func(d *Dependencies, cancel context.CancelFunc) {
-			d.Version = func(context.Context, string) (string, error) { cancel(); return "", seededError }
+			d.Version = func(context.Context, string) (string, error) { cancel(); return "", errSeeded }
 		}, 1},
 		{"during the catalog", func(d *Dependencies, cancel context.CancelFunc) {
 			d.CatalogFactory = func(string) pi.ModelCatalog {
@@ -260,7 +260,7 @@ func TestRunStopsWhenTheContextEnds(t *testing.T) {
 			}
 		}, 3},
 		{"during the git inspection", func(d *Dependencies, cancel context.CancelFunc) {
-			d.InspectGit = func(context.Context, string) (*gitchange.State, error) { cancel(); return nil, seededError }
+			d.InspectGit = func(context.Context, string) (*gitchange.State, error) { cancel(); return nil, errSeeded }
 		}, 5},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
