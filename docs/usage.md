@@ -861,9 +861,8 @@ two runs from distinct configuration files do not share a gate.
   the check invokes instead. `--verify "go build ./... && go test
   ./..."` fails up front with the `&` named instead of executing
   something surprising.
-- Verification runs only when the run completed with the context intact: a
-  partial or failed run leaves the workspace half-written, and a timed-out
-  or cancelled context skips the check.
+- Verification runs only when the run completed. A partial, failed, timed-out
+  or cancelled run can leave the workspace half-written, so it skips the check.
 - A passing check exits `0`. In human mode it prints one short
   `verification: ok` line after the worker summaries and carries no further
   output on purpose; in `--json` mode the result carries `verification`
@@ -1497,8 +1496,10 @@ not stay on disk.
   reply reached the command is not a refused start: it cancels the
   accepted run the way `runs cancel` does, which ends `cancelled` with exit
   `8` and stays listed in `runs list`.
-- Inside the run, a cancellation and the timeout cancel the shared run
-  context.
+- Inside the run, a cancellation stops the workers and the `--verify` check.
+  The change measurement goes on, and a run cancelled during it also ends
+  `cancelled` and skips the check. A `--timeout` stops only the worker or the
+  check it is for.
 - macOS/Linux: each child runs in its own process group, but cleanup avoids signalling that reusable numeric group; it kills Pi through Go's process handle and performs a best-effort, creation-time-verified descendant sweep.
 - This is recovery, not a sandbox. Deliberately daemonized/reparented processes and processes spawned during the post-snapshot window can escape. A run reports those of them that still carry its marker in root `leftoverProcesses`; see the run JSON contract for what it cannot see.
 - A `trap 'kill 0'` kept in a worker's own shell is at most a secondary layer: it does not run on `SIGKILL`, which a harness timeout can deliver, so it cannot substitute for the bounded command.

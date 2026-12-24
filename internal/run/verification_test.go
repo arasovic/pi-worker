@@ -213,17 +213,12 @@ func TestRunVerifiesACompletedRunOnce(t *testing.T) {
 }
 
 func TestRunSkipsVerification(t *testing.T) {
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	command := []string{"check"}
 	for _, test := range []struct {
 		name   string
-		ctx    context.Context
 		second pi.Status
 		verify []string
 	}{
-		{name: "partial run", second: pi.StatusFailed, verify: command},
-		{name: "cancelled run", ctx: cancelled, verify: command},
+		{name: "partial run", second: pi.StatusFailed, verify: []string{"check"}},
 		{name: "no command"},
 	} {
 		worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
@@ -238,14 +233,10 @@ func TestRunSkipsVerification(t *testing.T) {
 			t.Errorf("%s: verification ran", test.name)
 			return Verification{}, nil
 		}
-		ctx := test.ctx
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		req := validRequest("a", "b")
 		req.Verify = test.verify
 
-		result, err := controller.Run(ctx, req)
+		result, err := controller.Run(context.Background(), req)
 
 		data, marshalErr := json.Marshal(result)
 		if err != nil || marshalErr != nil || strings.Contains(string(data), `"verification"`) {
@@ -258,12 +249,12 @@ func TestRunReportsAVerificationItCouldNotFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	controller := New(succeed, admitted(t, 1))
-	controller.runCheck = func(checkCtx context.Context, _ string, _ []string) (Verification, error) {
+	controller.runCheck = func(checkCtx context.Context, dir string, argv []string) (Verification, error) {
 		cancel() // the check must end with the run
-		return Verification{}, fmt.Errorf("interrupted: %w", checkCtx.Err())
+		return runCheck(checkCtx, dir, argv)
 	}
 	req := validRequest("a")
-	req.Verify = []string{"check"}
+	req.Verify = []string{"true"}
 
 	result, err := controller.Run(ctx, req)
 

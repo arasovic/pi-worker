@@ -28,9 +28,10 @@ func runCheck(ctx context.Context, dir string, argv []string) (Verification, err
 
 // runCheckWithDelay runs argv in dir, without a shell, and collects stdout and
 // stderr in order. A command that cannot start is an error. So is a context that
-// ends while it runs, wrapped so that the caller can tell an interrupted run from
-// a failing check. A long failing output is shortened and written whole to a
-// pi-worker-verify-*.log file, which is left to the OS to clean up.
+// ends before the command does, wrapped so that the caller can tell an
+// interrupted run from a failing check. A long failing output is shortened and
+// written whole to a pi-worker-verify-*.log file, which is left to the OS to
+// clean up.
 func runCheckWithDelay(ctx context.Context, dir string, argv []string, waitDelay time.Duration) (Verification, error) {
 	var output verifyOutput
 	defer output.discardLog()

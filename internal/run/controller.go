@@ -60,15 +60,17 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 		return Result{}, fmt.Errorf("controller: %w", err)
 	}
 
-	// The status is read before the measurement below, so a context that
-	// ends during it does not change how the workers are reported.
+	report := compared.Report()
 	result := Result{
 		SchemaVersion: contracts.SchemaVersion,
-		Status:        aggregateStatus(ctx, tasks.workers),
-		Workers:       tasks.workers,
+		// Read after the measurement, which goes on when ctx ends, so that a
+		// run cancelled meanwhile does not look completed.
+		Status:  aggregateStatus(ctx, tasks.workers),
+		Workers: tasks.workers,
+		Git:     report.Git,
+		Changes: report.Changes,
+		Writes:  report.Writes,
 	}
-	report := compared.Report()
-	result.Git, result.Changes, result.Writes = report.Git, report.Changes, report.Writes
 	if err := c.verify(ctx, req, &result); err != nil {
 		return result, fmt.Errorf("verification: %w", err)
 	}
@@ -76,10 +78,10 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	return result, tasks.admissionErr
 }
 
-// verify runs the check command once. It runs only for a completed run with a
-// live context, because a partial run leaves the workspace half written.
+// verify runs the check command once. It runs only for a completed run, because
+// any other leaves the workspace half written.
 func (c *Controller) verify(ctx context.Context, req Request, result *Result) error {
-	if len(req.Verify) == 0 || result.Status != contracts.RunCompleted || ctx.Err() != nil {
+	if len(req.Verify) == 0 || result.Status != contracts.RunCompleted {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.admission.ExecutionTimeout)

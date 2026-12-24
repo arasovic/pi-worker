@@ -92,7 +92,7 @@ func failGit(t *testing.T, match string) (failed func() bool) {
 	}
 	count := filepath.Join(t.TempDir(), "count")
 	t.Setenv("FAKE_GIT_REAL", real)
-	t.Setenv("FAKE_GIT_FAIL", match)
+	t.Setenv("FAKE_GIT_MATCH", match)
 	t.Setenv("FAKE_GIT_NTH", "1")
 	t.Setenv("FAKE_GIT_COUNT", count)
 	useFakeGit(t, os.Getenv("PATH"))
