@@ -338,6 +338,7 @@ test("trusted release workflow publishes tagged staged artifacts through OIDC", 
   assert.match(ciWorkflow, /^  workflow_call:$/m);
   assert.match(workflow, /^\s*id-token:\s*write$/m);
   assert.doesNotMatch(workflow, /npm run (?:lint|check:lint|check:deadcode|check:copies)/, "third-party linters stay out of the job that may publish");
+  assert.match(workflow, /go-version-file: go\.mod\n(?: +#.*\n)* +cache: false\n/, "the job that may publish restores no build cache");
   assert.match(workflow, /^\s*contents:\s*read$/m);
   assert.match(workflow, /^\s*contents:\s*write$/m);
   assert.match(workflow, /npm publish "\.\/dist\/\$\{\{ steps\.release\.outputs\.npm_tarball \}\}" --provenance --access public/);
