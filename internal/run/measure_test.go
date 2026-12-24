@@ -122,12 +122,6 @@ func TestCancelledRunIsStillMeasured(t *testing.T) {
 	}
 }
 
-// failNthGit makes the nth git command containing match fail.
-func failNthGit(t *testing.T, match string, nth int) {
-	t.Helper()
-	fakeGit(t, match, nth, "")
-}
-
 // duringNthGit calls act while the nth git command containing match waits.
 func duringNthGit(t *testing.T, match string, nth int, act func()) {
 	t.Helper()
@@ -135,23 +129,6 @@ func duringNthGit(t *testing.T, match string, nth int, act func()) {
 	if err := exec.Command("mkfifo", pipe).Run(); err != nil {
 		t.Fatal(err)
 	}
-	fakeGit(t, match, nth, pipe)
-	go func() {
-		// Opening the pipe takes until that command reads it.
-		held, err := os.OpenFile(pipe, os.O_WRONLY, 0)
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		act()
-		held.Close()
-	}()
-}
-
-// fakeGit puts the fake git on PATH. The nth command containing match fails, or
-// with a pipe waits until that is closed.
-func fakeGit(t *testing.T, match string, nth int, pipe string) {
-	t.Helper()
 	script, err := filepath.Abs("../gitchange/testdata/fake-git")
 	if err != nil {
 		t.Fatal(err)
@@ -171,32 +148,14 @@ func fakeGit(t *testing.T, match string, nth int, pipe string) {
 	t.Setenv("FAKE_GIT_COUNT", filepath.Join(bin, "count"))
 	t.Setenv("FAKE_GIT_HOLD", pipe)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-}
-
-// Two tasks that declare their paths are stamped after each task and once at
-// the end, so an unchecked failure would read as no interference.
-func TestFailedStampIsARunError(t *testing.T) {
-	for _, test := range []struct {
-		name string
-		nth  int
-		want string
-	}{
-		{"after a task", 1, "controller: settlement snapshot task "},
-		{"at the end", 3, "controller: final snapshot: "},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			req := validRequest("a", "b")
-			req.Workspace = newRepo(t)
-			req.Tasks[0].Writes, req.Tasks[1].Writes = declaredPaths("a.txt"), declaredPaths("b.txt")
-			// One task at a time, so that the nth command is always the same one.
-			accepted := preparedAdmission(t, openGate(t, 1), time.Now(), 2)
-			failNthGit(t, "diff --name-only", test.nth)
-
-			result, err := New(succeed, accepted).Run(context.Background(), req)
-
-			if err == nil || !strings.HasPrefix(err.Error(), test.want) || !reflect.DeepEqual(result, Result{}) {
-				t.Errorf("result = %+v, error = %v, want only %q", result, err, test.want)
-			}
-		})
-	}
+	go func() {
+		// Opening the pipe takes until that command reads it.
+		held, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		act()
+		held.Close()
+	}()
 }

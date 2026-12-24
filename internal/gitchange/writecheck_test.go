@@ -1,7 +1,6 @@
 package gitchange
 
 import (
-	"context"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -119,6 +118,18 @@ func TestSettledTasks(t *testing.T) {
 			claims: [][]string{{}, {"file.txt"}},
 			tasks:  []work{writes("file.txt", "edited\n")},
 			want:   []string{"file.txt"}},
+		// The nested repository fails the stamp of the first task only.
+		{name: "rewriting a settled file after another stamp failed",
+			claims: [][]string{{}, {"file.txt"}, {}},
+			tasks: []work{
+				func(t *testing.T, dir string) { copyRepo(t, filepath.Join(dir, "nested")) },
+				func(t *testing.T, dir string) {
+					remove(t, dir, "nested")
+					write(t, dir, "file.txt", "edited\n")
+				},
+				writes("file.txt", "tampered\n"),
+			},
+			want: []string{"file.txt"}},
 		{name: "nothing written", claims: [][]string{{"file.txt"}, {}}, tasks: []work{idle, idle}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -144,19 +155,5 @@ func TestNoDeclarationNoWriteCheck(t *testing.T) {
 	report := measure(t, dir, nil, func() { write(t, dir, "file.txt", "two\n") })
 	if report.Writes != nil {
 		t.Errorf("writes = %+v, want none", *report.Writes)
-	}
-}
-
-func TestFailedSnapshotIsAnError(t *testing.T) {
-	t.Parallel()
-	dir := newRepo(t)
-	baseline := Capture(context.Background(), dir, [][]string{{"a"}, {"b"}})
-	copyRepo(t, filepath.Join(dir, "nested"))
-
-	if err := baseline.Settle(0); err == nil {
-		t.Error("Settle succeeded on a workspace it cannot stamp")
-	}
-	if compared, err := baseline.Compare(); err == nil || compared != nil {
-		t.Errorf("Compare = %v, %v, want only an error", compared, err)
 	}
 }

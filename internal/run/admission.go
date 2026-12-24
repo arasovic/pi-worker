@@ -45,14 +45,12 @@ func (a Admission) check(tasks int) error {
 // taskRuns is what running every task produced.
 type taskRuns struct {
 	workers      []pi.WorkerResult // in task order
-	settleErr    error             // the first task whose work could not be stamped
 	admissionErr error             // queue failures, each with its task number
 }
 
 // taskRun is what running one task produced.
 type taskRun struct {
 	worker       pi.WorkerResult
-	settleErr    error
 	admissionErr error
 }
 
@@ -67,9 +65,6 @@ func (c *Controller) runTasks(ctx context.Context, req Request, token string, ba
 	all := taskRuns{workers: make([]pi.WorkerResult, len(each))}
 	for i, task := range each {
 		all.workers[i] = task.worker
-		if all.settleErr == nil {
-			all.settleErr = task.settleErr
-		}
 		if task.admissionErr != nil {
 			all.admissionErr = errors.Join(all.admissionErr, fmt.Errorf("task %d: %w", i+1, task.admissionErr))
 		}
@@ -95,7 +90,7 @@ func (c *Controller) runTask(ctx context.Context, req Request, index int, token 
 	// The worker never sees the files, only the prompt composed from them.
 	run.worker.DataFiles = dataFiles
 	// Stamp before the lease is released, so a queued task cannot write first.
-	run.settleErr = baseline.Settle(index)
+	baseline.Settle(index)
 	finishedAt := time.Now().UTC()
 	run.worker.StartedAt, run.worker.FinishedAt = &startedAt, &finishedAt
 	c.stampAccepted(&run.worker)

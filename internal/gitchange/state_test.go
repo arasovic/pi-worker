@@ -108,11 +108,8 @@ func TestReportMeasuresAfterTheRunContextEnded(t *testing.T) {
 	git(t, dir, "stash", "push", "-q")
 	write(t, dir, "new.txt", "left behind\n")
 	cancel()
-	compared, err := baseline.Compare()
-	if err != nil {
-		t.Fatal(err)
-	}
-	report := compared.Report()
+
+	report := baseline.Report()
 
 	if report.Git == nil || report.Git.After.Stashes != 1 {
 		t.Errorf("git = %+v, want the new stash entry", report.Git)
