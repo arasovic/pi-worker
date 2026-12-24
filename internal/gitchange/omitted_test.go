@@ -1,10 +1,12 @@
 package gitchange
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -55,11 +57,8 @@ func TestOmissionReasons(t *testing.T) {
 			if test.work != nil {
 				test.work(t, dir)
 			}
-			compared, err := baseline.Compare()
-			if err != nil {
-				t.Fatal(err)
-			}
-			report := compared.Report()
+
+			report := baseline.Report()
 
 			wantOmitted(t, report, test.reason)
 			if report.Git != nil {
@@ -83,8 +82,8 @@ func useFakeGit(t *testing.T, path string) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
 }
 
-// failGit makes the first git command containing match fail.
-func failGit(t *testing.T, match string) (failed func() bool) {
+// failGit makes the nth git command containing match fail.
+func failGit(t *testing.T, match string, nth int) (failed func() bool) {
 	t.Helper()
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -93,30 +92,39 @@ func failGit(t *testing.T, match string) (failed func() bool) {
 	count := filepath.Join(t.TempDir(), "count")
 	t.Setenv("FAKE_GIT_REAL", real)
 	t.Setenv("FAKE_GIT_MATCH", match)
-	t.Setenv("FAKE_GIT_NTH", "1")
+	t.Setenv("FAKE_GIT_NTH", strconv.Itoa(nth))
 	t.Setenv("FAKE_GIT_COUNT", count)
 	useFakeGit(t, os.Getenv("PATH"))
 	return func() bool {
-		_, err := os.Stat(count)
-		return err == nil
+		ran, err := os.ReadFile(count)
+		return err == nil && bytes.Count(ran, []byte("\n")) >= nth
 	}
 }
 
-// One failed command omits the whole manifest, even when later ones succeed.
+// One failed command omits the whole manifest, even when later ones succeed,
+// and accuses nobody. Stamps are taken after each of the two tasks and at the
+// end.
 func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
-	for name, command := range map[string]string{
-		"state at capture":   "stash list",
-		"trust at capture":   "config --get core.excludesFile",
-		"listing at the end": "ls-tree",
+	for _, test := range []struct {
+		name    string
+		command string
+		nth     int
+	}{
+		{"state at capture", "stash list", 1},
+		{"trust at capture", "config --get core.excludesFile", 1},
+		{"stamp after a task", "diff --name-only", 1},
+		{"stamp at the end", "diff --name-only", 3},
+		{"listing at the end", "ls-tree", 1},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			dir := newRepo(t)
-			failed := failGit(t, command)
+			failed := failGit(t, test.command, test.nth)
 
-			report := measure(t, dir, nil, func() { write(t, dir, "file.txt", "two\n") })
+			report := measure(t, dir, [][]string{{"file.txt"}, {}},
+				func() { write(t, dir, "file.txt", "two\n") }, func() {})
 
 			if !failed() {
-				t.Fatalf("no command matched %q", command)
+				t.Fatalf("git ran %q fewer than %d times", test.command, test.nth)
 			}
 			wantOmitted(t, report, reasonMeasurementFail)
 		})

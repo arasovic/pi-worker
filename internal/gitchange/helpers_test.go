@@ -136,15 +136,9 @@ func measure(t testing.TB, dir string, claims [][]string, tasks ...func()) Repor
 	baseline := Capture(context.Background(), dir, claims)
 	for task, work := range tasks {
 		work()
-		if err := baseline.Settle(task); err != nil {
-			t.Fatalf("settle: %v", err)
-		}
+		baseline.Settle(task)
 	}
-	compared, err := baseline.Compare()
-	if err != nil {
-		t.Fatalf("compare: %v", err)
-	}
-	return compared.Report()
+	return baseline.Report()
 }
 
 // wantFiles checks a complete manifest, one line for each entry in order.

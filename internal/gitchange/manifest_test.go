@@ -230,16 +230,20 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 // be known. A partial manifest would read as complete.
 func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
 	t.Parallel()
+	create := func(t *testing.T, dir string) {
+		copyRepo(t, filepath.Join(dir, "nested"))
+		write(t, dir, "ordinary.txt", "ordinary\n")
+	}
+	claim := []string{"ordinary.txt", "nested"}
 	for _, test := range []struct {
 		name    string
 		existed bool
+		claims  [][]string
 		work    func(t *testing.T, dir string)
 	}{
-		{name: "created by the run", work: func(t *testing.T, dir string) {
-			copyRepo(t, filepath.Join(dir, "nested"))
-			write(t, dir, "ordinary.txt", "ordinary\n")
-		}},
-		{name: "there before and deleted by the run", existed: true,
+		{name: "created by the only task", claims: [][]string{claim}, work: create},
+		{name: "created by one of two tasks", claims: [][]string{claim, {}}, work: create},
+		{name: "there before and deleted by the run", existed: true, claims: [][]string{claim},
 			work: func(t *testing.T, dir string) { remove(t, dir, "nested") }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -249,7 +253,7 @@ func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
 				copyRepo(t, filepath.Join(dir, "nested"))
 			}
 
-			report := measure(t, dir, [][]string{{"ordinary.txt", "nested"}}, func() { test.work(t, dir) })
+			report := measure(t, dir, test.claims, func() { test.work(t, dir) })
 
 			wantOmitted(t, report, reasonMeasurementFail)
 		})

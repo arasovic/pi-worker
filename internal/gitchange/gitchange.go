@@ -1,7 +1,6 @@
 // Package gitchange measures what a run did to a git workspace. Capture
 // records the workspace before any worker starts, Settle records what one
-// finished task left behind, Compare finds what moved after that, and Report
-// states the whole change.
+// finished task left behind, and Report states the whole change.
 //
 // A workspace that cannot be measured is reported with a stated reason. Every
 // git command in this package is read-only.
@@ -44,12 +43,7 @@ type Baseline struct {
 type taskClaim struct {
 	paths   []string
 	settled map[string]fileStamp // set by Settle, see watching
-}
-
-// Comparison is a Baseline whose tasks have all finished.
-type Comparison struct {
-	baseline *Baseline
-	strays   []string // paths that moved after their task settled
+	err     error                // why Settle has no stamps
 }
 
 // Report is what the run did to the workspace.
@@ -108,7 +102,7 @@ func (b *Baseline) captureFiles(ctx context.Context) error {
 	return err
 }
 
-// watching reports whether Settle and Compare apply. With several tasks that
+// watching reports whether finished tasks are watched. With several tasks that
 // all declared their paths, a file that moves after its task finished was
 // written by a task that did not declare it.
 func (b *Baseline) watching() bool {
@@ -118,35 +112,39 @@ func (b *Baseline) watching() bool {
 // Settle records what task left behind. Call it before the task gives up its
 // place in the queue, so that a later task cannot write first. Calls for
 // different tasks may run concurrently.
-func (b *Baseline) Settle(task int) error {
+func (b *Baseline) Settle(task int) {
 	if !b.watching() {
-		return nil
+		return
 	}
+	claim := &b.tasks[task]
 	stamps, err := b.stampNow()
 	if err != nil {
-		return fmt.Errorf("settlement snapshot task %d: %w", task+1, err)
+		claim.err = err
+		return
 	}
-	b.tasks[task].settled = b.claimedBy(task, stamps)
-	return nil
+	claim.settled = b.claimedBy(task, stamps)
 }
 
-// Compare finds every claimed path that moved after its task settled. Call it
-// after the last task finished.
-func (b *Baseline) Compare() (*Comparison, error) {
-	c := &Comparison{baseline: b}
+// strays returns the claimed paths that moved after their task settled. With an
+// error some tasks could not be compared, and the paths are those of the others.
+func (b *Baseline) strays() (paths []string, err error) {
 	if !b.watching() {
-		return c, nil
+		return nil, nil
 	}
 	stamps, err := b.stampNow()
 	if err != nil {
-		return nil, fmt.Errorf("final snapshot: %w", err)
+		return nil, err
 	}
-	// A task that never started has no settled stamps, so every dirty path
-	// it claimed counts as moved.
 	for i, task := range b.tasks {
-		c.strays = append(c.strays, diffStamps(task.settled, b.claimedBy(i, stamps))...)
+		if task.err != nil {
+			err = task.err
+			continue
+		}
+		// A task that never started has no settled stamps, so every dirty
+		// path it claimed counts as moved.
+		paths = append(paths, diffStamps(task.settled, b.claimedBy(i, stamps))...)
 	}
-	return c, nil
+	return paths, err
 }
 
 // claimedBy keeps the stamps of the paths that task declared it writes.
@@ -169,17 +167,21 @@ func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 	return snapshotDirtyStamps(ctx, b.dir, b.before.Head)
 }
 
-// Report measures the workspace as it is now. It uses its own time limits,
-// because a run that was cancelled or timed out still has to be measured.
-func (c *Comparison) Report() Report {
-	b := c.baseline
-	report := Report{Git: b.stateChange(), Changes: b.changes()}
+// Report measures the workspace as it is now. Call it after the last task
+// finished. It uses its own time limits, because a run that was cancelled or
+// timed out still has to be measured.
+func (b *Baseline) Report() Report {
+	strays, err := b.strays()
+	report := Report{Git: b.stateChange(), Changes: OmittedMeasurementFailed()}
+	if err == nil {
+		report.Changes = b.changes()
+	}
 	if b.tasks != nil {
 		claims := make([][]string, len(b.tasks))
 		for i, task := range b.tasks {
 			claims[i] = task.paths
 		}
-		report.Writes = checkWrites(report.Changes, claims, b.workspace, c.strays)
+		report.Writes = checkWrites(report.Changes, claims, b.workspace, strays)
 	}
 	return report
 }

@@ -31,8 +31,8 @@ func New(worker pi.Worker, accepted Admission) *Controller {
 // measures what the run did to the workspace and verifies a completed run. It
 // returns after every started worker has returned, also when ctx ends.
 //
-// An error does not always empty the Result. When verification cannot run, or
-// only queue cleanup failed, the Result describes the finished run.
+// The Result is empty only when no task ran. When verification cannot run, or
+// only queue cleanup failed, it describes the finished run beside the error.
 func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	if err := validate(req); err != nil {
 		return Result{}, err
@@ -52,15 +52,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	}
 
 	tasks := c.runTasks(ctx, req, token, baseline)
-	if tasks.settleErr != nil {
-		return Result{}, errors.Join(fmt.Errorf("controller: %w", tasks.settleErr), tasks.admissionErr)
-	}
-	compared, err := baseline.Compare()
-	if err != nil {
-		return Result{}, fmt.Errorf("controller: %w", err)
-	}
-
-	report := compared.Report()
+	report := baseline.Report()
 	result := Result{
 		SchemaVersion: contracts.SchemaVersion,
 		// Read after the measurement, which goes on when ctx ends, so that a
