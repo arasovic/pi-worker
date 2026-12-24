@@ -2,9 +2,8 @@ package run
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
+	"fmt"
+	"regexp"
 	"testing"
 	"time"
 
@@ -124,13 +123,18 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 		cancel bool
 		status contracts.RunStatus
 		tasks  []pi.Status
+		// err is the whole error of a task that never ran.
+		err string
 	}{
 		{name: "budget already spent", left: -time.Second,
-			status: contracts.RunTimedOut, tasks: []pi.Status{pi.StatusTimedOut, pi.StatusTimedOut}},
+			status: contracts.RunTimedOut, tasks: []pi.Status{pi.StatusTimedOut, pi.StatusTimedOut},
+			err: "admission wait: context deadline exceeded"},
 		{name: "budget spent behind the first task", left: time.Second,
-			status: contracts.RunPartial, tasks: []pi.Status{pi.StatusCompleted, pi.StatusTimedOut}},
+			status: contracts.RunPartial, tasks: []pi.Status{pi.StatusCompleted, pi.StatusTimedOut},
+			err: "admission wait: context deadline exceeded"},
 		{name: "run cancelled while queued", left: QueueBudget, cancel: true,
-			status: contracts.RunCancelled, tasks: []pi.Status{pi.StatusCancelled, pi.StatusCancelled}},
+			status: contracts.RunCancelled, tasks: []pi.Status{pi.StatusCancelled, pi.StatusCancelled},
+			err: "admission wait: context canceled"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			gate := openGate(t, 1)
@@ -161,7 +165,7 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 				if w.Status != test.tasks[i] || w.Model != "acme/m-1" {
 					t.Errorf("task %d = %q with model %q, want %q", i+1, w.Status, w.Model, test.tasks[i])
 				}
-				if w.Status != pi.StatusCompleted && (!strings.HasPrefix(w.Error, "admission wait: ") || w.StartedAt != nil || w.FinishedAt == nil) {
+				if w.Status != pi.StatusCompleted && (w.Error != test.err || w.StartedAt != nil || w.FinishedAt == nil) {
 					t.Errorf("task %d that never ran = %+v", i+1, w)
 				}
 			}
@@ -171,25 +175,47 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 	}
 }
 
-func TestReleaseFailureIsReturnedWithTheResult(t *testing.T) {
-	root := t.TempDir()
-	gate, err := admission.Open(root, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
-		if err := os.WriteFile(filepath.Join(root, "state.json"), []byte("{broken"), 0o600); err != nil {
-			t.Error(err)
-		}
-		return completed(req)
-	})
+func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		// left is how much of the queue budget remains at acceptance.
+		left   time.Duration
+		status contracts.RunStatus
+		err    string
+	}{
+		{name: "queue file damaged by the first task", left: QueueBudget, status: contracts.RunPartial,
+			err: "task 1: admission release: load: ...\n" +
+				"task 2: admission wait: load: ...\n" +
+				"admission cleanup: load: ..."},
+		{name: "queue file damaged and budget spent", left: 0, status: contracts.RunTimedOut,
+			err: "task 1: admission cleanup: load: ...\n" +
+				"task 2: admission cleanup: load: ..."},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			gate, err := admission.Open(root, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			accepted := preparedAdmission(t, gate, time.Now().Add(test.left-QueueBudget), 2)
+			damage := func() { write(t, root, "state.json", "{broken") }
+			if test.left == 0 {
+				damage() // no worker runs that could do it
+			}
+			worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+				damage()
+				return completed(req)
+			})
 
-	result, err := New(worker, preparedAdmission(t, gate, time.Now(), 1)).Run(context.Background(), validRequest("a"))
+			result, err := New(worker, accepted).Run(context.Background(), validRequest("a", "b"))
 
-	if result.Status != contracts.RunCompleted || len(result.Workers) != 1 {
-		t.Errorf("result = %+v, want the completed run", result)
-	}
-	if err == nil || !strings.Contains(err.Error(), "admission release task 1: ") || !strings.Contains(err.Error(), "load admission state") {
-		t.Errorf("error = %v, want the failed release of task 1", err)
+			if result.Status != test.status {
+				t.Errorf("status = %q, want %q", result.Status, test.status)
+			}
+			detail := regexp.MustCompile("load admission state .*")
+			if got := detail.ReplaceAllString(fmt.Sprint(err), "..."); got != test.err {
+				t.Errorf("error = %q, want %q", got, test.err)
+			}
+		})
 	}
 }

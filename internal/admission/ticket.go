@@ -10,10 +10,11 @@ import (
 )
 
 var (
-	// errQueueTicketCancelled is returned by Wait when Cancel wins.
-	errQueueTicketCancelled = errors.New("admission wait: ticket cancelled")
-	// errQueueTicketMissing is wrapped when a ticket is no longer in the queue.
-	errQueueTicketMissing = errors.New("admission: ticket missing after locked state load/reaping")
+	// errQueueTicketCancelled is why Wait gives up when Cancel wins.
+	errQueueTicketCancelled = errors.New("ticket cancelled")
+	// errQueueTicketMissing is why Wait gives up when something else took the
+	// ticket out of the state file.
+	errQueueTicketMissing = errors.New("ticket is no longer in the queue")
 )
 
 // QueueTicket is an enqueued request that has no lease yet.
@@ -48,7 +49,7 @@ func (t *QueueTicket) Wait(ctx context.Context) (*Lease, error) {
 	t.mu.Unlock()
 
 	if err := ctx.Err(); err != nil {
-		return nil, t.abandon(fmt.Errorf("admission wait: %w", err))
+		return nil, t.abandon(err)
 	}
 	for {
 		if t.cancelIntended() {
@@ -63,7 +64,7 @@ func (t *QueueTicket) Wait(ctx context.Context) (*Lease, error) {
 			if t.cancelIntended() && errors.Is(err, errQueueTicketMissing) {
 				return nil, t.abandon(errQueueTicketCancelled)
 			}
-			return nil, t.abandon(fmt.Errorf("admission wait: %w", err))
+			return nil, t.abandon(err)
 		}
 		if lease != nil {
 			return t.deliver(ctx, lease)
@@ -101,8 +102,10 @@ func (t *QueueTicket) cancelIntended() bool {
 	return t.cancelRequested
 }
 
+// abandon cancels the ticket and returns the error of Wait. The prefix is added
+// only here, so a cause has none.
 func (t *QueueTicket) abandon(cause error) error {
-	return errors.Join(cause, t.Cancel())
+	return fmt.Errorf("admission wait: %w", errors.Join(cause, t.Cancel()))
 }
 
 // Cancel takes the ticket out of the queue and releases a lease that Wait could

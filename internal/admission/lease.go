@@ -24,7 +24,7 @@ func (g *Gate) tryGrant(ctx context.Context, ticketID string) (*Lease, error) {
 	err := g.updateState(func(st *state) (bool, error) {
 		i := st.find(ticketID)
 		if i < 0 {
-			return false, fmt.Errorf("ticket %q not found: reaped while waiting: %w", ticketID, errQueueTicketMissing)
+			return false, errQueueTicketMissing
 		}
 		if !st.grantable(i, g.maxLive) {
 			return false, nil
