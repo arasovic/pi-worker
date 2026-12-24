@@ -2,6 +2,7 @@ package run
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,50 +79,78 @@ func TestFailedWorkerStillReportsWhatItDid(t *testing.T) {
 	}
 }
 
-// expiringContext reports a passed deadline once done is closed.
-type expiringContext struct {
-	context.Context
-	done chan struct{}
-}
+// The cancel comes as the last worker ends or while git measures its work.
+func TestCancelledRunIsStillMeasured(t *testing.T) {
+	for _, measuring := range []bool{false, true} {
+		t.Run(fmt.Sprintf("measuring=%v", measuring), func(t *testing.T) {
+			dir := newRepo(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+				write(t, dir, "stray.txt", "half done\n")
+				if !measuring {
+					cancel()
+				}
+				return completed(req)
+			})
+			req := validRequest("a")
+			req.Workspace = dir
+			req.Tasks[0].Writes = declaredPaths("declared.txt")
+			req.Verify = []string{"check"}
+			controller := New(worker, admitted(t, 1))
+			controller.runCheck = func(context.Context, string, []string) (Verification, error) {
+				t.Error("the check ran")
+				return Verification{}, nil
+			}
+			if measuring {
+				// The first inspection is the one before the run.
+				duringNthGit(t, "--is-inside-work-tree", 2, cancel)
+			}
 
-func (c expiringContext) Done() <-chan struct{} { return c.done }
+			result, err := controller.Run(ctx, req)
 
-func (c expiringContext) Err() error {
-	select {
-	case <-c.done:
-		return context.DeadlineExceeded
-	default:
-		return nil
-	}
-}
-
-func TestRunThatTimedOutIsStillMeasuredAndChecked(t *testing.T) {
-	dir := newRepo(t)
-	ctx := expiringContext{Context: context.Background(), done: make(chan struct{})}
-	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
-		write(t, dir, "stray.txt", "half done\n")
-		close(ctx.done)
-		return completed(req)
-	})
-	req := validRequest("a")
-	req.Workspace = dir
-	req.Tasks[0].Writes = declaredPaths("declared.txt")
-
-	result, err := runAdmitted(t, ctx, worker, req)
-
-	if err != nil || result.Status != contracts.RunTimedOut {
-		t.Fatalf("status = %q, %v, want timed-out", result.Status, err)
-	}
-	if got := changedPaths(result.Changes); !reflect.DeepEqual(got, []string{"stray.txt"}) {
-		t.Errorf("changes = %v, want stray.txt", got)
-	}
-	if result.Writes == nil || !reflect.DeepEqual(result.Writes.Undeclared, []string{"stray.txt"}) {
-		t.Errorf("writes = %+v, want stray.txt undeclared", result.Writes)
+			if err != nil || result.Status != contracts.RunCancelled {
+				t.Errorf("status = %q, %v, want cancelled", result.Status, err)
+			}
+			if got := changedPaths(result.Changes); !reflect.DeepEqual(got, []string{"stray.txt"}) {
+				t.Errorf("changes = %v, want stray.txt", got)
+			}
+			if result.Writes == nil || !reflect.DeepEqual(result.Writes.Undeclared, []string{"stray.txt"}) {
+				t.Errorf("writes = %+v, want stray.txt undeclared", result.Writes)
+			}
+		})
 	}
 }
 
 // failNthGit makes the nth git command containing match fail.
 func failNthGit(t *testing.T, match string, nth int) {
+	t.Helper()
+	fakeGit(t, match, nth, "")
+}
+
+// duringNthGit calls act while the nth git command containing match waits.
+func duringNthGit(t *testing.T, match string, nth int, act func()) {
+	t.Helper()
+	pipe := filepath.Join(t.TempDir(), "hold")
+	if err := exec.Command("mkfifo", pipe).Run(); err != nil {
+		t.Fatal(err)
+	}
+	fakeGit(t, match, nth, pipe)
+	go func() {
+		// Opening the pipe takes until that command reads it.
+		held, err := os.OpenFile(pipe, os.O_WRONLY, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		act()
+		held.Close()
+	}()
+}
+
+// fakeGit puts the fake git on PATH. The nth command containing match fails, or
+// with a pipe waits until that is closed.
+func fakeGit(t *testing.T, match string, nth int, pipe string) {
 	t.Helper()
 	script, err := filepath.Abs("../gitchange/testdata/fake-git")
 	if err != nil {
@@ -137,9 +166,10 @@ func failNthGit(t *testing.T, match string, nth int) {
 		t.Fatal(err)
 	}
 	t.Setenv("FAKE_GIT_REAL", filepath.Join(strings.TrimSpace(string(execPath)), "git"))
-	t.Setenv("FAKE_GIT_FAIL", match)
+	t.Setenv("FAKE_GIT_MATCH", match)
 	t.Setenv("FAKE_GIT_NTH", strconv.Itoa(nth))
 	t.Setenv("FAKE_GIT_COUNT", filepath.Join(bin, "count"))
+	t.Setenv("FAKE_GIT_HOLD", pipe)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
