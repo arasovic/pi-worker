@@ -52,8 +52,8 @@ func TestCheckWritesResult(t *testing.T) {
 			want: &WriteCheck{Undeclared: many[:maxChangeFiles], UndeclaredCount: maxChangeFiles + 1, Truncated: true}},
 		{name: "strays join the manifest once, sorted", changes: measured("z", "a", "b"), strays: []string{"c", "b"},
 			want: &WriteCheck{Undeclared: []string{"b", "c", "z"}, UndeclaredCount: 3}},
-		{name: "no manifest", changes: OmittedMeasurementFailed(), want: SkippedManifestUnavailable()},
-		{name: "strays without a manifest", changes: OmittedMeasurementFailed(), strays: []string{"z", "y", "y"},
+		{name: "no manifest", changes: &Changes{Omitted: "why"}, want: SkippedManifestUnavailable()},
+		{name: "strays without a manifest", changes: &Changes{Omitted: "why"}, strays: []string{"z", "y", "y"},
 			want: &WriteCheck{Undeclared: []string{"y", "z"}, UndeclaredCount: 2}},
 	} {
 		got := checkWrites(test.changes, [][]string{{"a"}}, "", test.strays)

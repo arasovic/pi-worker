@@ -157,7 +157,7 @@ func (s Snapshot) Abandoned(cause error, launches map[int]Launch, at time.Time) 
 	result := run.Result{
 		SchemaVersion: contracts.SchemaVersion,
 		Status:        failedStatus(cause),
-		Changes:       gitchange.OmittedMeasurementFailed(),
+		Changes:       gitchange.OmittedMeasurementFailed(errors.New(message)),
 		Workers:       make([]pi.WorkerResult, len(s.Workers)),
 	}
 	for i, w := range s.Workers {

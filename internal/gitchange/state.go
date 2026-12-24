@@ -2,7 +2,6 @@ package gitchange
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
@@ -49,19 +48,19 @@ func Inspect(ctx context.Context, dir string) (*State, error) {
 	if err != nil {
 		// On an unborn branch the command prints "HEAD" and fails.
 		if strings.TrimSpace(branch) != "HEAD" {
-			return nil, fmt.Errorf("git branch: %w", err)
+			return nil, err
 		}
 	} else if trimmed := strings.TrimSpace(branch); trimmed != "HEAD" {
 		state.Branch = trimmed
 	}
 	porcelain, err := gitexec.Run(ctx, dir, "-c", "status.showUntrackedFiles=all", "status", "--porcelain")
 	if err != nil {
-		return nil, fmt.Errorf("git status: %w", err)
+		return nil, err
 	}
 	state.Dirty = porcelain != ""
 	stash, err := gitexec.Run(ctx, dir, "stash", "list", "--format=%H %gs")
 	if err != nil {
-		return nil, fmt.Errorf("git stash list: %w", err)
+		return nil, err
 	}
 	state.StashEntries = nonEmptyLines(stash)
 	state.Stashes = len(state.StashEntries)

@@ -3,7 +3,6 @@ package gitchange
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,9 +13,10 @@ import (
 // the run started from. Paths that were already dirty and did not move are
 // left out. JSON field names and order are part of the result document.
 type Changes struct {
-	// Omitted says why nothing was measured. The other fields mean something
-	// only when it is empty.
+	// Omitted says why nothing was measured, and Cause what went wrong when the
+	// measurement failed. The other fields mean something only without them.
 	Omitted    string       `json:"omitted,omitempty"`
+	Cause      string       `json:"cause,omitempty"`
 	Files      []FileChange `json:"files,omitempty"` // at most maxChangeFiles
 	TotalFiles int          `json:"totalFiles"`
 	Truncated  bool         `json:"truncated,omitempty"`
@@ -60,27 +60,23 @@ const (
 // maxChangeFiles caps the listed files. TotalFiles keeps the true count.
 const maxChangeFiles = 100
 
-// OmittedMeasurementFailed is the manifest of a run that could not be
-// measured, also for a caller that has no result to measure.
-func OmittedMeasurementFailed() *Changes {
-	return &Changes{Omitted: reasonMeasurementFail}
+// OmittedMeasurementFailed is the manifest of a run that could not be measured
+// because of err, also for a caller that has no result to measure.
+func OmittedMeasurementFailed(err error) *Changes {
+	return &Changes{Omitted: reasonMeasurementFail, Cause: err.Error()}
 }
 
 // measureChanges measures from the repository root, so the paths are the same
 // whichever directory of the repository the run started in.
-func measureChanges(ctx context.Context, dir string, before *State, dirty map[string]fileStamp, trust *trustInputs) *Changes {
-	if before.Head == "" {
-		return &Changes{Omitted: reasonUnbornHead}
-	}
+func measureChanges(ctx context.Context, dir, base string, dirty map[string]fileStamp, trust *trustInputs) (*Changes, error) {
 	root, err := repoRoot(ctx, dir)
-	if err != nil || !trust.holds(ctx, root) {
-		return OmittedMeasurementFailed()
-	}
-	changes, err := compareWithBase(ctx, root, before.Head, dirty)
 	if err != nil {
-		return OmittedMeasurementFailed()
+		return nil, err
 	}
-	return changes
+	if err := trust.check(ctx, root); err != nil {
+		return nil, err
+	}
+	return compareWithBase(ctx, root, base, dirty)
 }
 
 // compareWithBase lists what differs from the commit base and drops what was
@@ -146,7 +142,7 @@ func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 		if found.inBase[f.Path] {
 			present, err := filePresent(m.root, f.Path)
 			if err != nil {
-				return fmt.Errorf("stat %s: %w", f.Path, err)
+				return err
 			}
 			f.Status = statusModified
 			if !present {
@@ -197,7 +193,7 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		}
 		present, err := filePresent(m.root, path)
 		if err != nil {
-			return fmt.Errorf("stat %s: %w", path, err)
+			return err
 		}
 		f := FileChange{Path: path, Directory: stamp.dir, Status: statusModified}
 		switch {

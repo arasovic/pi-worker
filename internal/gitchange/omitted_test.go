@@ -23,6 +23,7 @@ func TestOmissionReasons(t *testing.T) {
 		before func(t *testing.T, dir string)
 		work   func(t *testing.T, dir string)
 		reason string
+		cause  string
 	}{
 		{name: "outside a work tree", reason: reasonWorkTreeUnconfirmed,
 			before: func(t *testing.T, dir string) { remove(t, dir, ".git") }},
@@ -32,11 +33,11 @@ func TestOmissionReasons(t *testing.T) {
 				remove(t, dir, ".git")
 				git(t, dir, "init", "-q")
 			}},
-		{name: "workspace removed by the run", reason: reasonMeasurementFail,
+		{name: "workspace removed by the run", reason: reasonMeasurementFail, cause: ": no such file or directory",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".") }},
-		{name: "first inspection failed", reason: reasonMeasurementFail, before: corruptIndex,
+		{name: "first inspection failed", reason: reasonMeasurementFail, before: corruptIndex, cause: "status --porcelain: exit status 128: ",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".git/index") }},
-		{name: "second inspection failed", reason: reasonMeasurementFail,
+		{name: "second inspection failed", reason: reasonMeasurementFail, cause: "git ls-files -v -z --: exit status 128: ",
 			work: func(t *testing.T, dir string) {
 				write(t, dir, "file.txt", "stashed\n")
 				git(t, dir, "stash", "push", "-q")
@@ -60,7 +61,7 @@ func TestOmissionReasons(t *testing.T) {
 
 			report := baseline.Report()
 
-			wantOmitted(t, report, test.reason)
+			wantOmitted(t, report, test.reason, test.cause)
 			if report.Git != nil {
 				t.Errorf("git = %+v, want none", report.Git)
 			}
@@ -103,30 +104,33 @@ func failGit(t *testing.T, match string, nth int) (failed func() bool) {
 
 // One failed command omits the whole manifest, even when later ones succeed,
 // and accuses nobody. Stamps are taken after each of the two tasks and at the
-// end.
+// end. git diff --no-index also exits 1 when it cannot read the file.
 func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		command string
 		nth     int
+		status  string
 	}{
-		{"state at capture", "stash list", 1},
-		{"trust at capture", "config --get core.excludesFile", 1},
-		{"stamp after a task", "diff --name-only", 1},
-		{"stamp at the end", "diff --name-only", 3},
-		{"listing at the end", "ls-tree", 1},
+		{"state at capture", "stash list", 1, "2"},
+		{"trust at capture", "config --get core.excludesFile", 1, "2"},
+		{"stamp after a task", "diff --name-only", 1, "2"},
+		{"stamp at the end", "diff --name-only", 3, "2"},
+		{"listing at the end", "ls-tree", 1, "2"},
+		{"new file at the end", "diff --numstat --no-index", 1, "1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := newRepo(t)
 			failed := failGit(t, test.command, test.nth)
+			t.Setenv("FAKE_GIT_STATUS", test.status)
 
-			report := measure(t, dir, [][]string{{"file.txt"}, {}},
-				func() { write(t, dir, "file.txt", "two\n") }, func() {})
+			report := measure(t, dir, [][]string{{"new.txt"}, {}},
+				func() { write(t, dir, "new.txt", "new\n") }, func() {})
 
 			if !failed() {
 				t.Fatalf("git ran %q fewer than %d times", test.command, test.nth)
 			}
-			wantOmitted(t, report, reasonMeasurementFail)
+			wantOmitted(t, report, reasonMeasurementFail, test.command)
 		})
 	}
 }
@@ -144,4 +148,11 @@ func TestCaptureIsBoundedByItsOwnLimit(t *testing.T) {
 	if baseline.before != nil {
 		t.Errorf("before = %+v, want none", baseline.before)
 	}
+}
+
+func TestALimitThatRanOutIsTheCause(t *testing.T) {
+	t.Parallel()
+	baseline := Capture(context.Background(), newRepo(t), nil)
+	baseline.limit = time.Nanosecond
+	wantOmitted(t, baseline.Report(), reasonMeasurementFail, "measuring took longer than 1ns")
 }

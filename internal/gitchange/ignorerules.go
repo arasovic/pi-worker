@@ -4,9 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,40 +33,44 @@ func snapshotIgnoreRules(ctx context.Context, root string) (ignoreRules, error) 
 		return rules, err
 	}
 	if rules.exclude, err = statMetadata(rules.excludePath); err != nil {
-		return rules, fmt.Errorf("stat %s: %w", rules.excludePath, err)
+		return rules, err
 	}
 	if rules.excludesFile, err = gitConfigValue(ctx, root, "core.excludesFile"); err != nil {
-		return rules, fmt.Errorf("git config core.excludesFile: %w", err)
+		return rules, err
 	}
 	rules.excludesFilePath = resolveExcludesFile(root, rules.excludesFile)
 	if rules.excludesFilePath != "" {
 		if rules.excludes, err = statMetadata(rules.excludesFilePath); err != nil {
-			return rules, fmt.Errorf("stat %s: %w", rules.excludesFilePath, err)
+			return rules, err
 		}
 	}
 	rules.tree, err = snapshotTreeRules(ctx, root)
 	return rules, err
 }
 
-// drifted looks at the files chosen before the run, so a changed
+// changed names the first input that is not what it was before the run, or
+// returns "". It looks at the files chosen before the run, so a changed
 // configuration cannot point it elsewhere.
-func (r ignoreRules) drifted(ctx context.Context, root string) (bool, error) {
-	exclude, err := statMetadata(r.excludePath)
-	if err != nil || !exclude.equal(r.exclude) {
-		return true, err
+func (r ignoreRules) changed(ctx context.Context, root string) (string, error) {
+	if exclude, err := statMetadata(r.excludePath); err != nil || !exclude.equal(r.exclude) {
+		return "info/exclude", err
 	}
-	excludesFile, err := gitConfigValue(ctx, root, "core.excludesFile")
-	if err != nil || excludesFile != r.excludesFile {
-		return true, err
+	if value, err := gitConfigValue(ctx, root, "core.excludesFile"); err != nil || value != r.excludesFile {
+		return "core.excludesFile", err
 	}
 	if r.excludesFilePath != "" {
-		excludes, err := statMetadata(r.excludesFilePath)
-		if err != nil || !excludes.equal(r.excludes) {
-			return true, err
+		if excludes, err := statMetadata(r.excludesFilePath); err != nil || !excludes.equal(r.excludes) {
+			return strconv.Quote(r.excludesFilePath), err
 		}
 	}
 	tree, err := snapshotTreeRules(ctx, root)
-	return err != nil || !maps.Equal(tree, r.tree), err
+	if err != nil {
+		return "", err
+	}
+	if moved := movedPaths(r.tree, tree, func(a, b ruleStamp) bool { return a == b }); len(moved) > 0 {
+		return strconv.Quote(moved[0]), nil
+	}
+	return "", nil
 }
 
 // metadataStamp identifies a file outside the work tree without reading it.
@@ -116,7 +120,7 @@ func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, 
 	for _, args := range listings {
 		out, err := gitexec.Run(ctx, root, args...)
 		if err != nil {
-			return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+			return nil, err
 		}
 		for _, path := range nulSplit(out) {
 			stamp, err := stampRuleFile(root, path)
@@ -130,12 +134,12 @@ func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, 
 }
 
 func stampRuleFile(root, path string) (ruleStamp, error) {
-	info, err := os.Lstat(filepath.Join(root, path))
+	info, err := lstat(root, path)
 	if os.IsNotExist(err) {
 		return ruleStamp{absent: true}, nil
 	}
 	if err != nil {
-		return ruleStamp{}, fmt.Errorf("stat %s: %w", path, err)
+		return ruleStamp{}, err
 	}
 	hash, hashed, err := hashPathContent(root, path, info)
 	return ruleStamp{contentHash: hash, hashed: hashed}, err
@@ -145,7 +149,7 @@ func stampRuleFile(root, path string) (ruleStamp, error) {
 func gitPath(ctx context.Context, root, name string) (string, error) {
 	out, err := gitexec.Run(ctx, root, "rev-parse", "--git-path", name)
 	if err != nil {
-		return "", fmt.Errorf("git rev-parse --git-path %s: %w", name, err)
+		return "", err
 	}
 	path := strings.TrimSpace(out)
 	if path == "" {

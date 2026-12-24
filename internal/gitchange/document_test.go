@@ -2,6 +2,7 @@ package gitchange
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -14,7 +15,8 @@ func TestResultDocument(t *testing.T) {
 		want  string
 	}{
 		{"nothing changed", &Changes{Files: []FileChange{}, root: "/r"}, `{"totalFiles":0}`},
-		{"not measured", OmittedMeasurementFailed(), `{"omitted":"measurement failed","totalFiles":0}`},
+		{"not measured", &Changes{Omitted: reasonUnbornHead}, `{"omitted":"unborn head","totalFiles":0}`},
+		{"measurement failed", OmittedMeasurementFailed(errors.New("why")), `{"omitted":"measurement failed","cause":"why","totalFiles":0}`},
 		{"every field", &Changes{
 			Files:      []FileChange{{Path: "a", Status: statusAdded, Added: 1, Directory: true, Binary: true, DirtyBefore: true, NoFinalNewline: true}},
 			TotalFiles: 2, Truncated: true,

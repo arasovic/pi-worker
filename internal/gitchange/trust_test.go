@@ -26,32 +26,38 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 	skipWorktree := gitStep("update-index", "--skip-worktree", "--", "file.txt")
 	trustCtimeOff := gitStep("config", "core.trustctime", "false")
 	fileModeOff := gitStep("config", "core.fileMode", "false")
+	const skipWorktreeSet = `"file.txt" is marked skip-worktree`
 
 	for _, test := range []struct {
 		name   string
+		cause  string
 		before step
 		run    []step
 		ctime  bool // needs the change time, which is read on darwin and linux
 	}{
-		{name: "skip-worktree already set", before: skipWorktree},
-		{name: "assume-unchanged already set", before: gitStep("update-index", "--assume-unchanged", "--", "file.txt")},
-		{name: "trustctime already off", before: trustCtimeOff},
-		{name: "fileMode already off", before: fileModeOff},
-		{name: "skip-worktree set", run: []step{skipWorktree, rewriteTracked}},
-		{name: "trustctime turned off", run: []step{trustCtimeOff, rewriteTracked}},
-		{name: "fileMode turned off", run: []step{fileModeOff, rewriteTracked}},
-		{name: "info/exclude rewritten", run: []step{
+		{name: "skip-worktree already set", cause: skipWorktreeSet, before: skipWorktree},
+		{name: "assume-unchanged already set", cause: `"file.txt" is marked assume-unchanged`,
+			before: gitStep("update-index", "--assume-unchanged", "--", "file.txt")},
+		{name: "trustctime already off", cause: "core.trustctime is false", before: trustCtimeOff},
+		{name: "fileMode already off", cause: "core.fileMode is false", before: fileModeOff},
+		// What was dirty before the run was listed while git still hid changes.
+		{name: "fileMode off until the run", cause: "core.fileMode is false", before: fileModeOff,
+			run: []step{gitStep("config", "core.fileMode", "true")}},
+		{name: "skip-worktree set", cause: skipWorktreeSet, run: []step{skipWorktree, rewriteTracked}},
+		{name: "trustctime turned off", cause: "core.trustctime is false", run: []step{trustCtimeOff, rewriteTracked}},
+		{name: "fileMode turned off", cause: "core.fileMode is false", run: []step{fileModeOff, rewriteTracked}},
+		{name: "info/exclude rewritten", cause: "info/exclude changed during the run", run: []step{
 			func(t *testing.T, dir string) { write(t, dir, exclude, "hidden.txt\n") }, hide}},
-		{name: "info/exclude rewritten at the same size and time", ctime: true,
+		{name: "info/exclude rewritten at the same size and time", cause: "info/exclude changed during the run", ctime: true,
 			before: func(t *testing.T, dir string) { write(t, dir, exclude, "aaaaaa.tmp\n") },
 			run:    []step{func(t *testing.T, dir string) { rewrite(t, dir, exclude, "hidden.txt\n") }, hide}},
-		{name: "excludesFile pointed elsewhere",
+		{name: "excludesFile pointed elsewhere", cause: "core.excludesFile changed during the run",
 			before: func(t *testing.T, dir string) { excludes(t, dir, "first", "hidden.txt\n") },
 			run:    []step{func(t *testing.T, dir string) { excludes(t, dir, "second", "hidden.txt\n") }, hide}},
-		{name: "excludesFile grew",
+		{name: "excludesFile grew", cause: `/.git/rules" changed during the run`,
 			before: func(t *testing.T, dir string) { excludes(t, dir, "rules", "# none\n") },
 			run:    []step{func(t *testing.T, dir string) { write(t, dir, ".git/rules", "# none\nhidden.txt\n") }, hide}},
-		{name: "tracked gitignore grew",
+		{name: "tracked gitignore grew", cause: `"sub/.gitignore" changed during the run`,
 			before: func(t *testing.T, dir string) {
 				write(t, dir, "sub/.gitignore", "# rules\n")
 				commitAll(t, dir)
@@ -60,7 +66,7 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 				write(t, dir, "sub/.gitignore", "# rules\n*.tmp\n")
 				write(t, dir, "sub/hidden.tmp", "hidden\n")
 			}}},
-		{name: "new gitignore that ignores itself", run: []step{func(t *testing.T, dir string) {
+		{name: "new gitignore that ignores itself", cause: `"sub/.gitignore" changed during the run`, run: []step{func(t *testing.T, dir string) {
 			write(t, dir, "sub/.gitignore", ".gitignore\nhidden.dat\n")
 			write(t, dir, "sub/hidden.dat", "hidden\n")
 		}}},
@@ -84,7 +90,7 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 				}
 			})
 
-			wantOmitted(t, report, reasonMeasurementFail)
+			wantOmitted(t, report, reasonMeasurementFail, test.cause+", so git may hide changes")
 		})
 	}
 }

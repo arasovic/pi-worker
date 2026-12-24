@@ -3,7 +3,7 @@ package gitchange
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,7 +46,7 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	}
 	out, err := gitexec.Run(ctx, root, "diff", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", base, "--")
 	if err != nil {
-		return nil, fmt.Errorf("git diff --name-only: %w", err)
+		return nil, err
 	}
 	tracked := nulSplit(out)
 	isTracked := make(map[string]bool, len(tracked))
@@ -75,17 +75,17 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 // snapshotStamp stamps one path. A read failure is an error, because a path
 // whose identity was not captured must not be dropped from the manifest later.
 func snapshotStamp(root, path string) (fileStamp, error) {
-	info, err := os.Lstat(filepath.Join(root, path))
+	info, err := lstat(root, path)
 	if os.IsNotExist(err) {
 		return fileStamp{absent: true}, nil
 	}
 	if err != nil {
-		return fileStamp{}, fmt.Errorf("stat %s: %w", path, err)
+		return fileStamp{}, err
 	}
 	if info.IsDir() {
 		marker, err := gitMarkerPresent(root, path)
 		if err != nil {
-			return fileStamp{}, fmt.Errorf("stat %s/.git: %w", path, err)
+			return fileStamp{}, err
 		}
 		return fileStamp{dir: true, kind: info.Mode().Type(), gitMarker: marker}, nil
 	}
@@ -97,6 +97,22 @@ func snapshotStamp(root, path string) (fileStamp, error) {
 	return stamp, nil
 }
 
+// lstat describes path without following it.
+func lstat(root, path string) (os.FileInfo, error) {
+	info, err := os.Lstat(filepath.Join(root, path))
+	return info, pathError(path, err)
+}
+
+// pathError names the file of an os error the way the manifest does, relative
+// to the repository root.
+func pathError(path string, err error) error {
+	var failed *os.PathError
+	if errors.As(err, &failed) {
+		return &os.PathError{Op: failed.Op, Path: path, Err: failed.Err}
+	}
+	return err
+}
+
 // hashPathContent hashes what git would compare, which is the streamed bytes of
 // a regular file or the unfollowed target of a symlink. hashed is false for any
 // other kind of entry.
@@ -106,18 +122,18 @@ func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byt
 	case info.Mode().IsRegular():
 		file, err := os.Open(full)
 		if err != nil {
-			return hash, false, fmt.Errorf("open %s: %w", path, err)
+			return hash, false, pathError(path, err)
 		}
 		defer file.Close()
 		digest := sha256.New()
 		if _, err := io.Copy(digest, file); err != nil {
-			return hash, false, fmt.Errorf("read %s: %w", path, err)
+			return hash, false, pathError(path, err)
 		}
 		return [sha256.Size]byte(digest.Sum(nil)), true, nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := os.Readlink(full)
 		if err != nil {
-			return hash, false, fmt.Errorf("readlink %s: %w", path, err)
+			return hash, false, pathError(path, err)
 		}
 		return sha256.Sum256([]byte(target)), true, nil
 	default:
@@ -128,7 +144,7 @@ func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byt
 // stampMatches reports whether a file is still what it was when stamped. It
 // is not used for directory stamps.
 func stampMatches(root, path string, stamp fileStamp) (bool, error) {
-	info, err := os.Lstat(filepath.Join(root, path))
+	info, err := lstat(root, path)
 	if os.IsNotExist(err) {
 		return stamp.absent, nil
 	}
@@ -156,7 +172,7 @@ func unchangedSince(root string, dirty map[string]fileStamp, found listing) (map
 		}
 		same, err := stampMatches(root, path, stamp)
 		if err != nil {
-			return nil, fmt.Errorf("stat %s: %w", path, err)
+			return nil, err
 		}
 		if same {
 			unchanged[path] = true
@@ -183,12 +199,12 @@ func directoryUnchanged(root, path string, stamp fileStamp, found listing, uncha
 	if stamp.descendants == nil {
 		return found.untrackedDirs[path], nil
 	}
-	info, err := os.Lstat(filepath.Join(root, path))
+	info, err := lstat(root, path)
 	if os.IsNotExist(err) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("stat %s: %w", path, err)
+		return false, err
 	}
 	if !info.IsDir() {
 		return false, nil
@@ -196,7 +212,7 @@ func directoryUnchanged(root, path string, stamp fileStamp, found listing, uncha
 	// The marker tells an empty directory from a nested repository.
 	marker, err := gitMarkerPresent(root, path)
 	if err != nil {
-		return false, fmt.Errorf("stat %s/.git: %w", path, err)
+		return false, err
 	}
 	current := descendantsOf(path, found.untracked)
 	if marker != stamp.gitMarker || !slices.Equal(current, stamp.descendants) {
@@ -224,12 +240,12 @@ func fileStampEqual(a, b fileStamp) bool {
 		(a.descendants == nil) == (b.descendants == nil) && slices.Equal(a.descendants, b.descendants)
 }
 
-// diffStamps returns the sorted paths that appear in one snapshot only or
+// movedPaths returns the sorted paths that appear in one snapshot only or
 // differ between the two.
-func diffStamps(before, after map[string]fileStamp) []string {
+func movedPaths[S any](before, after map[string]S, equal func(a, b S) bool) []string {
 	var moved []string
 	for path, was := range before {
-		if is, ok := after[path]; !ok || !fileStampEqual(was, is) {
+		if is, ok := after[path]; !ok || !equal(was, is) {
 			moved = append(moved, path)
 		}
 	}

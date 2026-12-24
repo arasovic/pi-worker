@@ -139,11 +139,11 @@ func TestHumanSummary(t *testing.T) {
 					{Status: pi.StatusFailed},
 				},
 				Verification:      &run.Verification{ExitCode: 3, Output: "no newline", LogFile: "/v.log"},
-				Changes:           &gitchange.Changes{Omitted: "measurement failed"},
+				Changes:           &gitchange.Changes{Omitted: "measurement failed", Cause: "core.fileMode is false"},
 				Writes:            &gitchange.WriteCheck{Skipped: "change manifest unavailable"},
 				LeftoverProcesses: []run.LeftoverProcess{{PID: 8, Name: "node"}, {PID: 9}},
 			},
-			stdout: "worker 1 (incomplete): half an answer\nchanges: omitted: measurement failed\nwrites: skipped: change manifest unavailable\noutcome=task-failed\n",
+			stdout: "worker 1 (incomplete): half an answer\nchanges: omitted: measurement failed: core.fileMode is false\nwrites: skipped: change manifest unavailable\noutcome=task-failed\n",
 			stderr: "pi-worker: worker 1: timed out\npi-worker: worker 2: gave up\npi-worker: worker 3: status \"failed\"\n" +
 				"pi-worker: verification failed with exit code 3\nno newline\npi-worker: verification log: /v.log\n" +
 				"pi-worker: warning: this run left processes running: node (pid 8), pid 9\n",
