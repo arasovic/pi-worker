@@ -30,6 +30,14 @@ func TestParseNumstat(t *testing.T) {
 	}
 }
 
+func TestParseOthers(t *testing.T) {
+	t.Parallel()
+	got := parseOthers(" M a\x00R  b\x00c d\x00?? e f\x00!! g\x00!! h/\x00")
+	if want := []string{"e f", "g"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("others = %q, want %q", got, want)
+	}
+}
+
 func TestParseIndexMarkers(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string]string{
