@@ -71,11 +71,10 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 		Changes: report.Changes,
 		Writes:  report.Writes,
 	}
-	if err := c.verify(ctx, req, &result); err != nil {
-		return result, fmt.Errorf("verification: %w", err)
-	}
+	checkErr := c.verify(ctx, req, &result)
+	// After every check. One that did not finish could not stop what it started.
 	result.LeftoverProcesses = findRunProcesses(c.admission.RunID, c.admission.AcceptedAt, defaultProcessEnviron)
-	return result, tasks.admissionErr
+	return result, errors.Join(checkErr, tasks.admissionErr)
 }
 
 // verify runs the check command once. It runs only for a completed run, because
@@ -88,7 +87,7 @@ func (c *Controller) verify(ctx context.Context, req Request, result *Result) er
 	defer cancel()
 	verification, err := c.runCheck(ctx, req.Workspace, req.Verify)
 	if err != nil {
-		return err
+		return fmt.Errorf("verification: %w", err)
 	}
 	result.Verification = &verification
 	return nil

@@ -178,18 +178,22 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 	for _, test := range []struct {
 		name string
+		req  Request
 		// left is how much of the queue budget remains at acceptance.
 		left   time.Duration
 		status contracts.RunStatus
 		err    string
 	}{
-		{name: "queue file damaged by the first task", left: QueueBudget, status: contracts.RunPartial,
+		{name: "queue file damaged by the first task", req: validRequest("a", "b"), left: QueueBudget, status: contracts.RunPartial,
 			err: "task 1: admission release: load: ...\n" +
 				"task 2: admission wait: load: ...\n" +
 				"admission cleanup: load: ..."},
-		{name: "queue file damaged and budget spent", left: 0, status: contracts.RunTimedOut,
+		{name: "queue file damaged and budget spent", req: validRequest("a", "b"), left: 0, status: contracts.RunTimedOut,
 			err: "task 1: admission cleanup: load: ...\n" +
 				"task 2: admission cleanup: load: ..."},
+		{name: "queue file damaged and check interrupted", req: validRequest("a"), left: QueueBudget, status: contracts.RunCompleted,
+			err: "verification: context canceled\n" +
+				"task 1: admission release: load: ..."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -197,7 +201,7 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			accepted := preparedAdmission(t, gate, time.Now().Add(test.left-QueueBudget), 2)
+			accepted := preparedAdmission(t, gate, time.Now().Add(test.left-QueueBudget), len(test.req.Tasks))
 			damage := func() { write(t, root, "state.json", "{broken") }
 			if test.left == 0 {
 				damage() // no worker runs that could do it
@@ -206,8 +210,13 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 				damage()
 				return completed(req)
 			})
+			controller := New(worker, accepted)
+			controller.runCheck = func(context.Context, string, []string) (Verification, error) {
+				return Verification{}, context.Canceled
+			}
+			test.req.Verify = []string{"check"}
 
-			result, err := New(worker, accepted).Run(context.Background(), validRequest("a", "b"))
+			result, err := controller.Run(context.Background(), test.req)
 
 			if result.Status != test.status {
 				t.Errorf("status = %q, want %q", result.Status, test.status)

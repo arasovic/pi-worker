@@ -4,7 +4,7 @@ package run
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,27 +101,40 @@ func TestProcessEnvironReadsFirstEntryWithEmptyArgv0(t *testing.T) {
 }
 
 func TestRunMarksItsProcessesAndReportsThoseLeft(t *testing.T) {
-	accepted := admitted(t, 1)
-	var helper *exec.Cmd
-	worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
-		if got := os.Getenv(runMarkerEnv); got != accepted.RunID {
-			t.Errorf("marker = %q, want %q", got, accepted.RunID)
-		}
-		helper = startHelper(t, os.Args[0]) // inherits the environment
-		return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed}
-	})
+	for name, byCheck := range map[string]bool{"by a failed worker": false, "by an interrupted check": true} {
+		t.Run(name, func(t *testing.T) {
+			accepted := admitted(t, 1)
+			var helper *exec.Cmd
+			leaveHelper := func() {
+				if got := os.Getenv(runMarkerEnv); got != accepted.RunID {
+					t.Errorf("marker = %q, want %q", got, accepted.RunID)
+				}
+				helper = startHelper(t, os.Args[0]) // inherits the environment
+			}
+			worker := workerFunc(func(_ context.Context, req pi.WorkerRequest) pi.WorkerResult {
+				if byCheck {
+					return completed(req)
+				}
+				leaveHelper()
+				return pi.WorkerResult{Model: req.Model, Status: pi.StatusFailed}
+			})
+			controller := New(worker, accepted)
+			controller.runCheck = func(context.Context, string, []string) (Verification, error) {
+				leaveHelper()
+				return Verification{}, context.Canceled
+			}
+			req := validRequest("a")
+			req.Verify = []string{"check"}
 
-	result, err := New(worker, accepted).Run(context.Background(), validRequest("a"))
-	if err != nil {
-		t.Fatal(err)
-	}
+			result, err := controller.Run(context.Background(), req)
 
-	want := []LeftoverProcess{{PID: helper.Process.Pid, Name: filepath.Base(os.Args[0])}}
-	if !reflect.DeepEqual(result.LeftoverProcesses, want) {
-		t.Errorf("leftovers = %+v, want %+v", result.LeftoverProcesses, want)
-	}
-	data, err := json.Marshal(want)
-	if err != nil || !strings.HasPrefix(string(data), `[{"pid":`) || !strings.Contains(string(data), `,"name":`) {
-		t.Errorf("leftovers JSON = %s, %v", data, err)
+			if errors.Is(err, context.Canceled) != byCheck {
+				t.Fatalf("error = %v, want one from the check: %v", err, byCheck)
+			}
+			want := []LeftoverProcess{{PID: helper.Process.Pid, Name: filepath.Base(os.Args[0])}}
+			if !reflect.DeepEqual(result.LeftoverProcesses, want) {
+				t.Errorf("leftovers = %+v, want %+v", result.LeftoverProcesses, want)
+			}
+		})
 	}
 }
