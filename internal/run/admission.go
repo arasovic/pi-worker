@@ -46,7 +46,7 @@ func (a Admission) check(tasks int) error {
 type taskRuns struct {
 	workers      []pi.WorkerResult // in task order
 	settleErr    error             // the first task whose work could not be stamped
-	admissionErr error             // queue and lease cleanup failures
+	admissionErr error             // queue failures, each with its task number
 }
 
 // taskRun is what running one task produced.
@@ -70,7 +70,9 @@ func (c *Controller) runTasks(ctx context.Context, req Request, token string, ba
 		if all.settleErr == nil {
 			all.settleErr = task.settleErr
 		}
-		all.admissionErr = errors.Join(all.admissionErr, task.admissionErr)
+		if task.admissionErr != nil {
+			all.admissionErr = errors.Join(all.admissionErr, fmt.Errorf("task %d: %w", i+1, task.admissionErr))
+		}
 	}
 	return all
 }
@@ -83,11 +85,7 @@ func (c *Controller) runTask(ctx context.Context, req Request, index int, token 
 	if err != nil {
 		return c.notStarted(req.Tasks[index], index, err)
 	}
-	defer func() {
-		if err := lease.Release(); err != nil {
-			run.admissionErr = fmt.Errorf("admission release task %d: %w", index+1, err)
-		}
-	}()
+	defer func() { run.admissionErr = lease.Release() }()
 
 	startedAt := time.Now().UTC()
 	executionCtx, cancel := context.WithTimeout(ctx, c.admission.ExecutionTimeout)
@@ -106,10 +104,9 @@ func (c *Controller) runTask(ctx context.Context, req Request, index int, token 
 
 // notStarted reports a task that never got its turn.
 func (c *Controller) notStarted(task Task, index int, waitErr error) taskRun {
-	var run taskRun
-	if err := c.admission.Tickets[index].Cancel(); err != nil {
-		run.admissionErr = fmt.Errorf("admission cancel retry task %d: %w", index+1, err)
-	}
+	// Wait may have failed to cancel the ticket. Try again, and report a ticket
+	// that stays in the queue even if the task only timed out.
+	run := taskRun{admissionErr: c.admission.Tickets[index].Cancel()}
 	status := pi.StatusError
 	switch {
 	case errors.Is(waitErr, context.DeadlineExceeded):
@@ -117,14 +114,14 @@ func (c *Controller) notStarted(task Task, index int, waitErr error) taskRun {
 	case errors.Is(waitErr, context.Canceled):
 		status = pi.StatusCancelled
 	default:
-		run.admissionErr = errors.Join(run.admissionErr, fmt.Errorf("admission wait task %d: %w", index+1, waitErr))
+		run.admissionErr = waitErr // holds a failed cancel too
 	}
 	finishedAt := time.Now().UTC()
 	run.worker = pi.WorkerResult{
 		Model:                  task.Model,
 		RequestedThinkingLevel: task.ThinkingLevel,
 		Status:                 status,
-		Error:                  fmt.Sprintf("admission wait: %v", waitErr),
+		Error:                  waitErr.Error(),
 		FinishedAt:             &finishedAt,
 	}
 	c.stampAccepted(&run.worker)

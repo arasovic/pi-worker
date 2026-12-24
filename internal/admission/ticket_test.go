@@ -10,6 +10,16 @@ import (
 	"time"
 )
 
+// mustHaveGivenUp checks that Wait returned no lease and only the cause want,
+// behind the name of the operation.
+func mustHaveGivenUp(t *testing.T, lease *Lease, err, want error) {
+	t.Helper()
+	text := "admission wait: " + want.Error()
+	if lease != nil || !errors.Is(err, want) || err.Error() != text {
+		t.Fatalf("Wait = %v, %v, want no lease and %q", lease, err, text)
+	}
+}
+
 func TestWaitGivesUpAndLeavesTheQueue(t *testing.T) {
 	cancelTwice := func(t *testing.T, ticket *QueueTicket) {
 		for range 2 {
@@ -24,26 +34,25 @@ func TestWaitGivesUpAndLeavesTheQueue(t *testing.T) {
 		slots   int
 		arrange func(t *testing.T, ticket *QueueTicket, end context.CancelFunc)
 		want    error
-		text    string
 	}{
 		"context already ended": {1, func(_ *testing.T, _ *QueueTicket, end context.CancelFunc) { end() },
-			context.Canceled, "admission wait: context canceled"},
+			context.Canceled},
 		"context ends while queued": {1, func(_ *testing.T, ticket *QueueTicket, end context.CancelFunc) { ticket.beforeTryGrant = end },
-			context.Canceled, "context canceled"},
+			context.Canceled},
 		"context ends as a slot is free": {2, func(_ *testing.T, ticket *QueueTicket, end context.CancelFunc) { ticket.beforeTryGrant = end },
-			context.Canceled, "admission wait: context canceled"},
+			context.Canceled},
 		"cancelled before Wait": {1, func(t *testing.T, ticket *QueueTicket, _ context.CancelFunc) { cancelTwice(t, ticket) },
-			errQueueTicketCancelled, "admission wait: ticket cancelled"},
+			errQueueTicketCancelled},
 		"cancelled while queued": {1, func(t *testing.T, ticket *QueueTicket, _ context.CancelFunc) {
 			ticket.beforeTryGrant = func() { cancelTwice(t, ticket) }
-		}, errQueueTicketCancelled, "admission wait: ticket cancelled"},
+		}, errQueueTicketCancelled},
 		"removed by someone else": {1, func(t *testing.T, ticket *QueueTicket, _ context.CancelFunc) {
 			ticket.beforeTryGrant = func() {
 				if err := ticket.gate.removeQueuedTicket(ticket.ticketID); err != nil {
 					t.Error(err)
 				}
 			}
-		}, errQueueTicketMissing, "reaped while waiting"},
+		}, errQueueTicketMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -64,12 +73,7 @@ func TestWaitGivesUpAndLeavesTheQueue(t *testing.T) {
 
 			lease, err := tickets[1].Wait(ctx)
 
-			if lease != nil || !errors.Is(err, tc.want) || !strings.Contains(err.Error(), tc.text) {
-				t.Fatalf("Wait = %v, %v, want no lease and %q", lease, err, tc.text)
-			}
-			if tc.want != errQueueTicketMissing && errors.Is(err, errQueueTicketMissing) {
-				t.Errorf("Wait = %v, want no missing ticket in it", err)
-			}
+			mustHaveGivenUp(t, lease, err, tc.want)
 			if got := queue(t, root); got != "t1:leased" {
 				t.Errorf("queue = %q, want t1:leased", got)
 			}
@@ -132,9 +136,7 @@ func TestWaitReleasesALeaseItCannotDeliver(t *testing.T) {
 
 			lease, err := ticket.Wait(ctx)
 
-			if lease != nil || !errors.Is(err, tc.want) {
-				t.Fatalf("Wait = %v, %v, want no lease and %v", lease, err, tc.want)
-			}
+			mustHaveGivenUp(t, lease, err, tc.want)
 			if got := queue(t, root); got != "" {
 				t.Errorf("queue = %q, want the slot free", got)
 			}
