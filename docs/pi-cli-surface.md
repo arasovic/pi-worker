@@ -752,6 +752,16 @@ assistant message does not inherit an earlier error. The assistant's
 `errorMessage` is projected verbatim only in the worker `error` field, never
 into the fixed continuation prompt, the warning, or the debug stream.
 
+Some events repeat what a run already holds, and Pi does not limit their length.
+`message_start` and `message_end` hold the prompt and each tool result.
+`tool_execution_end` holds a picture twice, and the diff of an edit twice.
+`turn_end` holds the tool results of a turn, and `agent_end` holds every message
+of the run. When such a line is longer than `MaxFrameBytes` (8 MiB), pi-worker
+keeps its type, for a tool also the id and the name of the call, and drops the
+rest. It recognizes these lines by their start, because Pi writes `type` first,
+and `role` first in a message. A response, an assistant message, or any other
+line over the limit ends the run with exit `9`.
+
 ## Tool semantics
 
 Built-in tool names reported by `pi --help` as of Pi 1.5.2 are `read`,

@@ -10,12 +10,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 )
 
-// maxFrameBytes bounds one inbound JSONL record. Legitimate Pi tool-result and
-// final-text frames can exceed 1 MiB during long reviews. 8 MiB keeps those
-// workflows usable while retaining a fixed per-worker memory ceiling.
+// maxFrameBytes bounds one inbound JSONL record, and with it the memory a
+// worker takes. Only a repeatingEvent gets near it.
 const maxFrameBytes = 8 << 20
+
+// repeatingEvent matches the start of an event that repeats the prompt or what
+// a tool returned, up to the whole run in agent_end. Pi does not bound such an
+// event, and a run can do without the content. A message of the assistant is
+// not among them, because it says whether the turn ended with an error.
+var repeatingEvent = regexp.MustCompile(`^\{"type":"(agent_end|turn_end|tool_execution_end|message_(start|end)","message":\{"role":"(user|toolResult))"`)
+
+// eventHead matches what stands before the content of an event. That is its
+// type, and for a tool the id and the name of the call. Whether the call failed
+// comes after the content, but Pi keeps a failed call below the bound.
+var eventHead = regexp.MustCompile(`^\{"type":"\w+"(,"\w+":"[^"\\]*")*`)
 
 // errFrameTooLarge reports a JSONL record that exceeds the configured bound.
 var errFrameTooLarge = errors.New("frame exceeds maximum record size")
@@ -103,7 +114,8 @@ type ModelProjection struct {
 	ID       string `json:"id"`
 }
 
-// rpcEvent is a frame from Pi that is not a response. Raw is the whole frame.
+// rpcEvent is a frame from Pi that is not a response. Raw is the frame as
+// frameReader returned it.
 type rpcEvent struct {
 	Type string
 	Raw  json.RawMessage
@@ -131,14 +143,18 @@ func newFrameReader(r io.Reader, max int) *frameReader {
 
 // ReadFrame returns the next record without its terminating LF. It returns
 // io.EOF at a clean or truncated end of stream and errFrameTooLarge for a
-// record that exceeds the configured bound.
+// record that exceeds the configured bound. A repeatingEvent over the bound is
+// cut down to its eventHead instead.
 func (r *frameReader) ReadFrame() ([]byte, error) {
 	var record []byte
 	for {
 		chunk, err := r.br.ReadSlice('\n')
-		record = append(record, chunk...)
-		if len(record) > r.max {
-			return nil, errFrameTooLarge
+		// The rest of an event over the bound is read and dropped.
+		if len(record) <= r.max {
+			record = append(record, chunk...)
+			if len(record) > r.max && !repeatingEvent.Match(record) {
+				return nil, errFrameTooLarge
+			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
@@ -147,6 +163,9 @@ func (r *frameReader) ReadFrame() ([]byte, error) {
 			return nil, err
 		}
 		break
+	}
+	if len(record) > r.max {
+		return append(eventHead.Find(record), '}'), nil
 	}
 	record = bytes.TrimSuffix(record, []byte("\n"))
 	record = bytes.TrimSuffix(record, []byte("\r"))
