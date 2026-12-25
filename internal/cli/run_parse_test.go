@@ -107,6 +107,8 @@ func TestRunInputErrors(t *testing.T) {
 		{args: []string{"--background", "--task-file", empty}, reason: "task file " + strconv.Quote(empty) + " is empty"},
 		{args: []string{"--task-file", missing}, reason: "read task file: " + missingErr.Error()},
 		{args: []string{"--task", "a", "--data", missing}, reason: "task 1: read data file " + strconv.Quote(missing) + ": " + missingErr.Error()},
+		{args: []string{"--task", "a", "--data", empty + "," + binary}, reason: "task 1: data file " + strconv.Quote(binary) + " is not valid UTF-8"},
+		{args: []string{"--task", "a", "--data", empty + ", " + empty}, reason: "task 1: data file " + strconv.Quote(empty) + " is named more than once"},
 		{args: []string{"--writes", "a", "--task", "one", "--task", "two"}, reason: leading("--writes")},
 		{args: []string{"--data", "a", "--task", "one", "--task", "two"}, reason: leading("--data")},
 		{args: []string{"--writes", "a", "--task", "one", "--writes", "b"}, reason: "--writes specified more than once for task 1"},

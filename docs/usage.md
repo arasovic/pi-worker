@@ -1279,7 +1279,8 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
 - Every data file is read once, up front, before any worker starts, in
   the same pass that validates the rest of the command line. A missing,
   unreadable, or otherwise failing file is a usage error that exits `2`
-  before the run begins — as is an empty value (`--data ""` has no
+  before the run begins — as is a file that is not valid UTF-8, a path
+  named twice for one task, an empty value (`--data ""` has no
   "carries nothing" meaning; omitting the flag already means that), a
   misplaced `--data` (before every task of a multi-task run), and a
   repeated `--data` for one task. Reading up front is pi-worker's own
