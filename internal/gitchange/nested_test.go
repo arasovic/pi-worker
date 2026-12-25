@@ -102,12 +102,25 @@ func TestNestedRepositoryInTheIndex(t *testing.T) {
 				drop(t, dir)
 				write(t, dir, "nested", "a file\n")
 			}},
-		{name: "a submodule deleted before the run and put back", work: nest,
+		{name: "a submodule deleted before the run and put back empty",
 			before: func(t *testing.T, dir string) {
 				submodule(t, dir)
 				drop(t, dir)
 			},
+			work: func(t *testing.T, dir string) {
+				if err := os.Mkdir(filepath.Join(dir, "nested"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			},
 			want: []string{"modified nested +0 -0 dir dirtyBefore"}},
+		{name: "a submodule removed before the run, and a file in its place",
+			before: func(t *testing.T, dir string) {
+				submodule(t, dir)
+				git(t, dir, "rm", "-q", "--cached", "nested")
+				drop(t, dir)
+			},
+			work: func(t *testing.T, dir string) { write(t, dir, "nested/new.txt", "new\n") },
+			want: []string{"added nested/new.txt +1 -0"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

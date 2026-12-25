@@ -147,7 +147,7 @@ func (b *Baseline) strays() (paths []string, err error) {
 		}
 		// A task that never started has no settled stamps, so every dirty
 		// path it claimed counts as moved.
-		paths = append(paths, movedPaths(task.settled, b.claimedBy(i, stamps), fileStampEqual)...)
+		paths = append(paths, movedPaths(task.settled, b.claimedBy(i, stamps))...)
 	}
 	return paths, err
 }

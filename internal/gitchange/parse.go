@@ -51,7 +51,7 @@ func entryKindOf(mode string) entryKind {
 	}
 }
 
-// rawChange is one path of git diff --raw.
+// rawChange is one path of git diff --raw, from the commit to the work tree.
 type rawChange struct {
 	path     string
 	from, to entryKind

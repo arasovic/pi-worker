@@ -990,8 +990,10 @@ two runs from distinct configuration files do not share a gate.
   transmitted. A kind change counts as changed. The content
   identity is captured for every entry kind it defines — a tracked
   path, and an untracked regular file or symlink, which a worker can
-  rewrite in place the same way — while an untracked directory tree,
-  which cannot rewrite in place, is stamped by stat alone. The hash
+  rewrite in place the same way. git has no entry for a directory, so a
+  directory in the place of a deleted file counts as the deletion, and
+  the files in it are paths of their own. A repository is stamped by
+  whether git has it as one entry and whether it has a `.git`. The hash
   exists because a same-size rewrite with a restored modification time
   makes the stat stamp match by construction: only the bytes can say
   the file moved — for a symlink, the target string is its content, and

@@ -14,10 +14,9 @@ import (
 // listing is what git reports about the workspace compared with a commit. All
 // paths are relative to the repository root.
 type listing struct {
-	tracked       []FileChange         // line counts, no status yet
-	base          map[string]entryKind // what the commit has at the tracked paths
-	untracked     []string
-	untrackedDirs map[string]bool // the untracked entries git listed as directories
+	tracked   []FileChange         // line counts, no status yet
+	changes   map[string]rawChange // the same paths
+	untracked []string
 }
 
 func listWorkspace(ctx context.Context, root, base string) (listing, error) {
@@ -25,20 +24,21 @@ func listWorkspace(ctx context.Context, root, base string) (listing, error) {
 	if err != nil {
 		return listing{}, err
 	}
-	found := listing{base: make(map[string]entryKind, len(changes))}
+	found := listing{changes: make(map[string]rawChange, len(changes))}
 	for _, change := range changes {
-		found.base[change.path] = change.from
+		found.changes[change.path] = change
 	}
 	files, err := parseNumstatTracked(counts)
 	if err != nil {
 		return listing{}, err
 	}
 	for _, f := range files {
-		if _, differs := found.base[f.Path]; differs {
+		// The counts also have the submodules that diffBase leaves out.
+		if _, differs := found.changes[f.Path]; differs {
 			found.tracked = append(found.tracked, f)
 		}
 	}
-	found.untracked, found.untrackedDirs, err = listUntracked(ctx, root)
+	found.untracked, err = listUntracked(ctx, root)
 	return found, err
 }
 
@@ -63,23 +63,19 @@ func diffBase(ctx context.Context, root, base string, format ...string) (changes
 // directory entry with a trailing slash, which is dropped so that one path is
 // spelled one way. A nested repository listed as one entry fails the listing,
 // because what changed inside it cannot be measured from here.
-func listUntracked(ctx context.Context, root string) (paths []string, dirs map[string]bool, err error) {
+func listUntracked(ctx context.Context, root string) ([]string, error) {
 	out, err := gitexec.Run(ctx, root, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	paths = nulSplit(out)
+	paths := nulSplit(out)
 	if err := rejectCollapsedNestedRepositories(root, paths); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	dirs = map[string]bool{}
 	for i, path := range paths {
-		if trimmed, isDir := strings.CutSuffix(path, "/"); isDir {
-			paths[i] = trimmed
-			dirs[trimmed] = true
-		}
+		paths[i] = strings.TrimSuffix(path, "/")
 	}
-	return paths, dirs, nil
+	return paths, nil
 }
 
 // rejectCollapsedNestedRepositories looks for a .git entry in each listed

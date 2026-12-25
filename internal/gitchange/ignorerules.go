@@ -67,7 +67,7 @@ func (r ignoreRules) changed(ctx context.Context, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if moved := movedPaths(r.tree, tree, func(a, b ruleStamp) bool { return a == b }); len(moved) > 0 {
+	if moved := movedPaths(r.tree, tree); len(moved) > 0 {
 		return strconv.Quote(moved[0]), nil
 	}
 	return "", nil

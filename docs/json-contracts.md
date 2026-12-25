@@ -749,9 +749,10 @@ of that shape therefore stays in the manifest — with
 a tracked path, against the empty side for an untracked one —
 while a legitimate net-zero restoration still subtracts: when the bytes
 are exactly the pre-run bytes again, the hash matches and the manifest
-is quiet because net change is zero. An untracked directory tree is one deliberately unhashed shape: it
-cannot rewrite in place, so its pre-run stat stamp alone is enough,
-and the subtraction stays exact for the files whose content it names.
+is quiet because net change is zero. git has no entry for a directory, so a
+directory in the place of a deleted file counts as the deletion, and the
+files in it are paths of their own. A repository is stamped by whether git
+has it as one entry and whether it has a `.git`.
 A pre-existing repository that git listed file by
 file instead — the tracked-overlap shapes below, where the directory is
 known to the index — is stamped and subtracted as ordinary files, with

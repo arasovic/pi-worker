@@ -193,34 +193,27 @@ func TestWorkspaceSpelledInAnotherCase(t *testing.T) {
 	}
 }
 
+// The file was gone before the run, and what is in the directory is listed on
+// its own.
 func TestTrackedFileReplacedByADirectory(t *testing.T) {
 	t.Parallel()
-	const root = "deleted replaced +0 -1 dirtyBefore"
 	for _, test := range []struct {
 		name string
-		old  string // untracked child present before the run
 		work func(t *testing.T, dir string)
 		want []string
 	}{
-		{name: "left alone", old: "child.txt", work: func(*testing.T, string) {}},
-		{name: "child rewritten", old: "child.txt",
+		{name: "a file in it changes",
 			work: func(t *testing.T, dir string) { write(t, dir, "replaced/child.txt", "after\n") },
-			want: []string{root, "added replaced/child.txt +1 -0 dirtyBefore"}},
-		{name: "child added", old: "old.txt",
-			work: func(t *testing.T, dir string) { write(t, dir, "replaced/new.txt", "new\n") },
-			want: []string{root, "added replaced/new.txt +1 -0"}},
-		{name: "child removed", old: "child.txt",
-			work: func(t *testing.T, dir string) { remove(t, dir, "replaced/child.txt") },
-			want: []string{root, "deleted replaced/child.txt +0 -0 dirtyBefore"}},
-		{name: "empty directory becomes a repository",
-			work: func(t *testing.T, dir string) { copyRepo(t, filepath.Join(dir, "replaced")) },
-			want: []string{"deleted replaced +1 -1 dirtyBefore"}},
-		{name: "empty directory becomes the file again",
+			want: []string{"added replaced/child.txt +1 -0 dirtyBefore"}},
+		{name: "it becomes a repository without a commit",
+			work: func(t *testing.T, dir string) { git(t, dir, "init", "-q", "replaced") },
+			want: []string{"deleted replaced +0 -1 dirtyBefore"}},
+		{name: "it becomes the file again",
 			work: func(t *testing.T, dir string) {
 				remove(t, dir, "replaced")
 				write(t, dir, "replaced", "tracked\n")
 			},
-			want: []string{"modified replaced +0 -0 dirtyBefore"}},
+			want: []string{"modified replaced +0 -0 dirtyBefore", "deleted replaced/child.txt +0 -0 dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -228,12 +221,7 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 			write(t, dir, "replaced", "tracked\n")
 			commitAll(t, dir)
 			remove(t, dir, "replaced")
-			if err := os.Mkdir(filepath.Join(dir, "replaced"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if test.old != "" {
-				write(t, dir, "replaced/"+test.old, "before\n")
-			}
+			write(t, dir, "replaced/child.txt", "before\n")
 
 			report := measure(t, dir, nil, func() { test.work(t, dir) })
 

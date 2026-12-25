@@ -143,7 +143,7 @@ func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 		if err != nil {
 			return err
 		}
-		base := found.base[f.Path]
+		base := found.changes[f.Path].from
 		switch {
 		case base == entryNone:
 			f.Status = statusAdded
@@ -208,7 +208,7 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		case present:
 			f.Status = statusAdded
 		default:
-			f.Status, f.Directory = statusDeleted, stamp.dir
+			f.Status, f.Directory = statusDeleted, stamp.repository
 		}
 		m.add(f)
 	}
