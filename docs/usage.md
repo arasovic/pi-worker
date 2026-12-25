@@ -979,32 +979,21 @@ two runs from distinct configuration files do not share a gate.
 - The manifest is measured on every terminal status, including a timed-out,
   cancelled, or failed run, under its own thirty-second budget: a run that
   stopped mid-edit is exactly the run whose changes a caller most needs.
-- A dirty working tree is measured by subtraction, not guessed: paths
-  already dirty when the run started are stamped up front, and the ones
-  whose identity never moved are subtracted — they were equally dirty
-  before the run and name no change it made. A stamp holds the entry's
-  kind (file, link, …), size, modification time, and the executable bit
-  — the one mode bit git tracks, so a chmod between two non-executable
-  modes does not register as a change — plus the SHA-256 of the path's
-  content, read once up front and never retained, reported, or
-  transmitted. A kind change counts as changed. The content
-  identity is captured for every entry kind it defines — a tracked
-  path, and an untracked regular file or symlink, which a worker can
-  rewrite in place the same way. git has no entry for a directory, so a
-  directory in the place of a deleted file counts as the deletion, and
+- A dirty working tree is measured by subtraction. Every path that is
+  already dirty when the run starts gets a stamp. A path with the same
+  stamp at the end was just as dirty before the run, so it is left out.
+  A stamp holds what git tracks of a path, which is its kind (file or
+  link), whether its owner can execute it, and the SHA-256 of its
+  content. The content of a link is its target. Size, modification time
+  and the other permissions are no part of it, so writing the same bytes
+  again is no change. Pi Worker reads the content for the hash only and
+  never keeps, reports or sends it. git has no entry for a directory, so
+  a directory in the place of a deleted file counts as the deletion, and
   the files in it are paths of their own. A repository is stamped by
-  whether git has it as one entry and whether it has a `.git`. The hash
-  exists because a same-size rewrite with a restored modification time
-  makes the stat stamp match by construction: only the bytes can say
-  the file moved — for a symlink, the target string is its content, and
-  re-pointing it at a same-length target is the same shape of invisible
-  move. That rewrite is therefore reported — with `dirtyBefore` and its
-  counts measured against the last commit for a tracked path, against
-  the empty side for an untracked one — while a legitimate net-zero
-  restoration still subtracts: when the bytes are the pre-run bytes
-  again, the manifest is quiet because net change is zero. On a
-  coarse-granularity filesystem a same-tick restore is invisible too,
-  which is defensible because net change is zero.
+  whether git has it as one entry and whether it has a `.git`. A path
+  with another stamp is listed with `dirtyBefore`. Its counts are
+  measured against the last commit, or against an empty file when it is
+  untracked.
   Dirtiness never depends on the repository's display preference: the
   status command forces `status.showUntrackedFiles=all`, so a
   repository that hides untracked files from `git status` still records

@@ -11,20 +11,13 @@ import (
 	"syscall"
 )
 
-// fileStamp identifies what was at a dirty path, so that a path the run never
-// touched can be told from one it rewrote.
+// fileStamp identifies what was at a dirty path, so that a path the run left
+// alone can be told from one it changed. It holds what git tracks and no more.
+// With the modification time, writing the same bytes again would be a change.
 type fileStamp struct {
-	absent  bool // a deletion is a dirty state too
-	size    int64
-	modTime int64 // in nanoseconds, so that == compares it
-	exec    bool  // the one mode bit git tracks
-	// kind matters because a symlink and a regular file holding its target
-	// text agree on everything else.
-	kind os.FileMode
-	// The content hash catches a rewrite that keeps size and restores the
-	// modification time. Only regular files and symlinks have one.
-	hashed      bool
-	contentHash [sha256.Size]byte
+	absent bool              // a deletion is a dirty state too
+	mode   os.FileMode       // only what git tracks of it
+	hash   [sha256.Size]byte // see hashPathContent
 
 	// git has no entry for a directory unless it is a repository. Any other
 	// directory counts as absent, and the files in it are paths of their own.
@@ -85,9 +78,9 @@ func snapshotStamp(root string, change rawChange) (fileStamp, error) {
 		stamp.absent = !stamp.repository && !stamp.gitMarker
 		return stamp, err
 	}
-	stamp.kind, stamp.exec = info.Mode().Type(), info.Mode()&0o111 != 0
-	stamp.size, stamp.modTime = info.Size(), info.ModTime().UnixNano()
-	stamp.contentHash, stamp.hashed, err = hashPathContent(root, change.path, info)
+	// Of all permissions, git tracks only whether the owner can execute a file.
+	stamp.mode = info.Mode() & (os.ModeType | 0o100)
+	stamp.hash, err = hashPathContent(root, change.path, info)
 	return stamp, err
 }
 
@@ -112,30 +105,30 @@ func pathError(path string, err error) error {
 }
 
 // hashPathContent hashes what git would compare, which is the streamed bytes of
-// a regular file or the unfollowed target of a symlink. hashed is false for any
-// other kind of entry.
-func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byte, hashed bool, err error) {
+// a regular file or the unfollowed target of a symlink. The hash of any other
+// kind of entry is zero.
+func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byte, err error) {
 	full := filepath.Join(root, path)
 	switch {
 	case info.Mode().IsRegular():
 		file, err := os.Open(full)
 		if err != nil {
-			return hash, false, pathError(path, err)
+			return hash, pathError(path, err)
 		}
 		defer file.Close()
 		digest := sha256.New()
 		if _, err := io.Copy(digest, file); err != nil {
-			return hash, false, pathError(path, err)
+			return hash, pathError(path, err)
 		}
-		return [sha256.Size]byte(digest.Sum(nil)), true, nil
+		return [sha256.Size]byte(digest.Sum(nil)), nil
 	case info.Mode()&os.ModeSymlink != 0:
 		target, err := os.Readlink(full)
 		if err != nil {
-			return hash, false, pathError(path, err)
+			return hash, pathError(path, err)
 		}
-		return sha256.Sum256([]byte(target)), true, nil
+		return sha256.Sum256([]byte(target)), nil
 	default:
-		return hash, false, nil
+		return hash, nil
 	}
 }
 

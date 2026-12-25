@@ -102,9 +102,8 @@ func (s metadataStamp) equal(o metadataStamp) bool {
 // ruleStamp identifies a .gitignore by its content, which is its rules, so a
 // file that was only touched does not count as changed.
 type ruleStamp struct {
-	absent      bool
-	hashed      bool
-	contentHash [sha256.Size]byte
+	absent bool
+	hash   [sha256.Size]byte
 }
 
 // snapshotTreeRules asks git which .gitignore files it reads. A file that is
@@ -139,8 +138,8 @@ func stampRuleFile(root, path string) (ruleStamp, error) {
 	if err != nil {
 		return ruleStamp{}, err
 	}
-	hash, hashed, err := hashPathContent(root, path, info)
-	return ruleStamp{contentHash: hash, hashed: hashed}, err
+	hash, err := hashPathContent(root, path, info)
+	return ruleStamp{hash: hash}, err
 }
 
 // gitPath resolves a path inside the git directory the way git does.
