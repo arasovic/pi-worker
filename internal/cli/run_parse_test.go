@@ -232,6 +232,8 @@ func TestRunTasksAsStarted(t *testing.T) {
 			want: []run.Task{{Prompt: "go", Model: "acme/default", Writes: writes("src/a"), Data: fileData}}},
 		{name: "a declared empty write set", args: []string{"--task", "a", "--writes", "", "--task", "b", "--writes", "b, c"},
 			want: []run.Task{{Prompt: "a", Model: "acme/default", Writes: writes()}, {Prompt: "b", Model: "acme/default", Writes: writes("b", "c")}}},
+		{name: "write paths in other spellings", args: []string{"--task", "a", "--writes", "src/a/, ./b, c//d, x/../e"},
+			want: []run.Task{{Prompt: "a", Model: "acme/default", Writes: writes("src/a", "b", "c/d", "e")}}},
 		{name: "--help as a prompt", args: []string{"--task", "--help"},
 			want: []run.Task{{Prompt: "--help", Model: "acme/default"}}},
 	} {

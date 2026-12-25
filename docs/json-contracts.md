@@ -323,7 +323,8 @@ the worker has reached the phase that produces them. Worker `state` is
 - `writesDeclared`: whether the task declared a write set at all. `false`
   means no declaration; `true` with `writes` absent means the task
   declared an empty set (read-only)
-- `writes`: the declared paths, present only when non-empty
+- `writes`: the declared paths in their shortest form, present only when
+  non-empty
 - `data`: one entry per data file composed into the prompt, with `path`,
   `byteCount`, and `sha256`; never the content
 
