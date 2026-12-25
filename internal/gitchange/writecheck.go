@@ -67,18 +67,11 @@ func reanchor(root, workspace string, paths []string) []string {
 	return anchored
 }
 
+// reanchorWritePath expects root and workspace as the baseline captured them,
+// in git's spelling. It resolves no link: a task may have replaced the run's
+// directory with one since then, and that must not change where a path goes.
 func reanchorWritePath(root, workspace, path string) string {
 	if root == "" || workspace == "" {
-		return path
-	}
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return path
-	}
-	if workspace, err = filepath.Abs(workspace); err != nil {
-		return path
-	}
-	if workspace, err = filepath.EvalSymlinks(workspace); err != nil {
 		return path
 	}
 	anchored, err := filepath.Rel(root, filepath.Join(workspace, filepath.Clean(path)))

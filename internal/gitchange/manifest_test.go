@@ -188,6 +188,46 @@ func TestRunFromASubdirectory(t *testing.T) {
 	wantUndeclared(t, report, "file.txt", "outside.txt")
 }
 
+// A run that removes or renames the directory it started in is measured from
+// the repository root captured before it, so the manifest and the write check
+// still name the files that went with that directory.
+func TestRunThatRemovesItsDirectory(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name       string
+		work       func(t *testing.T, repo string)
+		want       []string
+		undeclared []string
+	}{
+		{name: "removed",
+			work:       func(t *testing.T, repo string) { remove(t, repo, "sub") },
+			want:       []string{"deleted sub/a.txt +0 -1"},
+			undeclared: []string{"sub/a.txt"}},
+		{name: "renamed",
+			work: func(t *testing.T, repo string) {
+				if err := os.Rename(filepath.Join(repo, "sub"), filepath.Join(repo, "renamed")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want:       []string{"added renamed/a.txt +1 -0", "deleted sub/a.txt +0 -1"},
+			undeclared: []string{"renamed/a.txt", "sub/a.txt"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			write(t, repo, "sub/a.txt", "one\n")
+			commitAll(t, repo)
+
+			report := measure(t, filepath.Join(repo, "sub"), [][]string{{"notes.txt"}}, func() {
+				test.work(t, repo)
+			})
+
+			wantFiles(t, report.Changes, test.want...)
+			wantUndeclared(t, report, test.undeclared...)
+		})
+	}
+}
+
 func TestWorkspaceSpelledInAnotherCase(t *testing.T) {
 	t.Parallel()
 	for name, respell := range map[string]func(repo string) string{

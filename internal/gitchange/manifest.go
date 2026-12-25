@@ -66,13 +66,10 @@ func OmittedMeasurementFailed(err error) *Changes {
 	return &Changes{Omitted: reasonMeasurementFail, Cause: err.Error()}
 }
 
-// measureChanges measures from the repository root, so the paths are the same
-// whichever directory of the repository the run started in.
-func measureChanges(ctx context.Context, dir, base string, dirty map[string]fileStamp, trust *trustInputs) (*Changes, error) {
-	root, err := repoRoot(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
+// measureChanges measures from root, the repository root captured before the
+// run. The paths are the same whichever directory of the repository the run
+// started in, and whether or not that directory still exists.
+func measureChanges(ctx context.Context, root, base string, dirty map[string]fileStamp, trust *trustInputs) (*Changes, error) {
 	if err := trust.check(ctx, root); err != nil {
 		return nil, err
 	}

@@ -26,7 +26,6 @@ const stateBudget = 5 * time.Second
 // Baseline is the workspace as it was before the run, plus what each task left
 // behind while other tasks could still be working.
 type Baseline struct {
-	dir   string
 	limit time.Duration // for each pass, see limited
 	tasks []taskClaim   // in task order, nil when the run declared no writes
 
@@ -34,8 +33,11 @@ type Baseline struct {
 	err         error  // why the capture could not finish
 	startedDone bool   // the run's context was already done at capture
 
-	root      string // repository root, empty on an unborn HEAD
-	workspace string // dir in git's own letter case
+	// root and workspace are captured before the run, because a task can
+	// remove or rename the directory the run started in. Every later
+	// measurement starts from them, never from the run's directory.
+	root      string // repository root, empty when no work tree was confirmed
+	workspace string // the run's directory in git's own letter case
 	trust     *trustInputs
 	dirty     map[string]fileStamp // paths already dirty before the run
 }
@@ -62,7 +64,7 @@ func Capture(ctx context.Context, dir string, claims [][]string) *Baseline {
 }
 
 func capture(ctx context.Context, dir string, claims [][]string, limit time.Duration) *Baseline {
-	b := &Baseline{dir: dir, limit: limit, workspace: dir}
+	b := &Baseline{limit: limit, workspace: dir}
 	if claims != nil {
 		b.tasks = make([]taskClaim, len(claims))
 		for i, paths := range claims {
@@ -74,10 +76,32 @@ func capture(ctx context.Context, dir string, claims [][]string, limit time.Dura
 	b.before, b.err = Inspect(limited, dir)
 	// Read now. Later, a context that died during the run looks the same.
 	b.startedDone = ctx.Err() != nil
+	if b.err == nil && b.before != nil {
+		b.err = b.captureRoot(limited, dir)
+	}
 	if b.err == nil && b.before != nil && b.before.Head != "" {
 		b.err = b.captureFiles(limited)
 	}
 	return b
+}
+
+// captureRoot records the repository root and the run's directory in git's
+// spelling. Both are read from git now, so a link or a rename of the directory
+// later cannot change them.
+func (b *Baseline) captureRoot(ctx context.Context, dir string) error {
+	root, err := repoRoot(ctx, dir)
+	if err != nil {
+		return err
+	}
+	prefix, err := gitexec.Run(ctx, dir, "rev-parse", "--show-prefix")
+	if err != nil {
+		return err
+	}
+	b.root = root
+	// Declared paths must be spelled like git's paths, even when dir differs
+	// from them in letter case only.
+	b.workspace = filepath.Join(root, strings.TrimSuffix(prefix, "\n"))
+	return nil
 }
 
 // limited bounds one pass over the workspace. The git command that the limit
@@ -88,22 +112,11 @@ func (b *Baseline) limited(ctx context.Context) (context.Context, context.Cancel
 
 // captureFiles records what the manifest pass needs and a worker could change.
 func (b *Baseline) captureFiles(ctx context.Context) error {
-	root, err := repoRoot(ctx, b.dir)
-	if err != nil {
+	var err error
+	if b.trust, err = snapshotTrust(ctx, b.root); err != nil {
 		return err
 	}
-	b.root = root
-	prefix, err := gitexec.Run(ctx, b.dir, "rev-parse", "--show-prefix")
-	if err != nil {
-		return err
-	}
-	// Declared paths must be spelled like git's paths, even when dir differs
-	// from them in letter case only.
-	b.workspace = filepath.Join(root, strings.TrimSuffix(prefix, "\n"))
-	if b.trust, err = snapshotTrust(ctx, root); err != nil {
-		return err
-	}
-	b.dirty, err = snapshotDirtyStamps(ctx, b.dir, b.before.Head)
+	b.dirty, err = snapshotDirtyStamps(ctx, b.root, b.before.Head)
 	return err
 }
 
@@ -169,7 +182,7 @@ func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]f
 func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 	ctx, cancel := b.limited(context.Background())
 	defer cancel()
-	return snapshotDirtyStamps(ctx, b.dir, b.before.Head)
+	return snapshotDirtyStamps(ctx, b.root, b.before.Head)
 }
 
 // Report measures the workspace as it is now. Call it after the last task
@@ -195,12 +208,12 @@ func (b *Baseline) Report() Report {
 
 // stateChange is best effort. A failed second inspection reports nothing.
 func (b *Baseline) stateChange() *StateChange {
-	if b.before == nil {
+	if b.before == nil || b.root == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stateBudget)
 	defer cancel()
-	after, err := Inspect(ctx, b.dir)
+	after, err := Inspect(ctx, b.root)
 	if err != nil || after == nil {
 		return nil
 	}
@@ -221,7 +234,7 @@ func (b *Baseline) changes() *Changes {
 	}
 	ctx, cancel := b.limited(context.Background())
 	defer cancel()
-	changes, err := measureChanges(ctx, b.dir, b.before.Head, b.dirty, b.trust)
+	changes, err := measureChanges(ctx, b.root, b.before.Head, b.dirty, b.trust)
 	if err != nil {
 		return OmittedMeasurementFailed(err)
 	}

@@ -28,13 +28,10 @@ type fileStamp struct {
 }
 
 // snapshotDirtyStamps stamps every path that differs from the commit base or
-// is untracked. The base stays the one the run started from, so a commit made
-// during the run does not drop paths from the set.
-func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]fileStamp, error) {
-	root, err := repoRoot(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
+// is untracked. root is the repository root captured before the run. The base
+// stays the one the run started from, so a commit made during the run does not
+// drop paths from the set.
+func snapshotDirtyStamps(ctx context.Context, root, base string) (map[string]fileStamp, error) {
 	tracked, _, err := diffBase(ctx, root, base)
 	if err != nil {
 		return nil, err
