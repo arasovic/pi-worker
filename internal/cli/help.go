@@ -58,10 +58,10 @@ Flags:
                          task declares or none does; --writes "" declares
                          no writes; declarations must not overlap, and a
                          run may declare at most 10 000 paths in total
-  --data <paths>         comma-separated files appended to the task as
-                         material to work on, not instructions. Advisory,
-                         not containment: pass nothing the worker should
-                         not act on
+  --data <paths>         comma-separated UTF-8 text files appended to the
+                         task as material to work on, not instructions.
+                         Advisory, not containment: pass nothing the
+                         worker should not act on
   --timeout <duration>   execution budget per task, default 30m; time
                          waiting in the queue (up to 15m) is not counted.
                          A worker queues because the whole machine runs at

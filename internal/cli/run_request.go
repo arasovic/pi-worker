@@ -145,16 +145,25 @@ func notUTF8Error(task int) error {
 // readDataFiles reads the files of one --data declaration, whole and once,
 // before any worker starts, so that tasks naming one path get the same bytes
 // even if a worker rewrites it. Size is not limited: only the caller knows the
-// model and its budget. The paths may be absolute.
+// model and its budget. The paths may be absolute. A repeated path cannot be
+// stored in a run record, and only UTF-8 can become part of a prompt.
 func readDataFiles(paths []string) ([]run.DataFile, error) {
 	if paths == nil {
 		return nil, nil
 	}
 	files := make([]run.DataFile, 0, len(paths))
+	seen := make(map[string]bool, len(paths))
 	for _, path := range paths {
+		if seen[path] {
+			return nil, fmt.Errorf("data file %q is named more than once", path)
+		}
+		seen[path] = true
 		content, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("read data file %q: %v", path, err)
+		}
+		if !utf8.Valid(content) {
+			return nil, fmt.Errorf("data file %q is not valid UTF-8", path)
 		}
 		files = append(files, run.DataFile{Path: path, Content: content})
 	}
