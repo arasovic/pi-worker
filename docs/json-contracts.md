@@ -728,40 +728,21 @@ anyone else's: a file an editor or a watcher saves while the run is in
 flight appears as a change the run made, and with `--writes` declared the
 check reports it undeclared and the run exits `4`. While a run is in
 flight, keep one run at a time per workspace and leave the workspace
-alone. Paths already dirty when the run started are stamped up front,
-and the ones whose identity never moved are subtracted from the result:
-they were equally dirty before the run and name no change it made. A
-stamp holds size, modification time, and the executable bit — the one
-mode bit git tracks, so a chmod between two non-executable modes does
-not register as a change — plus the SHA-256 of the path's content,
-read once up front, reduced to a hash, and never retained, reported, or
-transmitted. The content identity is captured for every entry kind it
-defines: a tracked path, whose stat cache git may trust, and an
-untracked regular file or symlink, whose in-place rewrite the stat
-fields cannot see either. The content identity exists because the stat
-fields alone cannot tell an untouched file from a deliberate same-size
-rewrite with a restored modification time: the rewrite makes the stat
-stamp match by construction, and only the bytes can say the file moved
-— for a symlink, the target string is its content, and re-pointing it
-at a same-length target is the same shape of invisible move. A rewrite
-of that shape therefore stays in the manifest — with
-`dirtyBefore` true and its counts measured against the last commit for
-a tracked path, against the empty side for an untracked one —
-while a legitimate net-zero restoration still subtracts: when the bytes
-are exactly the pre-run bytes again, the hash matches and the manifest
-is quiet because net change is zero. git has no entry for a directory, so a
-directory in the place of a deleted file counts as the deletion, and the
-files in it are paths of their own. A repository is stamped by whether git
-has it as one entry and whether it has a `.git`.
-A pre-existing repository that git listed file by
-file instead — the tracked-overlap shapes below, where the directory is
-known to the index — is stamped and subtracted as ordinary files, with
-the content identity those files carry, because git itself sees its
-contents. On a
-coarse-granularity filesystem — FAT, exFAT, some NFS mounts, older
-ext3 — a same-tick restore of any path is invisible too,
-which is equally defensible because net change is zero; a hash still
-protects the paths whose content the stamp carries.
+alone. Every path that is already dirty when the run starts gets a stamp. A
+path with the same stamp at the end was just as dirty before the run, so it
+is left out. A stamp holds what git tracks of a path, which is its kind
+(file or link), its executable bit and the SHA-256 of its content. The
+content of a link is its target. Size, modification time and the other mode
+bits are no part of it, so writing the same bytes again is no change. Pi
+Worker reads the content for the hash only and never keeps, reports or sends
+it. git has no entry for a directory, so a directory in the place of a
+deleted file counts as the deletion, and the files in it are paths of their
+own. A repository is stamped by whether git has it as one entry and whether
+it has a `.git`. When git lists the files of a repository one by one, as in
+the shapes below where the index knows the directory, each has a stamp of
+its own. A path with another stamp is listed with `dirtyBefore` true. Its
+counts are measured against the last commit, or against an empty file when it
+is untracked.
 
 The measurement trusts the path queries git itself runs, so a
 repository whose trust state could make those queries hide a write is
