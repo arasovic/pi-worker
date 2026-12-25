@@ -239,7 +239,7 @@ func TestStartRefusesBeforeSpawning(t *testing.T) {
 	cancel()
 	injected := errors.New("injected start failure")
 	huge := validStartRequest()
-	huge.Tasks[0].Prompt = strings.Repeat("x", roleproc.FrameLimit)
+	huge.Tasks[0].Prompt = strings.Repeat("x", requestLimit)
 	encoded, err := encodeRequest(huge)
 	if err != nil {
 		t.Fatal(err)
@@ -257,7 +257,7 @@ func TestStartRefusesBeforeSpawning(t *testing.T) {
 		{"cancelled", cancelled, validStartRequest(), false, context.Canceled, nil},
 		{"invalid request", cancelled, invalid, false, nil, []string{"encode supervisor start request"}},
 		{"request too large", cancelled, huge, false, ErrRequestTooLarge,
-			[]string{fmt.Sprintf("encode to %d bytes", len(encoded)), "above the 64 MiB limit", "--background"}},
+			[]string{fmt.Sprintf("encode to %d bytes", len(encoded)), "above the limit of 64 MiB", "split it across runs"}},
 		{"the process cannot start", context.Background(), validStartRequest(), true, injected, []string{"start role process"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

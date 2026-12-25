@@ -5,6 +5,7 @@ package workerhost
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestServeAnswersABadRequestWithoutStartingPi(t *testing.T) {
 		{"no request", func(_ *testing.T, request *os.File) error { return request.Close() },
 			"worker host: read request frame: EOF"},
 		{"length above the limit", func(_ *testing.T, request *os.File) error {
-			_, err := request.Write(binary.BigEndian.AppendUint32(nil, roleproc.FrameLimit+1))
+			_, err := request.Write(binary.BigEndian.AppendUint32(nil, math.MaxUint32))
 			return err
 		}, "worker host: read request frame: frame payload exceeds limit"},
 		{"not a request", func(_ *testing.T, request *os.File) error {

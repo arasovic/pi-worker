@@ -7,15 +7,17 @@ import (
 	"io"
 )
 
-// FrameLimit is the largest payload of one role protocol frame.
-const FrameLimit = 64 << 20
+// frameLimit is the largest payload of one role protocol frame. It only stops a
+// broken length. The supervisor package limits what a run may carry, and the
+// same text can take up to 4.5 times that space in the request of a worker.
+const frameLimit = 512 << 20
 
 // errFrameTooLarge reports a payload, or an announced length, above the limit.
 var errFrameTooLarge = errors.New("frame payload exceeds limit")
 
 // WriteFrame writes payload after its length as a big-endian uint32. A payload
-// above FrameLimit is refused before anything is written.
-func WriteFrame(w io.Writer, payload []byte) error { return writeFrame(w, payload, FrameLimit) }
+// above frameLimit is refused before anything is written.
+func WriteFrame(w io.Writer, payload []byte) error { return writeFrame(w, payload, frameLimit) }
 
 func writeFrame(w io.Writer, payload []byte, limit int) error {
 	if len(payload) > limit {
@@ -28,10 +30,10 @@ func writeFrame(w io.Writer, payload []byte, limit int) error {
 	return err
 }
 
-// ReadFrame reads one frame. An announced length above FrameLimit is refused
+// ReadFrame reads one frame. An announced length above frameLimit is refused
 // before anything is allocated. A stream that ends between frames returns io.EOF
 // itself, and one that ends inside a frame returns a wrapped error.
-func ReadFrame(r io.Reader) ([]byte, error) { return readFrame(r, FrameLimit) }
+func ReadFrame(r io.Reader) ([]byte, error) { return readFrame(r, frameLimit) }
 
 func readFrame(r io.Reader, limit int) ([]byte, error) {
 	var prefix [4]byte

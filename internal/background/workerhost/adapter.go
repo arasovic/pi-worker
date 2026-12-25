@@ -85,8 +85,7 @@ func timeLeft(ctx context.Context) (time.Duration, pi.Status, error) {
 	return left, "", nil
 }
 
-// payload encodes req as the frame the host reads. One that is too large is
-// refused here, before a host exists.
+// payload encodes req as the frame the host reads.
 func (a *Adapter) payload(req pi.WorkerRequest, timeout time.Duration) ([]byte, error) {
 	// A direct caller leaves WorkerID zero, which is worker 1 as in pi.Worker.
 	workerID := max(req.WorkerID, 1)
@@ -107,10 +106,6 @@ func (a *Adapter) payload(req pi.WorkerRequest, timeout time.Duration) ([]byte, 
 	payload, err := encodeRequest(wire)
 	if err != nil {
 		return nil, fmt.Errorf("encode worker host request: %w", err)
-	}
-	if len(payload) > roleproc.FrameLimit {
-		return nil, fmt.Errorf("encode worker host request: request payload is %d bytes, exceeding the private frame limit of %d bytes",
-			len(payload), roleproc.FrameLimit)
 	}
 	return payload, nil
 }

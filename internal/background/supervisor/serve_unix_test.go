@@ -3,6 +3,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os/exec"
@@ -30,13 +31,13 @@ type shippedRun struct {
 	store    *snapshot.Store
 }
 
-func startShipped(t *testing.T, sc *script.Script) shippedRun {
+func startShipped(t *testing.T, sc *script.Script, data ...run.DataFile) shippedRun {
 	t.Helper()
 	bgtest.UseFakePi(t, sc)
 	acceptedAt := time.Now().UTC().Truncate(time.Second)
 	req := minimalStartRequest()
 	req.AcceptedAt, req.RunID = acceptedAt, acceptedAt.Format("20060102T150405Z")+"-1"
-	req.Tasks = []run.Task{{Prompt: "run the task", Model: "acme/m-1"}}
+	req.Tasks = []run.Task{{Prompt: "run the task", Model: "acme/m-1", Data: data}}
 	req.Workspace, req.BackgroundRoot, req.AdmissionRoot = t.TempDir(), t.TempDir(), t.TempDir()
 	req.MaxModelWorkers, req.PiExecutable = 1, bgtest.FakePi(t)
 	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
@@ -75,7 +76,10 @@ func (r shippedRun) waitFor(t *testing.T, reached func(snapshot.Snapshot) bool) 
 func isTerminal(s snapshot.Snapshot) bool { return s.Terminal }
 
 func TestSupervisorFinishesAnAcceptedRun(t *testing.T) {
-	r := startShipped(t, bgtest.HappyPath("end-to-end answer"))
+	// Every "<" takes 6 bytes in the request of the worker, which is then above
+	// the limit that the request of the run passed.
+	large := run.DataFile{Path: "large.xml", Content: bytes.Repeat([]byte("<"), requestLimit/5)}
+	r := startShipped(t, bgtest.HappyPath("end-to-end answer"), large)
 	snap := r.waitFor(t, isTerminal)
 	worker := snap.Workers[0]
 	if snap.State != snapshot.RunCompleted || worker.State != snapshot.WorkerCompleted || worker.Result == nil ||
