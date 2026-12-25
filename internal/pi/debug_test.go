@@ -92,18 +92,19 @@ func TestDebugBudgetKeepsRoomForHeartbeatAndTerminalLines(t *testing.T) {
 func TestDebugWorkersShareOneSinkAndBudget(t *testing.T) {
 	var out bytes.Buffer
 	sink := NewDebugSink(&out)
-	var wg sync.WaitGroup
-	for id := 1; id <= 3; id++ {
-		scope := sink.Worker(id)
-		// One line each before the flood, so that all three appear.
+	scopes := []*WorkerScope{sink.Worker(1), sink.Worker(2), sink.Worker(3)}
+	// All three write a line before the first flood starts, because one flood can
+	// use up the budget alone.
+	for _, scope := range scopes {
 		scope.Log(debugModelOutput, "elapsed=0s")
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+	}
+	var wg sync.WaitGroup
+	for _, scope := range scopes {
+		wg.Go(func() {
 			for range debugRegularLineBudget {
 				scope.Log(debugModelOutput, "elapsed=0s")
 			}
-		}()
+		})
 	}
 	wg.Wait()
 
