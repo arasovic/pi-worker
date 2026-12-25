@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
+import { git } from "./git.mjs";
+
 const repository = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const checker = join(repository, "npm", "scripts", "check-hygiene.mjs");
 const ciWorkflow = readFileSync(join(repository, ".github", "workflows", "ci.yml"), "utf8");
@@ -44,11 +46,6 @@ const buildDirectory = joinParts("di", "st");
 const nativeDirectory = joinParts("npm/", "native");
 const reviewName = joinParts("re", "view-notes.md");
 const workLogName = joinParts("work", "-log.md");
-
-function git(root, ...args) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-}
 
 function fixture(t, entries = {}) {
   const root = mkdtempSync(join(tmpdir(), "pi-worker-hygiene-"));

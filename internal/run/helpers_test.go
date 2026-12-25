@@ -12,11 +12,13 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/pi"
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 )
 
-// TestMain isolates git from the host's configuration and fails the run when
-// a test leaves the run marker changed.
+// TestMain isolates git from the host's configuration and repository and fails
+// the run when a test leaves the run marker changed.
 func TestMain(m *testing.M) {
+	gitenv.UnsetRepository()
 	// A home that does not exist, because helper processes run this too and
 	// some run without a usable TMPDIR.
 	os.Setenv("HOME", "/nonexistent")

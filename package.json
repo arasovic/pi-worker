@@ -44,7 +44,7 @@
   "scripts": {
     "postinstall": "node npm/scripts/postinstall.mjs",
     "stage": "node npm/scripts/stage-package.mjs",
-    "test": "node --test --import ./npm/test/prerequisites.mjs npm/test/*.test.mjs",
+    "test": "GIT_INDEX_FILE=/nonexistent/index node --test --import ./npm/test/prerequisites.mjs npm/test/*.test.mjs",
     "check:rules": "node npm/scripts/extract-skills-rules.mjs --check npm/generated/skills-rules.json",
     "check:notices": "go run ./tools/notices --check THIRD_PARTY_NOTICES",
     "check:piversion": "go run ./tools/piversion --check",
@@ -55,7 +55,7 @@
     "check:lint": "go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...",
     "check:deadcode": "found=$(go run golang.org/x/tools/cmd/deadcode@v0.54.0 ./cmd/... ./tools/...) && test -z \"$found\" || { echo \"$found\"; exit 1; }",
     "check:copies": "found=$(go run github.com/mibk/dupl@v1.1.0 -plumbing -t 75 cmd internal tools) && test -z \"$found\" || { echo \"$found\"; exit 1; }",
-    "check:gotest": "go test -race -count=1 ./...",
+    "check:gotest": "GIT_INDEX_FILE=/nonexistent/index go test -race -count=1 ./...",
     "check:livepiprobe": "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...",
     "lint": "npm run check:lint && npm run check:deadcode && npm run check:copies",
     "notices:check": "npm run check:notices",

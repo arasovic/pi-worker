@@ -24,6 +24,13 @@ Run checks appropriate to the changed surface:
   third-party code.
 - `check:hygiene` rule `H012` rejects model selectors (`provider/name-<number>`) in tracked files. Name test models `acme/m-1`, `acme/m-2`, and so on. If it flags something that is not a model, such as a branch name or a path, rephrase it or add its first segment to `SELECTOR_PREFIX_ALLOWLIST` in `npm/scripts/check-hygiene.mjs`; this exempts only two-segment tokens, `<prefix>/<name>`, and a token with more segments under that prefix is still rejected. Routed `acme` fixtures with more than two segments should keep a last segment without a hyphen and a number, like the existing `acme/upstream/model`.
 - `verify` does not cover `go build ./...`, which CI runs, or `git diff --check`, which you run before every commit.
+- git tells a hook, and the command of `git rebase --exec`, which repository to
+  use. It does so with variables such as `GIT_DIR` and `GIT_INDEX_FILE`, and a
+  test that kept them would change your repository. A Go package whose tests start
+  git calls `gitenv.UnsetRepository` in its `TestMain`, and a JavaScript test
+  uses `npm/test/git.mjs`. `npm test` and `check:gotest` set `GIT_INDEX_FILE` to
+  a file that cannot exist, so that `git add` and `git commit` fail in a test
+  that kept it.
 - Install the pinned npm dependencies in the checkout before `npm test` with
   `npm ci --ignore-scripts`; never run the postinstall script locally, it
   installs the skill into this machine's home directories. `npm test` checks

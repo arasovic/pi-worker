@@ -13,6 +13,7 @@ import (
 
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 	"golang.org/x/sys/unix"
 )
 
@@ -32,6 +33,7 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && os.Args[1] == string(roleproc.Supervisor) {
 		os.Exit(runChild(os.Getenv(modeEnv)))
 	}
+	gitenv.UnsetRepository()
 	code := m.Run()
 	bgtest.RemoveBuilds()
 	os.Exit(code)

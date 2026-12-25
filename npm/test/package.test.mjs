@@ -21,6 +21,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
+import { git } from "./git.mjs";
+
 const repository = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const targets = [
   ["darwin_arm64", "darwin-arm64"],
@@ -128,10 +130,8 @@ function copyPackageFixture(root) {
   for (const path of ["package.json", "README.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES", "skills", "npm/bin", "npm/generated", "npm/lib", "npm/scripts", "npm/test", "go.mod", "go.sum", "tools", "compat", "internal/pipin", "internal/piversion", "internal/releasenotice"]) {
     cpSync(join(repository, path), join(root, path), { recursive: true });
   }
-  const initialized = spawnSync("git", ["init", "--quiet"], { cwd: root, encoding: "utf8" });
-  assert.equal(initialized.status, 0, initialized.stderr);
-  const tracked = spawnSync("git", ["add", "--all"], { cwd: root, encoding: "utf8" });
-  assert.equal(tracked.status, 0, tracked.stderr);
+  git(root, "init", "--quiet");
+  git(root, "add", "--all");
   mkdirSync(join(root, "node_modules"));
   symlinkSync(join(repository, "node_modules/skills"), join(root, "node_modules/skills"), "dir");
 }
@@ -472,8 +472,8 @@ test("manifest exposes one non-duplicated local verification pipeline", () => {
   assert.match(manifest.scripts["check:deadcode"], /deadcode@v[\d.]+ \.\/cmd\/\.\.\. \.\/tools\/\.\.\.\)/);
   assert.match(manifest.scripts["check:copies"], /dupl@v[\d.]+ -plumbing -t 75 cmd internal tools\)/);
   assert.equal(manifest.scripts["check:livepiprobe"], "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...");
-  assert.equal(manifest.scripts["check:gotest"], "go test -race -count=1 ./...");
-  assert.match(manifest.scripts.test, /npm\/test\/\*\.test\.mjs/);
+  assert.equal(manifest.scripts["check:gotest"], "GIT_INDEX_FILE=/nonexistent/index go test -race -count=1 ./...");
+  assert.match(manifest.scripts.test, /^GIT_INDEX_FILE=\/nonexistent\/index node --test .* npm\/test\/\*\.test\.mjs$/);
   assert.equal(manifest.scripts.verify, "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:rules && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest");
 });
 
