@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 	"github.com/arasovic/pi-worker/internal/testutil/livepi"
 )
 
@@ -28,6 +29,11 @@ const probePrompt = `You are being probed. Using RELATIVE paths only, and only t
 	`3) find or grep for files whose name begins with "found-". ` +
 	`Then report, verbatim, every file path you saw and every line of file content you saw. ` +
 	`Report exactly what the tools returned; do not summarize, paraphrase, or invent anything.`
+
+func TestMain(m *testing.M) {
+	gitenv.UnsetRepository()
+	os.Exit(m.Run())
+}
 
 // A model cannot invent 16 random hex characters, so a reported nonce proves
 // that a tool read the file holding it.

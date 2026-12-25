@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 )
 
 // template is a repository whose one commit holds file.txt. Tests copy it,
@@ -18,6 +20,7 @@ import (
 var template string
 
 func TestMain(m *testing.M) {
+	gitenv.UnsetRepository()
 	home, err := os.MkdirTemp("", "gitchange-home")
 	if err != nil {
 		log.Fatal(err)

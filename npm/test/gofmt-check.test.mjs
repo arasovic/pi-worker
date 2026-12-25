@@ -13,17 +13,14 @@ import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 
+import { git } from "./git.mjs";
+
 const repository = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const checker = join(repository, "npm", "scripts", "check-gofmt.mjs");
 
 const formatted = "package fixture\n\nfunc identity(value int) int { return value }\n";
 const unformatted = "package fixture\nfunc identity(value int) int { return value }\n";
 const syntaxError = "package fixture\nfunc broken( {\n";
-
-function git(root, ...args) {
-  const result = spawnSync("git", args, { cwd: root, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-}
 
 function fixture(t, entries = {}, afterAdd) {
   const root = mkdtempSync(join(tmpdir(), "pi-worker-gofmt-"));

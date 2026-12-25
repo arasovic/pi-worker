@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 )
 
 // template is a one-commit repository that newRepo copies.
@@ -18,6 +20,7 @@ func TestMain(m *testing.M) {
 }
 
 func runTests(m *testing.M) int {
+	gitenv.UnsetRepository()
 	home, err := os.MkdirTemp("", "worktree-test-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

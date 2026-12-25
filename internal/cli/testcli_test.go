@@ -17,6 +17,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/doctor"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 )
 
 var (
@@ -48,6 +49,7 @@ func TestMain(m *testing.M) {
 }
 
 func runTests(m *testing.M) int {
+	gitenv.UnsetRepository()
 	dir, err := os.MkdirTemp("", "pi-worker-cli-*")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create scratch directory: %v\n", err)

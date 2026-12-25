@@ -12,11 +12,11 @@ import (
 
 func TestRunFailure(t *testing.T) {
 	dir := t.TempDir()
-	if _, err := Run(context.Background(), dir, "init", "-q"); err != nil {
+	if _, err := RunAt(context.Background(), dir, "init", "-q"); err != nil {
 		t.Fatalf("git init: %v", err)
 	}
 	// An unborn branch prints "HEAD" and then fails.
-	out, err := Run(context.Background(), dir, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := RunAt(context.Background(), dir, "rev-parse", "--abbrev-ref", "HEAD")
 	var gitErr *Error
 	if !errors.As(err, &gitErr) {
 		t.Fatalf("err = %v, want *Error", err)
