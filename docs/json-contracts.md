@@ -712,10 +712,11 @@ or the guard failed for a transient reason. The code cannot tell the three
 apart, so the reason names only what is known and claims none of them — it
 does not say which cause it is, because the code does not know. It is
 distinct from `measurement failed`, which covers the other failure
-positions: a guard that passed and a later command that failed, a git
-trust state that was already unsafe when the run started, and a trust
-input that changed while the run was in flight. `cause` says which one it
-was. The trust paragraph
+positions: a guard that passed and a later command that failed, a
+repository that is no longer in its place when the run ends, for example
+because the run removed its `.git`, a git trust state that was already
+unsafe when the run started, and a trust input that changed while the run
+was in flight. `cause` says which one it was. The trust paragraph
 below names each input and why an unsafe or moved one makes the
 manifest unavailable rather than clean.
 

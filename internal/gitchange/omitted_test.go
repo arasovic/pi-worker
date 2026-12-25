@@ -28,13 +28,14 @@ func TestOmissionReasons(t *testing.T) {
 		{name: "outside a work tree", reason: reasonWorkTreeUnconfirmed,
 			before: func(t *testing.T, dir string) { remove(t, dir, ".git") }},
 		{name: "context already done", ctx: ended, reason: reasonContextDone},
-		{name: "unborn head", reason: reasonUnbornHead,
-			before: func(t *testing.T, dir string) {
-				remove(t, dir, ".git")
-				git(t, dir, "init", "-q")
-			}},
 		{name: "workspace removed by the run", reason: reasonMeasurementFail, cause: ": no such file or directory",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".") }},
+		{name: "another work tree set by the run", reason: reasonMeasurementFail, cause: "is no longer the root of a git work tree",
+			work: func(t *testing.T, dir string) {
+				other := filepath.Join(t.TempDir(), "other")
+				git(t, dir, "worktree", "add", other)
+				git(t, dir, "config", "core.worktree", other)
+			}},
 		{name: "first inspection failed", reason: reasonMeasurementFail, before: corruptIndex, cause: "status --porcelain: exit status 128: ",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".git/index") }},
 		{name: "second inspection failed", reason: reasonMeasurementFail, cause: "git ls-files -v -z --: exit status 128: ",
@@ -66,6 +67,45 @@ func TestOmissionReasons(t *testing.T) {
 				t.Errorf("git = %+v, want none", report.Git)
 			}
 		})
+	}
+}
+
+// The state is still compared, also when the run removed the directory it
+// started in.
+func TestFirstCommitOfARepository(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	git(t, dir, "checkout", "-q", "--orphan", "unborn")
+	write(t, dir, "sub/a.txt", "a\n")
+
+	report := measure(t, filepath.Join(dir, "sub"), [][]string{{}}, func() {
+		remove(t, dir, "sub")
+		commitAll(t, dir)
+	})
+
+	wantOmitted(t, report, reasonUnbornHead, "")
+	if report.Git == nil || report.Git.Before.Head != "" || report.Git.After.Head != git(t, dir, "rev-parse", "HEAD") {
+		t.Errorf("git = %+v, want the first commit", report.Git)
+	}
+}
+
+// The repository around the worktree does not list the file of the first task,
+// which must not count as a change that the second task made to it.
+func TestLinkedWorktreeWithoutItsGitFile(t *testing.T) {
+	t.Parallel()
+	repo := newRepo(t)
+	write(t, repo, ".gitignore", "wt\n")
+	commitAll(t, repo)
+	git(t, repo, "worktree", "add", "wt")
+	dir := filepath.Join(repo, "wt")
+
+	report := measure(t, dir, [][]string{{"file.txt"}, {}},
+		func() { write(t, dir, "file.txt", "two\n") },
+		func() { remove(t, dir, ".git") })
+
+	wantOmitted(t, report, reasonMeasurementFail, "is no longer the root of a git work tree")
+	if report.Git != nil {
+		t.Errorf("git = %+v, want none", report.Git)
 	}
 }
 
@@ -115,6 +155,7 @@ func TestAFailedGitCommandOmitsTheManifest(t *testing.T) {
 		{"stamp at capture", "diff --raw --no-renames", 1, "2"},
 		{"stamp after a task", "diff --raw --no-renames", 2, "2"},
 		{"stamp at the end", "diff --raw --no-renames", 4, "2"},
+		{"root at the end", "--is-inside-work-tree --show-prefix", 5, "2"},
 		{"listing at the end", "diff --raw --numstat", 1, "2"},
 		{"new file at the end", "diff --numstat --no-index", 1, "1"},
 	} {

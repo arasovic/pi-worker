@@ -25,7 +25,7 @@ func TestCheckWritesDeclaredForms(t *testing.T) {
 		{"src/a", "src/ab.go", false},
 		{"nested/a.go", "nested", false},
 	} {
-		check := checkWrites(&Changes{allPaths: []string{test.changed}}, [][]string{{test.declared}}, "", nil)
+		check := checkWrites(&Changes{allPaths: []string{test.changed}}, []string{test.declared}, nil)
 		if covered := check.UndeclaredCount == 0; covered != test.covered {
 			t.Errorf("declared %q, changed %q: covered = %v, want %v", test.declared, test.changed, covered, test.covered)
 		}
@@ -56,7 +56,7 @@ func TestCheckWritesResult(t *testing.T) {
 		{name: "strays without a manifest", changes: &Changes{Omitted: "why"}, strays: []string{"z", "y", "y"},
 			want: &WriteCheck{Undeclared: []string{"y", "z"}, UndeclaredCount: 2}},
 	} {
-		got := checkWrites(test.changes, [][]string{{"a"}}, "", test.strays)
+		got := checkWrites(test.changes, []string{"a"}, test.strays)
 		if !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s: check = %+v, want %+v", test.name, got, test.want)
 		}
@@ -109,10 +109,10 @@ func TestSettledTasks(t *testing.T) {
 			claims: [][]string{{"file.txt"}, {}},
 			tasks:  []work{writes("file.txt", "edited\n"), writes("file.txt", "one\n")},
 			want:   []string{"file.txt"}},
-		{name: "from a subdirectory", workspace: "sub",
+		{name: "removing the directory the run started in", workspace: "sub",
 			claims: [][]string{{"file.txt"}, {}},
-			tasks:  []work{writes("sub/file.txt", "edited\n"), writes("sub/file.txt", "tampered\n")},
-			want:   []string{"sub/file.txt"}},
+			tasks:  []work{writes("sub/file.txt", "edited\n"), func(t *testing.T, dir string) { remove(t, dir, "sub") }},
+			want:   []string{"sub/.keep", "sub/file.txt"}},
 		// The second task declared the file and was never started.
 		{name: "a claim of a task that never ran",
 			claims: [][]string{{}, {"file.txt"}},

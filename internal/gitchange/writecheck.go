@@ -27,12 +27,11 @@ func SkippedManifestUnavailable() *WriteCheck {
 }
 
 // checkWrites compares the changed paths with what all tasks declared
-// together. The declared paths are relative to workspace. strays are paths
-// already known to be undeclared, reported even without a manifest.
-func checkWrites(changes *Changes, claims [][]string, workspace string, strays []string) *WriteCheck {
+// together. strays are paths already known to be undeclared, reported even
+// without a manifest.
+func checkWrites(changes *Changes, declared, strays []string) *WriteCheck {
 	var undeclared []string
 	if changes.Omitted == "" {
-		declared := reanchor(changes.root, workspace, slices.Concat(claims...))
 		for _, path := range changes.allPaths {
 			if !pathDeclared(declared, path) {
 				undeclared = append(undeclared, path)
@@ -55,37 +54,6 @@ func writeCheckFromPaths(paths []string) *WriteCheck {
 		check.Undeclared = paths
 	}
 	return check
-}
-
-// reanchor rewrites workspace-relative paths as repository-root-relative
-// ones, which is how git names files. A path it cannot rewrite is kept.
-func reanchor(root, workspace string, paths []string) []string {
-	anchored := make([]string, len(paths))
-	for i, path := range paths {
-		anchored[i] = reanchorWritePath(root, workspace, path)
-	}
-	return anchored
-}
-
-func reanchorWritePath(root, workspace, path string) string {
-	if root == "" || workspace == "" {
-		return path
-	}
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return path
-	}
-	if workspace, err = filepath.Abs(workspace); err != nil {
-		return path
-	}
-	if workspace, err = filepath.EvalSymlinks(workspace); err != nil {
-		return path
-	}
-	anchored, err := filepath.Rel(root, filepath.Join(workspace, filepath.Clean(path)))
-	if err != nil {
-		return path
-	}
-	return filepath.Clean(anchored)
 }
 
 // pathDeclared reports whether a declared path is changed or contains it:
