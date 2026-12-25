@@ -257,7 +257,7 @@ func measureNoFinalNewline(root string, f *FileChange) {
 	if f.Binary {
 		return
 	}
-	info, err := os.Lstat(filepath.Join(root, f.Path))
+	info, err := lstat(root, f.Path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return
 	}

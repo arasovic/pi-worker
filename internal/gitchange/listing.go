@@ -128,16 +128,25 @@ func repoRoot(ctx context.Context, dir string) (string, error) {
 }
 
 // measureUntracked counts the lines of an untracked file the way git does, by
-// comparing it with /dev/null.
+// comparing it with /dev/null. That command follows a link to a directory or to
+// a named pipe, so a link is counted here. Its content is its target.
 func measureUntracked(ctx context.Context, root, path string) (FileChange, error) {
 	info, err := lstat(root, path)
 	if err != nil {
 		return FileChange{}, err
 	}
-	if info.IsDir() {
+	switch {
+	case info.IsDir():
 		return FileChange{Path: path, Status: statusAdded, Directory: true}, nil
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := readLink(root, path)
+		return FileChange{Path: path, Status: statusAdded, Added: len(slices.Collect(strings.Lines(target)))}, err
 	}
-	out, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-index", "-z", "--", "/dev/null", path)
+	operand := path
+	if path == "-" {
+		operand = "./-" // a plain dash is the standard input
+	}
+	out, err := gitexec.Run(ctx, root, "diff", "--numstat", "--no-index", "-z", "--", "/dev/null", operand)
 	// Without a record, exit 1 is no answer. git could not read the path.
 	if err != nil && (out == "" || !exitedOne(err)) {
 		return FileChange{}, err
@@ -146,9 +155,9 @@ func measureUntracked(ctx context.Context, root, path string) (FileChange, error
 	if err != nil {
 		return FileChange{}, fmt.Errorf("git diff --no-index %s: %w", path, err)
 	}
-	if f.Path != path {
+	if f.Path != operand {
 		return FileChange{}, fmt.Errorf("git diff --no-index %s: record names %q", path, f.Path)
 	}
-	f.Status = statusAdded
+	f.Path, f.Status = path, statusAdded
 	return f, nil
 }

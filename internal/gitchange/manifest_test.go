@@ -18,6 +18,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 	write(t, dir, "logo.bin", "\x89PNG\x00")
 	write(t, dir, "icon.bin", "\x89PNG\x00")
 	write(t, dir, "unstaged.txt", "kept\n")
+	write(t, dir, "pkg/moved/deep/b.txt", "kept")
 	commitAll(t, dir)
 	start := git(t, dir, "rev-parse", "HEAD")
 
@@ -38,12 +39,17 @@ func TestManifestOfACleanStart(t *testing.T) {
 		write(t, dir, "cr.txt", "ends\r")
 		write(t, dir, "spaced file.txt", "a\n")
 		write(t, dir, "café_naïve.txt", "ü\n")
-		symlink(t, dir, "link.txt", "target")
+		write(t, dir, "-", "alpha\nbeta\n")
+		symlink(t, dir, "link.txt", "two\nlines")
+		git(t, dir, "mv", "pkg/moved", "real")
+		symlink(t, dir, "pkg/moved", "../real")
 	})
 
 	wantFiles(t, report.Changes,
 		"added committed.txt +3 -0",
+		"added - +2 -0",
 		"modified file.txt +2 -0",
+		"added link.txt +2 -0", // a symlink's missing newline is not reported
 		"added new.txt +2 -0",
 		"modified open.txt +1 -1 noFinalNewline",
 		"modified unstaged.txt +1 -1", // deleted from the index and untracked
@@ -52,7 +58,9 @@ func TestManifestOfACleanStart(t *testing.T) {
 		"added folder +1 -0",
 		"deleted folder/a.txt +0 -1",
 		"deleted gone.txt +0 -1",
-		"added link.txt +1 -0", // a symlink's missing newline is not reported
+		"added pkg/moved +1 -0",
+		"deleted pkg/moved/deep/b.txt +0 -1", // for git nothing is behind a symlink
+		"added real/deep/b.txt +1 -0 noFinalNewline",
 		"added spaced file.txt +1 -0",
 		"added blob.bin +0 -0 binary",
 		"added empty.txt +0 -0",
@@ -234,6 +242,13 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 				write(t, dir, "replaced", "tracked\n")
 			},
 			want: []string{"modified replaced +0 -0 dirtyBefore", "deleted replaced/child.txt +0 -0 dirtyBefore"}},
+		{name: "it moves and leaves a symlink",
+			work: func(t *testing.T, dir string) {
+				write(t, dir, "real/child.txt", "before\n")
+				remove(t, dir, "replaced")
+				symlink(t, dir, "replaced", "real")
+			},
+			want: []string{"modified replaced +1 -1 dirtyBefore", "added real/child.txt +1 -0", "deleted replaced/child.txt +0 -0 dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
