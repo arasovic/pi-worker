@@ -96,6 +96,12 @@ func TestNestedRepositoryInTheIndex(t *testing.T) {
 			}},
 		{name: "added before the run and removed by it", before: add, work: drop,
 			want: []string{"deleted nested +0 -0 dir dirtyBefore"}},
+		{name: "a submodule with a new commit and a changed file", before: submodule,
+			work: func(t *testing.T, dir string) {
+				write(t, dir, "nested/file.txt", "two\n")
+				git(t, filepath.Join(dir, "nested"), "commit", "-q", "-a", "-m", "in the submodule")
+				write(t, dir, "nested/file.txt", "three\n")
+			}},
 		{name: "a submodule deleted", before: submodule, work: drop, want: []string{"deleted nested +0 -0 dir"}},
 		{name: "a submodule replaced by a file", before: submodule, want: []string{"modified nested +1 -1"},
 			work: func(t *testing.T, dir string) {
@@ -145,9 +151,7 @@ func TestRejectCollapsedNestedRepositories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink("/nonexistent", filepath.Join(root, "dangling/.git")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, root, "dangling/.git", "/nonexistent")
 	for listed, rejected := range map[string]bool{
 		"plain":        false, // no trailing slash, so not a directory entry
 		"ordinary/":    false,

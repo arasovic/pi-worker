@@ -38,9 +38,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 		write(t, dir, "cr.txt", "ends\r")
 		write(t, dir, "spaced file.txt", "a\n")
 		write(t, dir, "café_naïve.txt", "ü\n")
-		if err := os.Symlink("target", filepath.Join(dir, "link.txt")); err != nil {
-			t.Fatal(err)
-		}
+		symlink(t, dir, "link.txt", "target")
 	})
 
 	wantFiles(t, report.Changes,
@@ -66,65 +64,85 @@ func TestManifestOfACleanStart(t *testing.T) {
 	}
 }
 
+// Each path differs from the commit before the run, and the manifest lists the
+// ones that the run changed. The strays are untracked, and the commit has every
+// other path with the content "one".
 func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
-	for _, path := range []string{"untouched", "more", "reverted", "restored", "samesize", "mode", "gone", "back", "a", "unstaged"} {
-		write(t, dir, path+".txt", "one\n")
-	}
-	copyRepo(t, filepath.Join(dir, "sub"))
-	git(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+git(t, dir, "rev-parse", "HEAD")+",sub")
-	git(t, dir, "add", "--", "*.txt")
-	git(t, dir, "commit", "-q", "-m", "files and a submodule")
-
-	write(t, dir, "untouched.txt", "dirty\n")
-	write(t, dir, "stray.txt", "untracked\n")
-	write(t, dir, "more.txt", "alpha\n")
-	write(t, dir, "reverted.txt", "two\nthree\n")
-	write(t, dir, "restored.txt", "dirty\n")
-	write(t, dir, "stray-restored.txt", "dirty\n")
-	write(t, dir, "samesize.txt", "dirty\n")
-	write(t, dir, "stray-samesize.txt", "dirty\n")
-	write(t, dir, "mode.txt", "two\n")
-	remove(t, dir, "gone.txt")
-	remove(t, dir, "back.txt")
-	write(t, dir, "stray-gone.txt", "untracked\n")
-	git(t, dir, "mv", "a.txt", "b.txt")
-	write(t, dir, "unstaged.txt", "dirty\n")
-	git(t, dir, "rm", "-q", "--cached", "unstaged.txt")
-
-	report := measure(t, dir, [][]string{{"declared.txt"}}, func() {
-		write(t, dir, "sub/file.txt", "dirty\n")
-		git(t, filepath.Join(dir, "sub"), "commit", "-q", "-a", "-m", "in the submodule")
-		write(t, dir, "more.txt", "alpha\nbeta\n")
-		write(t, dir, "reverted.txt", "one\n")
-		rewrite(t, dir, "restored.txt", "dirty\n")
-		rewrite(t, dir, "stray-restored.txt", "dirty\n")
-		rewrite(t, dir, "samesize.txt", "clean\n") // only the content hash can tell
-		rewrite(t, dir, "stray-samesize.txt", "clean\n")
-		if err := os.Chmod(filepath.Join(dir, "mode.txt"), 0o755); err != nil {
-			t.Fatal(err)
+	type step = func(path string)
+	leave := func(string) {}
+	drop := func(path string) { remove(t, dir, path) }
+	file := func(content string, mode os.FileMode) step {
+		return func(path string) {
+			remove(t, dir, path)
+			write(t, dir, path, content)
+			chmod(t, dir, path, mode)
 		}
-		write(t, dir, "back.txt", "one\n")
-		remove(t, dir, "stray-gone.txt")
-		write(t, dir, "a.txt", "one\n")
-		write(t, dir, "unstaged.txt", "one\n")
-		git(t, dir, "add", "a.txt", "unstaged.txt")
+	}
+	sameTime := func(content string) step { return func(path string) { rewrite(t, dir, path, content) } }
+	link := func(target string) step {
+		return func(path string) {
+			remove(t, dir, path)
+			symlink(t, dir, path, target)
+		}
+	}
+	rename := func(path string) { git(t, dir, "mv", path, "new-name.txt") }
+	unstage := func(path string) {
+		write(t, dir, path, "dirty\n")
+		git(t, dir, "rm", "-q", "--cached", path)
+	}
+	addOne := func(path string) {
+		write(t, dir, path, "one\n")
+		git(t, dir, "add", path)
+	}
+	rows := []struct {
+		path        string
+		before, run step
+		want        string
+	}{
+		{"untouched.txt", file("dirty\n", 0o644), leave, ""},
+		{"stray.txt", file("dirty\n", 0o644), leave, ""},
+		{"gone.txt", drop, leave, ""},
+		{"restored.txt", file("dirty\n", 0o644), sameTime("dirty\n"), ""},
+
+		// The manifest has these, in this order.
+		{"more.txt", file("alpha\n", 0o644), file("alpha\nbeta\n", 0o644), "modified more.txt +2 -1 dirtyBefore"},
+		{"mode.txt", file("dirty\n", 0o644), file("dirty\n", 0o755), "modified mode.txt +1 -1 dirtyBefore"},
+		{"samesize.txt", file("dirty\n", 0o644), sameTime("clean\n"), "modified samesize.txt +1 -1 dirtyBefore"},
+		{"stray-link", link("old"), link("new"), "added stray-link +1 -0 dirtyBefore"},
+		{"stray-link-text", link("old"), file("old", 0o755), "added stray-link-text +1 -0 dirtyBefore noFinalNewline"},
+		{"stray-samesize.txt", file("dirty\n", 0o644), sameTime("clean\n"), "added stray-samesize.txt +1 -0 dirtyBefore"},
+		{"back.txt", drop, file("one\n", 0o644), "modified back.txt +0 -0 dirtyBefore"},
+		{"renamed.txt", rename, addOne, "modified renamed.txt +0 -0 dirtyBefore"},
+		{"reverted.txt", file("two\nthree\n", 0o644), file("one\n", 0o644), "modified reverted.txt +0 -0 dirtyBefore"},
+		{"stray-gone.txt", file("dirty\n", 0o644), drop, "deleted stray-gone.txt +0 -0 dirtyBefore"},
+		{"unstaged.txt", unstage, addOne, "modified unstaged.txt +0 -0 dirtyBefore"},
+	}
+	for _, row := range rows {
+		if !strings.HasPrefix(row.path, "stray") {
+			write(t, dir, row.path, "one\n")
+		}
+	}
+	commitAll(t, dir)
+	var want, undeclared []string
+	for _, row := range rows {
+		row.before(row.path)
+		if row.want != "" {
+			want = append(want, row.want)
+			undeclared = append(undeclared, row.path)
+		}
+	}
+	slices.Sort(undeclared)
+
+	report := measure(t, dir, [][]string{{}}, func() {
+		for _, row := range rows {
+			row.run(row.path)
+		}
 	})
 
-	wantFiles(t, report.Changes,
-		"modified more.txt +2 -1 dirtyBefore",
-		"modified mode.txt +1 -1 dirtyBefore",
-		"modified samesize.txt +1 -1 dirtyBefore",
-		"added stray-samesize.txt +1 -0 dirtyBefore",
-		"modified a.txt +0 -0 dirtyBefore",
-		"modified back.txt +0 -0 dirtyBefore",
-		"modified reverted.txt +0 -0 dirtyBefore",
-		"deleted stray-gone.txt +0 -0 dirtyBefore",
-		"modified unstaged.txt +0 -0 dirtyBefore",
-	)
-	wantUndeclared(t, report,
-		"a.txt", "back.txt", "mode.txt", "more.txt", "reverted.txt", "samesize.txt", "stray-gone.txt", "stray-samesize.txt", "unstaged.txt")
+	wantFiles(t, report.Changes, want...)
+	wantUndeclared(t, report, undeclared...)
 	if report.Git != nil {
 		t.Errorf("git = %+v, want nil when only the files moved", report.Git)
 	}

@@ -77,9 +77,7 @@ func useFakeGit(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	if err := os.Symlink(script, filepath.Join(bin, "git")); err != nil {
-		t.Fatal(err)
-	}
+	symlink(t, bin, "git", script)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+path)
 }
 

@@ -116,6 +116,20 @@ func rewrite(t testing.TB, dir, path, content string) {
 	}
 }
 
+func symlink(t testing.TB, dir, path, target string) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(dir, path)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func chmod(t testing.TB, dir, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(filepath.Join(dir, path), mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func remove(t testing.TB, dir, path string) {
 	t.Helper()
 	if err := os.RemoveAll(filepath.Join(dir, path)); err != nil {
