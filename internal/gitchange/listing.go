@@ -127,6 +127,17 @@ func repoRoot(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// requireRoot fails when root is no longer the root of a work tree, which has an
+// empty prefix. git would answer for other files, such as those of a repository
+// around root.
+func requireRoot(ctx context.Context, root string) error {
+	out, err := gitexec.Run(ctx, root, "rev-parse", "--is-inside-work-tree", "--show-prefix")
+	if err == nil && out != "true\n\n" {
+		err = fmt.Errorf("%q is no longer the root of a git work tree", root)
+	}
+	return err
+}
+
 // measureUntracked counts the lines of an untracked file the way git does, by
 // comparing it with /dev/null. That command follows a link to a directory or to
 // a named pipe, so a link is counted here. Its content is its target.

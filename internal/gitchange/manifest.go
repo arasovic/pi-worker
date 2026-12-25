@@ -20,10 +20,9 @@ type Changes struct {
 	Files      []FileChange `json:"files,omitempty"` // at most maxChangeFiles
 	TotalFiles int          `json:"totalFiles"`
 	Truncated  bool         `json:"truncated,omitempty"`
-	// allPaths is every changed path, past the cap too, relative to root. The
-	// write check works on it.
+	// allPaths is every changed path, past the cap too. The write check works on
+	// it.
 	allPaths []string
-	root     string
 }
 
 // FileChange is one changed path.
@@ -68,9 +67,8 @@ func OmittedMeasurementFailed(err error) *Changes {
 
 // measureChanges measures from the repository root, so the paths are the same
 // whichever directory of the repository the run started in.
-func measureChanges(ctx context.Context, dir, base string, dirty map[string]fileStamp, trust *trustInputs) (*Changes, error) {
-	root, err := repoRoot(ctx, dir)
-	if err != nil {
+func measureChanges(ctx context.Context, root, base string, dirty map[string]fileStamp, trust *trustInputs) (*Changes, error) {
+	if err := requireRoot(ctx, root); err != nil {
 		return nil, err
 	}
 	if err := trust.check(ctx, root); err != nil {
@@ -239,7 +237,7 @@ func (m *manifest) changes() *Changes {
 	slices.SortFunc(m.files, func(a, b FileChange) int {
 		return cmp.Or(cmp.Compare(b.Added+b.Deleted, a.Added+a.Deleted), cmp.Compare(a.Path, b.Path))
 	})
-	changes := &Changes{Files: m.files, TotalFiles: len(all), allPaths: all, root: m.root}
+	changes := &Changes{Files: m.files, TotalFiles: len(all), allPaths: all}
 	if len(all) > maxChangeFiles {
 		changes.Files = changes.Files[:maxChangeFiles]
 		changes.Truncated = true

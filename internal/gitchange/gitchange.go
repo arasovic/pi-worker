@@ -26,7 +26,6 @@ const stateBudget = 5 * time.Second
 // Baseline is the workspace as it was before the run, plus what each task left
 // behind while other tasks could still be working.
 type Baseline struct {
-	dir   string
 	limit time.Duration // for each pass, see limited
 	tasks []taskClaim   // in task order, nil when the run declared no writes
 
@@ -34,15 +33,14 @@ type Baseline struct {
 	err         error  // why the capture could not finish
 	startedDone bool   // the run's context was already done at capture
 
-	root      string // repository root, empty on an unborn HEAD
-	workspace string // dir in git's own letter case
-	trust     *trustInputs
-	dirty     map[string]fileStamp // paths already dirty before the run
+	root  string // repository root, empty when no work tree was confirmed
+	trust *trustInputs
+	dirty map[string]fileStamp // paths already dirty before the run
 }
 
 // taskClaim is what one task declared it writes and what it left there.
 type taskClaim struct {
-	paths   []string
+	paths   []string             // relative to the repository root
 	settled map[string]fileStamp // set by Settle, see watching
 	err     error                // why Settle has no stamps
 }
@@ -55,27 +53,24 @@ type Report struct {
 }
 
 // Capture records dir before any worker starts. claims holds the declared
-// write paths of each task in task order, and is nil when the run declared
-// none.
+// write paths of each task in task order, relative to dir, and is nil when the
+// run declared none.
 func Capture(ctx context.Context, dir string, claims [][]string) *Baseline {
 	return capture(ctx, dir, claims, budget)
 }
 
 func capture(ctx context.Context, dir string, claims [][]string, limit time.Duration) *Baseline {
-	b := &Baseline{dir: dir, limit: limit, workspace: dir}
+	b := &Baseline{limit: limit}
 	if claims != nil {
 		b.tasks = make([]taskClaim, len(claims))
-		for i, paths := range claims {
-			b.tasks[i].paths = paths
-		}
 	}
 	limited, cancel := b.limited(ctx)
 	defer cancel()
 	b.before, b.err = Inspect(limited, dir)
 	// Read now. Later, a context that died during the run looks the same.
 	b.startedDone = ctx.Err() != nil
-	if b.err == nil && b.before != nil && b.before.Head != "" {
-		b.err = b.captureFiles(limited)
+	if b.err == nil && b.before != nil {
+		b.err = b.captureFiles(limited, dir, claims)
 	}
 	return b
 }
@@ -87,23 +82,31 @@ func (b *Baseline) limited(ctx context.Context) (context.Context, context.Cancel
 }
 
 // captureFiles records what the manifest pass needs and a worker could change.
-func (b *Baseline) captureFiles(ctx context.Context) error {
-	root, err := repoRoot(ctx, b.dir)
+// Even dir can be gone after the run, so nothing later depends on it.
+func (b *Baseline) captureFiles(ctx context.Context, dir string, claims [][]string) error {
+	root, err := repoRoot(ctx, dir)
 	if err != nil {
 		return err
 	}
 	b.root = root
-	prefix, err := gitexec.Run(ctx, b.dir, "rev-parse", "--show-prefix")
+	prefix, err := gitexec.Run(ctx, dir, "rev-parse", "--show-prefix")
 	if err != nil {
 		return err
 	}
-	// Declared paths must be spelled like git's paths, even when dir differs
-	// from them in letter case only.
-	b.workspace = filepath.Join(root, strings.TrimSuffix(prefix, "\n"))
+	// This is git's own spelling, and dir can differ from it in letter case.
+	prefix = strings.TrimSuffix(prefix, "\n")
+	for i, paths := range claims {
+		for _, path := range paths {
+			b.tasks[i].paths = append(b.tasks[i].paths, filepath.Join(prefix, path))
+		}
+	}
+	if b.before.Head == "" {
+		return nil // no commit to compare with
+	}
 	if b.trust, err = snapshotTrust(ctx, root); err != nil {
 		return err
 	}
-	b.dirty, err = snapshotDirtyStamps(ctx, b.dir, b.before.Head)
+	b.dirty, err = snapshotDirtyStamps(ctx, root, b.before.Head)
 	return err
 }
 
@@ -154,10 +157,9 @@ func (b *Baseline) strays() (paths []string, err error) {
 
 // claimedBy keeps the stamps of the paths that task declared it writes.
 func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]fileStamp {
-	declared := reanchor(b.root, b.workspace, b.tasks[task].paths)
 	claimed := make(map[string]fileStamp, len(stamps))
 	for path, stamp := range stamps {
-		if pathDeclared(declared, path) {
+		if pathDeclared(b.tasks[task].paths, path) {
 			claimed[path] = stamp
 		}
 	}
@@ -169,7 +171,10 @@ func (b *Baseline) claimedBy(task int, stamps map[string]fileStamp) map[string]f
 func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 	ctx, cancel := b.limited(context.Background())
 	defer cancel()
-	return snapshotDirtyStamps(ctx, b.dir, b.before.Head)
+	if err := requireRoot(ctx, b.root); err != nil {
+		return nil, err
+	}
+	return snapshotDirtyStamps(ctx, b.root, b.before.Head)
 }
 
 // Report measures the workspace as it is now. Call it after the last task
@@ -184,23 +189,26 @@ func (b *Baseline) Report() Report {
 		report.Changes = b.changes()
 	}
 	if b.tasks != nil {
-		claims := make([][]string, len(b.tasks))
-		for i, task := range b.tasks {
-			claims[i] = task.paths
+		var declared []string
+		for _, task := range b.tasks {
+			declared = append(declared, task.paths...)
 		}
-		report.Writes = checkWrites(report.Changes, claims, b.workspace, strays)
+		report.Writes = checkWrites(report.Changes, declared, strays)
 	}
 	return report
 }
 
 // stateChange is best effort. A failed second inspection reports nothing.
 func (b *Baseline) stateChange() *StateChange {
-	if b.before == nil {
+	if b.root == "" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), stateBudget)
 	defer cancel()
-	after, err := Inspect(ctx, b.dir)
+	if requireRoot(ctx, b.root) != nil {
+		return nil
+	}
+	after, err := Inspect(ctx, b.root)
 	if err != nil || after == nil {
 		return nil
 	}
@@ -221,7 +229,7 @@ func (b *Baseline) changes() *Changes {
 	}
 	ctx, cancel := b.limited(context.Background())
 	defer cancel()
-	changes, err := measureChanges(ctx, b.dir, b.before.Head, b.dirty, b.trust)
+	changes, err := measureChanges(ctx, b.root, b.before.Head, b.dirty, b.trust)
 	if err != nil {
 		return OmittedMeasurementFailed(err)
 	}

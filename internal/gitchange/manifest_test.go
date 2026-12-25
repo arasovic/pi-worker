@@ -172,28 +172,65 @@ func TestUntrackedOnlyStartIsRecorded(t *testing.T) {
 	wantUndeclared(t, report)
 }
 
+// Paths are relative to the root. Declarations are relative to the directory the
+// run started in, also when that directory is gone or leads somewhere else.
 func TestRunFromASubdirectory(t *testing.T) {
 	t.Parallel()
-	repo := newRepo(t)
-	write(t, repo, "sub/inside.txt", "one\n")
-	commitAll(t, repo)
-	write(t, repo, "file.txt", "dirty\n")
+	for _, test := range []struct {
+		name       string
+		work       func(t *testing.T, repo string)
+		files      []string
+		undeclared []string
+	}{
+		{name: "it stays",
+			work: func(t *testing.T, repo string) {
+				write(t, repo, "file.txt", "one\ntwo\n")
+				write(t, repo, "outside.txt", "new")
+				write(t, repo, "sub/file.txt", "new\n")
+				write(t, repo, "sub/inside.txt", "one\ntwo\n")
+			},
+			files: []string{
+				"modified file.txt +1 -0 dirtyBefore",
+				"added outside.txt +1 -0 noFinalNewline",
+				"added sub/file.txt +1 -0",
+				"modified sub/inside.txt +1 -0",
+			},
+			undeclared: []string{"file.txt", "outside.txt"}},
+		{name: "the run renames it and commits",
+			work: func(t *testing.T, repo string) {
+				git(t, repo, "mv", "sub", "renamed")
+				commitAll(t, repo)
+			},
+			files:      []string{"added renamed/inside.txt +1 -0", "deleted sub/inside.txt +0 -1"},
+			undeclared: []string{"renamed/inside.txt"}},
+		{name: "the run links it to another checkout",
+			work: func(t *testing.T, repo string) {
+				checkout := filepath.Join(t.TempDir(), "checkout")
+				git(t, repo, "worktree", "add", checkout)
+				remove(t, repo, "sub")
+				symlink(t, repo, "sub", filepath.Join(checkout, "sub"))
+			},
+			files:      []string{"added sub +1 -0", "deleted sub/inside.txt +0 -1"},
+			undeclared: []string{"sub"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			repo := newRepo(t)
+			write(t, repo, "sub/inside.txt", "one\n")
+			commitAll(t, repo)
+			write(t, repo, "file.txt", "dirty\n")
+			start := git(t, repo, "rev-parse", "HEAD")
 
-	report := measure(t, filepath.Join(repo, "sub"), [][]string{{"file.txt", "inside.txt"}}, func() {
-		write(t, repo, "file.txt", "one\ntwo\n")
-		write(t, repo, "outside.txt", "new")
-		write(t, repo, "sub/file.txt", "new\n")
-		write(t, repo, "sub/inside.txt", "one\ntwo\n")
-	})
+			report := measure(t, filepath.Join(repo, "sub"), [][]string{{"file.txt", "inside.txt"}},
+				func() { test.work(t, repo) })
 
-	// Paths are root-relative. Declarations are relative to the subdirectory.
-	wantFiles(t, report.Changes,
-		"modified file.txt +1 -0 dirtyBefore",
-		"added outside.txt +1 -0 noFinalNewline",
-		"added sub/file.txt +1 -0",
-		"modified sub/inside.txt +1 -0",
-	)
-	wantUndeclared(t, report, "file.txt", "outside.txt")
+			wantFiles(t, report.Changes, test.files...)
+			wantUndeclared(t, report, test.undeclared...)
+			if committed := git(t, repo, "rev-parse", "HEAD") != start; (report.Git != nil) != committed {
+				t.Errorf("git = %+v, want a change: %v", report.Git, committed)
+			}
+		})
+	}
 }
 
 func TestWorkspaceSpelledInAnotherCase(t *testing.T) {

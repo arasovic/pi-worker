@@ -14,7 +14,7 @@ func TestResultDocument(t *testing.T) {
 		value any
 		want  string
 	}{
-		{"nothing changed", &Changes{Files: []FileChange{}, root: "/r"}, `{"totalFiles":0}`},
+		{"nothing changed", &Changes{Files: []FileChange{}}, `{"totalFiles":0}`},
 		{"not measured", &Changes{Omitted: reasonUnbornHead}, `{"omitted":"unborn head","totalFiles":0}`},
 		{"measurement failed", OmittedMeasurementFailed(errors.New("why")), `{"omitted":"measurement failed","cause":"why","totalFiles":0}`},
 		{"every field", &Changes{
