@@ -121,8 +121,10 @@ func TestRunReportsAnUnreadableRunAsAFailure(t *testing.T) {
 	r, manager, supervisorPID, piPID := inFlightWorker(t)
 	runID := r.runID(t)
 	t.Cleanup(func() { killRunProcesses(t, supervisorPID, piPID) })
-	if err := os.RemoveAll(filepath.Dir(manager.DebugLogPath(runID))); err != nil {
-		t.Fatalf("remove stored state: %v", err)
+	// The processes of the run still write into the directory. A deletion fails
+	// when a new file appears in it, and a rename does not.
+	if err := os.Rename(filepath.Dir(manager.DebugLogPath(runID)), filepath.Join(t.TempDir(), "gone")); err != nil {
+		t.Fatalf("move stored state away: %v", err)
 	}
 
 	code, stdout, stderr := r.finish(t, 10*time.Second)

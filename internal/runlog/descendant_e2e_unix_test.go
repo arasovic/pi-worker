@@ -73,8 +73,9 @@ func TestSurvivorsFindsADetachedDescendantOfAKilledWorker(t *testing.T) {
 	machine := newScriptedMachine()
 	machine.sweepEvery = 10 * time.Millisecond
 	dir := t.TempDir()
-	runDir := writeRunDir(t, dir, RunID(time.Now()), nil)
-	recorder, err := machine.start(runDir, filepath.Base(runDir), time.Now(), "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
+	startedAt := time.Now()
+	runDir := writeRunDir(t, dir, RunID(startedAt), nil)
+	recorder, err := machine.startIn(runDir, startedAt, "/workspace", []run.Task{{Prompt: "p", Model: "acme/m-1"}})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
