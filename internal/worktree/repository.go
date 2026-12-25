@@ -19,9 +19,11 @@ func newRepository() repository {
 	return repository{git: runGit}
 }
 
-// runGit runs one git command in dir and returns its trimmed stdout.
+// runGit runs one git command in dir and returns its trimmed stdout. dir alone
+// says which repository is meant. git sets variables for a hook or an alias that
+// name the checkout and the index it works on, and those must not change.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := gitexec.Run(ctx, dir, args...)
+	out, err := gitexec.RunAt(ctx, dir, args...)
 	if err != nil {
 		return "", err
 	}

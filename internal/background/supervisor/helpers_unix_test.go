@@ -165,7 +165,7 @@ type spawned struct {
 	ready chan struct{}
 }
 
-// recordStart is startProcess that remembers its child.
+// recordStart starts a real child and remembers it.
 func recordStart(t *testing.T) (*spawned, startFunc) {
 	s := &spawned{ready: make(chan struct{})}
 	t.Cleanup(func() {
@@ -174,7 +174,7 @@ func recordStart(t *testing.T) (*spawned, startFunc) {
 		}
 	})
 	return s, func(executable string, r roleproc.Role) (child, error) {
-		p, err := roleproc.Start(executable, r)
+		p, err := roleproc.Start(executable, r, nil)
 		if err != nil {
 			return nil, err
 		}

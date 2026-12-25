@@ -10,6 +10,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/background/supervisor"
+	"github.com/arasovic/pi-worker/internal/gitexec"
 	"github.com/arasovic/pi-worker/internal/run"
 	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
@@ -42,7 +43,10 @@ type StartOptions struct {
 	RoleExecutable string
 	// QueueWait bounds the wait for acceptance. Zero or less means the default.
 	QueueWait time.Duration
-	Debug     bool
+	// Detached says that the caller does not wait for the run, which can then
+	// outlive the command that started it.
+	Detached bool
+	Debug    bool
 	// NoTranscript keeps no Pi session transcript in the run's directory.
 	NoTranscript bool
 }
@@ -92,7 +96,7 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (StartedRun, err
 	}
 	handoffCtx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	accepted, err := m.handoff(handoffCtx, executable, req)
+	accepted, err := m.handoff(handoffCtx, executable, opts.environment(os.Environ()), req)
 	// Acceptance decides, whatever error comes with it: the run and its
 	// worktree now belong to the supervisor.
 	if accepted != nil {
@@ -126,6 +130,21 @@ func (opts StartOptions) validate() error {
 		return fmt.Errorf("start: invalid worktree name %q: use 1 to 64 characters of lowercase letters, digits and hyphens, starting and ending with a letter or digit", opts.WorktreeName)
 	}
 	return nil
+}
+
+// environment returns the part of env that the run gets. git sets variables for a
+// hook or an alias that name the repository and the index it works on.
+func (opts StartOptions) environment(env []string) []string {
+	switch {
+	case opts.WorktreeName != "":
+		// The run has a checkout, an index and a branch of its own.
+		return gitexec.WithoutRepository(env)
+	case opts.Detached:
+		return gitexec.WithoutIndex(env)
+	default:
+		// In a hook of git commit, the index holds what is being committed.
+		return env
+	}
 }
 
 // newRequest names the run after the second it is accepted in.

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -80,6 +81,54 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
+// newRepo returns a repository with one commit.
+func newRepo(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "root")
+	return repo
+}
+
+// git tells a hook or an alias which repository and index it works on. A run
+// with a checkout of its own uses neither, and a detached run outlives the index.
+func TestWhichGitVariablesARunGets(t *testing.T) {
+	repo := newRepo(t)
+	for _, name := range []string{"GIT_DIR", "GIT_INDEX_FILE", "OTHER"} {
+		t.Setenv(name, "caller")
+	}
+	m := newManager(t, t.TempDir(), "")
+	for _, tc := range []struct {
+		name     string
+		worktree string
+		detached bool
+		want     string
+	}{
+		{"waited for", "", false, "GIT_DIR GIT_INDEX_FILE OTHER"},
+		{"detached", "", true, "GIT_DIR OTHER"},
+		{"waited for, in a worktree", "waited", false, "OTHER"},
+		{"detached, in a worktree", "detached", true, "OTHER"},
+	} {
+		var got []string
+		m.handoff = func(_ context.Context, _ string, env []string, req supervisor.Request) (*snapshot.Snapshot, error) {
+			for _, entry := range env {
+				if name, ok := strings.CutSuffix(entry, "=caller"); ok {
+					got = append(got, name)
+				}
+			}
+			return &snapshot.Snapshot{RunID: req.RunID}, nil
+		}
+		opts := StartOptions{Workspace: repo, RoleExecutable: "unused", WorktreeName: tc.worktree, Detached: tc.detached}
+		if _, err := startRun(t, m, opts); err != nil {
+			t.Fatalf("%s: Start: %v", tc.name, err)
+		}
+		slices.Sort(got)
+		if got := strings.Join(got, " "); got != tc.want {
+			t.Errorf("%s: the run gets %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // The worktree made for a start goes back only when the run was not accepted.
 func TestStartGivesBackTheWorktreeOfARefusedStartOnly(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath("never runs"))
@@ -91,9 +140,6 @@ func TestStartGivesBackTheWorktreeOfARefusedStartOnly(t *testing.T) {
 		{"accepted with a diagnostic", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			repo := t.TempDir()
-			git(t, repo, "init", "-q", "-b", "main")
-			git(t, repo, "commit", "-q", "--allow-empty", "-m", "root")
 			// No run can be stored under a root that is a plain file.
 			root := filepath.Join(t.TempDir(), "root")
 			if err := os.WriteFile(root, nil, 0o600); err != nil {
@@ -111,13 +157,13 @@ func TestStartGivesBackTheWorktreeOfARefusedStartOnly(t *testing.T) {
 			}
 			var checkout string
 			if tc.accepted {
-				m.handoff = func(_ context.Context, _ string, req supervisor.Request) (*snapshot.Snapshot, error) {
+				m.handoff = func(_ context.Context, _ string, _ []string, req supervisor.Request) (*snapshot.Snapshot, error) {
 					checkout = req.Workspace
 					return &snapshot.Snapshot{RunID: req.RunID}, errors.New("injected detach diagnostic")
 				}
 			}
 			opts := startOptions(t)
-			opts.Workspace, opts.WorktreeName = repo, "managed"
+			opts.Workspace, opts.WorktreeName = newRepo(t), "managed"
 
 			started, err := startRun(t, m, opts)
 			if tc.accepted {

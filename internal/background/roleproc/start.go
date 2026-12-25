@@ -9,9 +9,10 @@ import (
 
 // Start runs executable again in role r. The child reads requests on fd 3 and
 // writes responses on fd 4. A worker host also gets an ownership pipe on fd 5,
-// which reads EOF when this side closes it or dies. The child inherits the
-// environment, and its standard streams are the null device.
-func Start(executable string, r Role) (*Process, error) {
+// which reads EOF when this side closes it or dies. The environment of the child
+// is env, or that of this process when env is nil. Its standard streams are the
+// null device.
+func Start(executable string, r Role, env []string) (*Process, error) {
 	if executable == "" {
 		return nil, fmt.Errorf("executable must not be empty")
 	}
@@ -23,6 +24,7 @@ func Start(executable string, r Role) (*Process, error) {
 		return nil, err
 	}
 	cmd := exec.Command(executable, string(r))
+	cmd.Env = env
 	cmd.ExtraFiles = []*os.File{p.requestReader, p.responseWriter}
 	if r == WorkerHost {
 		cmd.ExtraFiles = append(cmd.ExtraFiles, p.ownershipReader)

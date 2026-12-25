@@ -141,7 +141,7 @@ func TestSpawnedHostExitsWhenItsResultIsNotRead(t *testing.T) {
 	bgtest.UseFakePi(t, bgtest.HappyPath(strings.Repeat("x", 256<<10)))
 	pidPath := filepath.Join(t.TempDir(), "pi.pid")
 	t.Setenv("FAKEPI_PIDFILE", pidPath)
-	host, err := roleproc.Start(testExe(t), roleproc.WorkerHost)
+	host, err := roleproc.Start(testExe(t), roleproc.WorkerHost, nil)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}

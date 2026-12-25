@@ -33,7 +33,7 @@ type Manager struct {
 	maxModelWorkers int
 
 	// Replaced by tests.
-	handoff        func(ctx context.Context, executable string, req supervisor.Request) (*snapshot.Snapshot, error)
+	handoff        func(ctx context.Context, executable string, env []string, req supervisor.Request) (*snapshot.Snapshot, error)
 	removeWorktree func(ctx context.Context, cwd string, expected worktree.Prepared) error
 	ownerAlive     func(runDir string, pid int, createTime int64) bool
 	identify       func(pid int) (snapshot.ProcessIdentity, error)

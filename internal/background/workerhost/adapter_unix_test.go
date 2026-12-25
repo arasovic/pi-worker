@@ -231,8 +231,8 @@ func TestAdapterReportsAHostWithoutAResult(t *testing.T) {
 // makeUnkillable makes every kill of a's host fail, and ends the host at cleanup.
 func makeUnkillable(t *testing.T, a *Adapter) {
 	start := a.start
-	a.start = func(executable string, r roleproc.Role) (*roleproc.Process, error) {
-		p, err := start(executable, r)
+	a.start = func(executable string, r roleproc.Role, env []string) (*roleproc.Process, error) {
+		p, err := start(executable, r, env)
 		if err != nil {
 			return nil, err
 		}
@@ -286,7 +286,7 @@ func TestAdapterRefusesWithoutStartingAHost(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := NewAdapter(Config{RoleExecutable: "unused", PiExecutable: "/unused/pi"})
-			a.start = func(string, roleproc.Role) (*roleproc.Process, error) {
+			a.start = func(string, roleproc.Role, []string) (*roleproc.Process, error) {
 				t.Error("a host was started")
 				return nil, errors.New("unexpected")
 			}

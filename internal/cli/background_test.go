@@ -75,6 +75,36 @@ func TestBackgroundRun(t *testing.T) {
 	requireExist(t, false, runDir)
 }
 
+// TestIndexOfAHook requires that only a run this command waits for gets the
+// index of the git command whose hook started it.
+func TestIndexOfAHook(t *testing.T) {
+	cli := newTestCLI()
+	index := filepath.Join(newGitWorkspace(t), ".git", "index")
+	cli.useFakePi(t, happyScript("done"))
+	t.Setenv("GIT_INDEX_FILE", index)
+	t.Setenv("FAKEPI_ENV", "GIT_INDEX_FILE")
+	for _, test := range []struct{ flags, want string }{{"--json", index}, {"--json --background", ""}} {
+		meta := filepath.Join(t.TempDir(), "meta.json")
+		t.Setenv("FAKEPI_META", meta)
+		args := append([]string{"run", "--model", "acme/m-1", "--task", "go"}, strings.Fields(test.flags)...)
+		code, stdout, stderr := cli.run(t, args, "")
+		if runID, detached := decodeObject(t, stdout)["runId"].(string); detached {
+			code, _, stderr = cli.run(t, []string{"runs", "wait", runID}, "")
+		}
+		if code != 0 {
+			t.Fatalf("run %s = (%d, %q, %q)", test.flags, code, stdout, stderr)
+		}
+		var started struct{ Env map[string]string }
+		raw, err := os.ReadFile(meta)
+		if err != nil || json.Unmarshal(raw, &started) != nil {
+			t.Fatalf("read fake Pi meta: %v", err)
+		}
+		if got := started.Env["GIT_INDEX_FILE"]; got != test.want {
+			t.Errorf("run %s: the worker got the index %q, want %q", test.flags, got, test.want)
+		}
+	}
+}
+
 // TestBackgroundRunCancelled requires that only `runs cancel` stops a detached
 // run: an interrupted wait leaves it going.
 func TestBackgroundRunCancelled(t *testing.T) {

@@ -15,12 +15,12 @@ import (
 // maxRejectionReason caps how much of a child's rejection goes into an error.
 const maxRejectionReason = 4096
 
-// Start starts a supervisor from executable and hands it req. A non-nil
-// snapshot means the supervisor accepted the run and owns it, even when an error
-// comes with it. Otherwise the child is gone and nothing of the run is left.
-// Cancelling ctx stops the handshake, not an accepted run.
-func Start(ctx context.Context, executable string, req Request) (accepted *snapshot.Snapshot, err error) {
-	return newStarter().run(ctx, executable, req)
+// Start starts a supervisor from executable with the environment env and hands
+// it req. A non-nil snapshot means the supervisor accepted the run and owns it,
+// even when an error comes with it. Otherwise the child is gone and nothing of
+// the run is left. Cancelling ctx stops the handshake, not an accepted run.
+func Start(ctx context.Context, executable string, env []string, req Request) (accepted *snapshot.Snapshot, err error) {
+	return newStarter(env).run(ctx, executable, req)
 }
 
 // child is the part of a role process the handshake drives.
@@ -35,14 +35,6 @@ type child interface {
 
 type startFunc func(executable string, r roleproc.Role) (child, error)
 
-func startProcess(executable string, r roleproc.Role) (child, error) {
-	p, err := roleproc.Start(executable, r)
-	if err != nil {
-		return nil, err // never a nil *Process inside a non-nil interface
-	}
-	return p, nil
-}
-
 // starter is the parent's side of the start handshake.
 type starter struct {
 	start startFunc
@@ -50,7 +42,16 @@ type starter struct {
 	replyReceived func()
 }
 
-func newStarter() starter { return starter{start: startProcess} }
+// newStarter returns a starter whose child gets the environment env.
+func newStarter(env []string) starter {
+	return starter{start: func(executable string, r roleproc.Role) (child, error) {
+		p, err := roleproc.Start(executable, r, env)
+		if err != nil {
+			return nil, err // never a nil *Process inside a non-nil interface
+		}
+		return p, nil
+	}}
+}
 
 func (s starter) run(ctx context.Context, executable string, req Request) (*snapshot.Snapshot, error) {
 	payload, err := requestFrame(req)

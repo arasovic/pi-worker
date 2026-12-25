@@ -1,5 +1,6 @@
 // Package gitexec runs the git commands of a run and of its worktree. It passes
-// argv directly to git, with no shell.
+// argv directly to git, with no shell. It also knows the environment variables
+// that choose a repository for git.
 package gitexec
 
 import (
@@ -38,12 +39,27 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// Run runs git with args in dir and returns its stdout. A failure is an *Error.
+// Run runs git with args in dir and returns its stdout. git finds its repository
+// as it does for the user, so GIT_DIR comes before dir. A failure is an *Error.
 // The stdout is returned on failure too, because some git commands print a
 // meaningful answer and then exit non-zero.
 func Run(ctx context.Context, dir string, args ...string) (string, error) {
+	// Only "git config" reads GIT_CONFIG. Its answer would be about another file
+	// than the ones git goes by.
+	return run(ctx, dir, []string{"GIT_CONFIG"}, args)
+}
+
+// RunAt is Run for the repository that dir is in, whatever repository the
+// environment names.
+func RunAt(ctx context.Context, dir string, args ...string) (string, error) {
+	return run(ctx, dir, repositoryVariables, args)
+}
+
+// run runs git without the environment variables in unset.
+func run(ctx context.Context, dir string, unset, args []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = without(cmd.Environ(), unset)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
