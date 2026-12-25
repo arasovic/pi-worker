@@ -26,6 +26,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("HOME", home)
 	os.Unsetenv("XDG_CONFIG_HOME") // so that the default below HOME applies
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// git --literal-pathspecs sets this for its hooks. A pattern has to work
+	// there too.
+	os.Setenv("GIT_LITERAL_PATHSPECS", "1")
 	// git's own directory first: the macOS /usr/bin/git is a shim that costs
 	// more than most git commands.
 	if out, err := exec.Command("git", "--exec-path").Output(); err == nil {

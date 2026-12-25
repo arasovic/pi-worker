@@ -1014,11 +1014,10 @@ two runs from distinct configuration files do not share a gate.
   and the effective `core.excludesFile` file — each stamped without
   reading its contents (size, modification time, mode and — on macOS
   and Linux — the status-change time, which a process cannot set back),
-  and the in-tree `.gitignore` rule files
-  themselves,
-  enumerated with git's own listings (tracked, visible untracked, and
-  ignored outside an ignored directory, each restricted to `.gitignore`
-  names) and recorded by set and content identity. A new or edited in-tree
+  and the in-tree `.gitignore` rule files themselves, enumerated with
+  git's own listings (tracked, visible untracked, and ignored outside an
+  ignored directory, each restricted to `.gitignore` names in any letter
+  case) and recorded by set and content identity. A new or edited in-tree
   `.gitignore` can hide an untracked path the run wrote while the
   rule-file edit itself is the only change the manifest could see, or
   hide both when the rule file is new and self-ignored, so a rule file
