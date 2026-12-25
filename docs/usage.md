@@ -936,16 +936,15 @@ two runs from distinct configuration files do not share a gate.
   ignore rules exclude untracked paths only, so an ignored path is outside
   both the manifest and the write check when it is untracked and a run that
   wrote only such paths reports a clean verdict; a tracked path is measured,
-  and therefore checked, whether or not a rule matches it. The submodules
-  of the commit the run started from are the other exclusion: every diff
-  that measures paths ignores them, so a dirty submodule is never a changed
-  path and can never be reported as an undeclared write — the manifest
-  measures this workspace's files, and a submodule's contents are another
-  repository's business.
-- A repository that the run adds to git is a changed path. This holds for
-  `git submodule add` and for `git add` on a nested repository. git tracks
-  it as one entry, so the manifest lists it as one added directory. The
-  files in it are not listed. With `--writes`, its path must be declared.
+  and therefore checked, whether or not a rule matches it. What is in a
+  submodule is the other exclusion. Its files and the commit it is on belong
+  to another repository, so a change there is never a changed path and never
+  an undeclared write.
+- The submodule itself is one path of this workspace. It is a changed path
+  when the run adds it, deletes it, puts it back after it was missing, or
+  puts a file or a link in its place. A nested repository that the run adds
+  with `git add` is such a path too. The manifest lists that one path. The
+  files in it are not listed. With `--writes`, the path must be declared.
 - A collapsed untracked nested repository is the fail-closed case:
   when outer Git reports it as a single untracked path ending in `/`
   and that path carries a `.git` marker, Pi Worker detects the marker
@@ -991,8 +990,10 @@ two runs from distinct configuration files do not share a gate.
   transmitted. A kind change counts as changed. The content
   identity is captured for every entry kind it defines — a tracked
   path, and an untracked regular file or symlink, which a worker can
-  rewrite in place the same way — while an untracked directory tree,
-  which cannot rewrite in place, is stamped by stat alone. The hash
+  rewrite in place the same way. git has no entry for a directory, so a
+  directory in the place of a deleted file counts as the deletion, and
+  the files in it are paths of their own. A repository is stamped by
+  whether git has it as one entry and whether it has a `.git`. The hash
   exists because a same-size rewrite with a restored modification time
   makes the stat stamp match by construction: only the bytes can say
   the file moved — for a symlink, the target string is its content, and

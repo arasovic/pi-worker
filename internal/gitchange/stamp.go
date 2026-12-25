@@ -8,8 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"time"
+	"syscall"
 )
 
 // fileStamp identifies what was at a dirty path, so that a path the run never
@@ -17,8 +16,8 @@ import (
 type fileStamp struct {
 	absent  bool // a deletion is a dirty state too
 	size    int64
-	modTime time.Time
-	exec    bool // the one mode bit git tracks
+	modTime int64 // in nanoseconds, so that == compares it
+	exec    bool  // the one mode bit git tracks
 	// kind matters because a symlink and a regular file holding its target
 	// text agree on everything else.
 	kind os.FileMode
@@ -27,12 +26,12 @@ type fileStamp struct {
 	hashed      bool
 	contentHash [sha256.Size]byte
 
-	dir       bool
-	gitMarker bool // the directory has a .git entry
-	// descendants are the untracked files in a directory that git tracks as
-	// one path, a replaced file or an added repository. They are sorted, and
-	// nil for any other directory.
-	descendants []string
+	// git has no entry for a directory unless it is a repository. Any other
+	// directory counts as absent, and the files in it are paths of their own.
+	repository bool // git has the directory as one entry
+	gitMarker  bool // the directory has a .git
+
+	base entryKind // what the commit has there, the same in every snapshot
 }
 
 // snapshotDirtyStamps stamps every path that differs from the commit base or
@@ -43,62 +42,62 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	if err != nil {
 		return nil, err
 	}
-	out, err := diffBase(ctx, root, base, "--name-only")
+	tracked, _, err := diffBase(ctx, root, base)
 	if err != nil {
 		return nil, err
 	}
-	tracked := nulSplit(out)
-	isTracked := make(map[string]bool, len(tracked))
-	for i, path := range tracked {
-		tracked[i] = strings.TrimSuffix(path, "/")
-		isTracked[tracked[i]] = true
-	}
-	untracked, untrackedDirs, err := listUntracked(ctx, root)
+	untracked, err := listUntracked(ctx, root)
 	if err != nil {
 		return nil, err
 	}
 	stamps := make(map[string]fileStamp, len(tracked)+len(untracked))
-	for _, path := range slices.Concat(tracked, untracked) {
-		stamp, err := snapshotStamp(root, path)
-		if err != nil {
+	for _, path := range untracked {
+		if stamps[path], err = snapshotStamp(root, rawChange{path: path}); err != nil {
 			return nil, err
 		}
-		if stamp.dir && isTracked[path] && !untrackedDirs[path] {
-			stamp.descendants = descendantsOf(path, untracked)
+	}
+	// Tracked paths come last, because a file that was removed from the index
+	// and is still there is in both lists.
+	for _, change := range tracked {
+		if stamps[change.path], err = snapshotStamp(root, change); err != nil {
+			return nil, err
 		}
-		stamps[path] = stamp
 	}
 	return stamps, nil
 }
 
-// snapshotStamp stamps one path. A read failure is an error, because a path
-// whose identity was not captured must not be dropped from the manifest later.
-func snapshotStamp(root, path string) (fileStamp, error) {
-	info, err := lstat(root, path)
+// snapshotStamp stamps the path of a change. A read failure is an error,
+// because a path whose identity was not captured must not be dropped from the
+// manifest later.
+func snapshotStamp(root string, change rawChange) (fileStamp, error) {
+	stamp := fileStamp{base: change.from}
+	info, err := lstat(root, change.path)
 	if os.IsNotExist(err) {
-		return fileStamp{absent: true}, nil
+		stamp.absent = true
+		return stamp, nil
 	}
 	if err != nil {
-		return fileStamp{}, err
+		return stamp, err
 	}
 	if info.IsDir() {
-		marker, err := gitMarkerPresent(root, path)
-		if err != nil {
-			return fileStamp{}, err
-		}
-		return fileStamp{dir: true, kind: info.Mode().Type(), gitMarker: marker}, nil
+		stamp.repository = change.to == entrySubmodule
+		stamp.gitMarker, err = gitMarkerPresent(root, change.path)
+		stamp.absent = !stamp.repository && !stamp.gitMarker
+		return stamp, err
 	}
-	stamp := fileStamp{size: info.Size(), modTime: info.ModTime(), exec: info.Mode()&0o111 != 0, kind: info.Mode().Type()}
-	stamp.contentHash, stamp.hashed, err = hashPathContent(root, path, info)
-	if err != nil {
-		return fileStamp{}, err
-	}
-	return stamp, nil
+	stamp.kind, stamp.exec = info.Mode().Type(), info.Mode()&0o111 != 0
+	stamp.size, stamp.modTime = info.Size(), info.ModTime().UnixNano()
+	stamp.contentHash, stamp.hashed, err = hashPathContent(root, change.path, info)
+	return stamp, err
 }
 
-// lstat describes path without following it.
+// lstat describes path without following it. A path below a file is missing
+// too, although the system has another error for it.
 func lstat(root, path string) (os.FileInfo, error) {
 	info, err := os.Lstat(filepath.Join(root, path))
+	if errors.Is(err, syscall.ENOTDIR) {
+		err = &os.PathError{Op: "lstat", Path: path, Err: os.ErrNotExist}
+	}
 	return info, pathError(path, err)
 }
 
@@ -140,111 +139,29 @@ func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byt
 	}
 }
 
-// stampMatches reports whether a file is still what it was when stamped. It
-// is not used for directory stamps.
-func stampMatches(root, path string, stamp fileStamp) (bool, error) {
-	info, err := lstat(root, path)
-	if os.IsNotExist(err) {
-		return stamp.absent, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if stamp.absent || info.IsDir() || info.Mode().Type() != stamp.kind ||
-		info.Size() != stamp.size || !info.ModTime().Equal(stamp.modTime) || (info.Mode()&0o111 != 0) != stamp.exec {
-		return false, nil
-	}
-	if !stamp.hashed {
-		return true, nil
-	}
-	hash, hashed, err := hashPathContent(root, path, info)
-	return err == nil && hashed && hash == stamp.contentHash, err
-}
-
 // unchangedSince returns the dirty paths that are as they were before the run.
-// Files are checked first because a directory depends on its files.
 func unchangedSince(root string, dirty map[string]fileStamp, found listing) (map[string]bool, error) {
 	unchanged := make(map[string]bool, len(dirty))
-	for path, stamp := range dirty {
-		if stamp.dir {
-			continue
+	for path, was := range dirty {
+		change, differs := found.changes[path]
+		if !differs { // git has there what the commit has
+			change = rawChange{path, was.base, was.base}
 		}
-		same, err := stampMatches(root, path, stamp)
+		is, err := snapshotStamp(root, change)
 		if err != nil {
 			return nil, err
 		}
-		if same {
-			unchanged[path] = true
-		}
-	}
-	for path, stamp := range dirty {
-		if !stamp.dir {
-			continue
-		}
-		same, err := directoryUnchanged(root, path, stamp, found, unchanged)
-		if err != nil {
-			return nil, err
-		}
-		if same {
-			unchanged[path] = true
-		}
+		unchanged[path] = was == is
 	}
 	return unchanged, nil
 }
 
-// directoryUnchanged compares a directory stamp. Without recorded descendants
-// being listed again is all there is to compare.
-func directoryUnchanged(root, path string, stamp fileStamp, found listing, unchanged map[string]bool) (bool, error) {
-	if stamp.descendants == nil {
-		return found.untrackedDirs[path], nil
-	}
-	info, err := lstat(root, path)
-	if os.IsNotExist(err) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.IsDir() {
-		return false, nil
-	}
-	// The marker tells an empty directory from a nested repository.
-	marker, err := gitMarkerPresent(root, path)
-	if err != nil {
-		return false, err
-	}
-	current := descendantsOf(path, found.untracked)
-	if marker != stamp.gitMarker || !slices.Equal(current, stamp.descendants) {
-		return false, nil
-	}
-	return !slices.ContainsFunc(current, func(file string) bool { return !unchanged[file] }), nil
-}
-
-// descendantsOf returns the sorted paths under dir, never nil.
-func descendantsOf(dir string, paths []string) []string {
-	under := []string{}
-	for _, path := range paths {
-		if strings.HasPrefix(path, dir+"/") {
-			under = append(under, path)
-		}
-	}
-	slices.Sort(under)
-	return under
-}
-
-func fileStampEqual(a, b fileStamp) bool {
-	return a.absent == b.absent && a.size == b.size && a.modTime.Equal(b.modTime) && a.exec == b.exec &&
-		a.kind == b.kind && a.hashed == b.hashed && a.contentHash == b.contentHash &&
-		a.dir == b.dir && a.gitMarker == b.gitMarker &&
-		(a.descendants == nil) == (b.descendants == nil) && slices.Equal(a.descendants, b.descendants)
-}
-
 // movedPaths returns the sorted paths that appear in one snapshot only or
 // differ between the two.
-func movedPaths[S any](before, after map[string]S, equal func(a, b S) bool) []string {
+func movedPaths[S comparable](before, after map[string]S) []string {
 	var moved []string
 	for path, was := range before {
-		if is, ok := after[path]; !ok || !equal(was, is) {
+		if is, ok := after[path]; !ok || was != is {
 			moved = append(moved, path)
 		}
 	}

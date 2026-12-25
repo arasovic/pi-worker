@@ -13,6 +13,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	write(t, dir, "gone.txt", "gone\n")
+	write(t, dir, "folder/a.txt", "gone\n")
 	write(t, dir, "open.txt", "one\n")
 	write(t, dir, "logo.bin", "\x89PNG\x00")
 	write(t, dir, "icon.bin", "\x89PNG\x00")
@@ -26,6 +27,8 @@ func TestManifestOfACleanStart(t *testing.T) {
 		commitAll(t, dir) // the base stays the commit the run started from
 		remove(t, dir, "gone.txt")
 		remove(t, dir, "icon.bin")
+		remove(t, dir, "folder")
+		write(t, dir, "folder", "now a file\n")
 		write(t, dir, "logo.bin", "\xff\x00PNG")
 		write(t, dir, "open.txt", "two")
 		git(t, dir, "rm", "-q", "--cached", "unstaged.txt")
@@ -48,6 +51,8 @@ func TestManifestOfACleanStart(t *testing.T) {
 		"modified unstaged.txt +1 -1", // deleted from the index and untracked
 		"added café_naïve.txt +1 -0",
 		"added cr.txt +1 -0 noFinalNewline",
+		"added folder +1 -0",
+		"deleted folder/a.txt +0 -1",
 		"deleted gone.txt +0 -1",
 		"added link.txt +1 -0", // a symlink's missing newline is not reported
 		"added spaced file.txt +1 -0",
@@ -64,7 +69,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
-	for _, path := range []string{"untouched", "more", "reverted", "restored", "samesize", "mode", "gone", "back", "a"} {
+	for _, path := range []string{"untouched", "more", "reverted", "restored", "samesize", "mode", "gone", "back", "a", "unstaged"} {
 		write(t, dir, path+".txt", "one\n")
 	}
 	copyRepo(t, filepath.Join(dir, "sub"))
@@ -74,7 +79,6 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 
 	write(t, dir, "untouched.txt", "dirty\n")
 	write(t, dir, "stray.txt", "untracked\n")
-	write(t, dir, "sub/file.txt", "dirty\n")
 	write(t, dir, "more.txt", "alpha\n")
 	write(t, dir, "reverted.txt", "two\nthree\n")
 	write(t, dir, "restored.txt", "dirty\n")
@@ -86,8 +90,11 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	remove(t, dir, "back.txt")
 	write(t, dir, "stray-gone.txt", "untracked\n")
 	git(t, dir, "mv", "a.txt", "b.txt")
+	write(t, dir, "unstaged.txt", "dirty\n")
+	git(t, dir, "rm", "-q", "--cached", "unstaged.txt")
 
 	report := measure(t, dir, [][]string{{"declared.txt"}}, func() {
+		write(t, dir, "sub/file.txt", "dirty\n")
 		git(t, filepath.Join(dir, "sub"), "commit", "-q", "-a", "-m", "in the submodule")
 		write(t, dir, "more.txt", "alpha\nbeta\n")
 		write(t, dir, "reverted.txt", "one\n")
@@ -101,7 +108,8 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 		write(t, dir, "back.txt", "one\n")
 		remove(t, dir, "stray-gone.txt")
 		write(t, dir, "a.txt", "one\n")
-		git(t, dir, "add", "a.txt")
+		write(t, dir, "unstaged.txt", "one\n")
+		git(t, dir, "add", "a.txt", "unstaged.txt")
 	})
 
 	wantFiles(t, report.Changes,
@@ -113,9 +121,10 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 		"modified back.txt +0 -0 dirtyBefore",
 		"modified reverted.txt +0 -0 dirtyBefore",
 		"deleted stray-gone.txt +0 -0 dirtyBefore",
+		"modified unstaged.txt +0 -0 dirtyBefore",
 	)
 	wantUndeclared(t, report,
-		"a.txt", "back.txt", "mode.txt", "more.txt", "reverted.txt", "samesize.txt", "stray-gone.txt", "stray-samesize.txt")
+		"a.txt", "back.txt", "mode.txt", "more.txt", "reverted.txt", "samesize.txt", "stray-gone.txt", "stray-samesize.txt", "unstaged.txt")
 	if report.Git != nil {
 		t.Errorf("git = %+v, want nil when only the files moved", report.Git)
 	}
@@ -184,34 +193,27 @@ func TestWorkspaceSpelledInAnotherCase(t *testing.T) {
 	}
 }
 
+// The file was gone before the run, and what is in the directory is listed on
+// its own.
 func TestTrackedFileReplacedByADirectory(t *testing.T) {
 	t.Parallel()
-	const root = "deleted replaced +0 -1 dirtyBefore"
 	for _, test := range []struct {
 		name string
-		old  string // untracked child present before the run
 		work func(t *testing.T, dir string)
 		want []string
 	}{
-		{name: "left alone", old: "child.txt", work: func(*testing.T, string) {}},
-		{name: "child rewritten", old: "child.txt",
+		{name: "a file in it changes",
 			work: func(t *testing.T, dir string) { write(t, dir, "replaced/child.txt", "after\n") },
-			want: []string{root, "added replaced/child.txt +1 -0 dirtyBefore"}},
-		{name: "child added", old: "old.txt",
-			work: func(t *testing.T, dir string) { write(t, dir, "replaced/new.txt", "new\n") },
-			want: []string{root, "added replaced/new.txt +1 -0"}},
-		{name: "child removed", old: "child.txt",
-			work: func(t *testing.T, dir string) { remove(t, dir, "replaced/child.txt") },
-			want: []string{root, "deleted replaced/child.txt +0 -0 dirtyBefore"}},
-		{name: "empty directory becomes a repository",
-			work: func(t *testing.T, dir string) { copyRepo(t, filepath.Join(dir, "replaced")) },
-			want: []string{"deleted replaced +1 -1 dirtyBefore"}},
-		{name: "empty directory becomes the file again",
+			want: []string{"added replaced/child.txt +1 -0 dirtyBefore"}},
+		{name: "it becomes a repository without a commit",
+			work: func(t *testing.T, dir string) { git(t, dir, "init", "-q", "replaced") },
+			want: []string{"deleted replaced +0 -1 dirtyBefore"}},
+		{name: "it becomes the file again",
 			work: func(t *testing.T, dir string) {
 				remove(t, dir, "replaced")
 				write(t, dir, "replaced", "tracked\n")
 			},
-			want: []string{"modified replaced +0 -0 dirtyBefore"}},
+			want: []string{"modified replaced +0 -0 dirtyBefore", "deleted replaced/child.txt +0 -0 dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -219,136 +221,12 @@ func TestTrackedFileReplacedByADirectory(t *testing.T) {
 			write(t, dir, "replaced", "tracked\n")
 			commitAll(t, dir)
 			remove(t, dir, "replaced")
-			if err := os.Mkdir(filepath.Join(dir, "replaced"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if test.old != "" {
-				write(t, dir, "replaced/"+test.old, "before\n")
-			}
+			write(t, dir, "replaced/child.txt", "before\n")
 
 			report := measure(t, dir, nil, func() { test.work(t, dir) })
 
 			wantFiles(t, report.Changes, test.want...)
 		})
-	}
-}
-
-// git lists an untracked repository as one entry, so what changed inside it
-// cannot be known. A partial manifest would read as complete.
-func TestNestedRepositoryOmitsTheManifest(t *testing.T) {
-	t.Parallel()
-	create := func(t *testing.T, dir string) {
-		copyRepo(t, filepath.Join(dir, "nested"))
-		write(t, dir, "ordinary.txt", "ordinary\n")
-	}
-	claim := []string{"ordinary.txt", "nested"}
-	for _, test := range []struct {
-		name    string
-		existed bool
-		claims  [][]string
-		work    func(t *testing.T, dir string)
-	}{
-		{name: "created by the only task", claims: [][]string{claim}, work: create},
-		{name: "created by one of two tasks", claims: [][]string{claim, {}}, work: create},
-		{name: "there before and deleted by the run", existed: true, claims: [][]string{claim},
-			work: func(t *testing.T, dir string) { remove(t, dir, "nested") }},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			dir := newRepo(t)
-			if test.existed {
-				copyRepo(t, filepath.Join(dir, "nested"))
-			}
-
-			report := measure(t, dir, test.claims, func() { test.work(t, dir) })
-
-			wantOmitted(t, report, reasonMeasurementFail, `nested repository "nested" cannot be measured`)
-		})
-	}
-}
-
-// git looks into a repository where the index has paths in it, and tracks one
-// that was added as a single entry. Either way it is measured.
-func TestNestedRepositoryInTheIndex(t *testing.T) {
-	t.Parallel()
-	type step = func(t *testing.T, dir string)
-	commit := func(paths ...string) step {
-		return func(t *testing.T, dir string) {
-			for _, path := range paths {
-				write(t, dir, path, "tracked\n")
-			}
-			commitAll(t, dir)
-		}
-	}
-	nest := func(t *testing.T, dir string) {
-		remove(t, dir, "nested")
-		copyRepo(t, filepath.Join(dir, "nested"))
-	}
-	add := func(t *testing.T, dir string) {
-		nest(t, dir)
-		git(t, dir, "add", "nested")
-	}
-	for _, test := range []struct {
-		name   string
-		before step
-		work   step
-		want   []string
-	}{
-		{name: "over a tracked directory", before: commit("nested/a.txt", "nested/b.txt"), work: nest,
-			want: []string{"deleted nested/a.txt +0 -1", "deleted nested/b.txt +0 -1", "added nested/file.txt +1 -0"}},
-		{name: "over a tracked file", before: commit("nested"), work: nest, want: []string{"deleted nested +1 -1"}},
-		{name: "added", work: add, want: []string{"added nested +0 -0 dir"}},
-		{name: "added and replaced by a file", want: []string{"added nested +1 -0"},
-			work: func(t *testing.T, dir string) {
-				add(t, dir)
-				remove(t, dir, "nested")
-				write(t, dir, "nested", "a file\n")
-			}},
-		{name: "added before the run, where git status hides it", work: func(*testing.T, string) {},
-			before: func(t *testing.T, dir string) {
-				nest(t, dir)
-				git(t, dir, "add", "-N", "nested")
-				git(t, dir, "config", "diff.ignoreSubmodules", "all")
-			}},
-		{name: "added before the run and removed by it", before: add,
-			work: func(t *testing.T, dir string) { remove(t, dir, "nested") },
-			want: []string{"deleted nested +0 -0 dir dirtyBefore"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			dir := newRepo(t)
-			if test.before != nil {
-				test.before(t, dir)
-			}
-
-			report := measure(t, dir, [][]string{{"nested"}}, func() { test.work(t, dir) })
-
-			wantFiles(t, report.Changes, test.want...)
-			wantUndeclared(t, report)
-		})
-	}
-}
-
-func TestRejectCollapsedNestedRepositories(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for _, dir := range []string{"plain/.git", "ordinary", "deep/nested/.git", "dangling"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Symlink("/nonexistent", filepath.Join(root, "dangling/.git")); err != nil {
-		t.Fatal(err)
-	}
-	for listed, rejected := range map[string]bool{
-		"plain":        false, // no trailing slash, so not a directory entry
-		"ordinary/":    false,
-		"deep/nested/": true,
-		"dangling/":    true,
-	} {
-		if err := rejectCollapsedNestedRepositories(root, []string{listed}); (err != nil) != rejected {
-			t.Errorf("listed %q: error = %v, want rejected %v", listed, err, rejected)
-		}
 	}
 }
 

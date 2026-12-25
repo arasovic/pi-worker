@@ -30,6 +30,50 @@ func nonEmptyLines(out string) []string {
 	return lines
 }
 
+// entryKind is what git has at a path, in a commit or in the work tree.
+type entryKind int
+
+const (
+	entryNone entryKind = iota
+	entryFile           // or a symbolic link
+	entrySubmodule
+)
+
+// entryKindOf reads a file mode as git prints it.
+func entryKindOf(mode string) entryKind {
+	switch mode {
+	case "000000":
+		return entryNone
+	case "160000":
+		return entrySubmodule
+	default:
+		return entryFile
+	}
+}
+
+// rawChange is one path of git diff --raw, from the commit to the work tree.
+type rawChange struct {
+	path     string
+	from, to entryKind
+}
+
+// parseRaw reads git diff --raw -z, which has two fields per path, ":mode mode
+// object object status" and the path. rest is the output of a second format,
+// which git prints after all of them.
+func parseRaw(out string) (changes []rawChange, rest string, err error) {
+	for strings.HasPrefix(out, ":") {
+		info, tail, _ := strings.Cut(out[1:], "\x00")
+		path, tail, _ := strings.Cut(tail, "\x00")
+		modes := strings.Fields(info)
+		if len(modes) != 5 || path == "" {
+			return nil, "", fmt.Errorf("malformed raw diff record %q", info)
+		}
+		changes = append(changes, rawChange{path, entryKindOf(modes[0]), entryKindOf(modes[1])})
+		out = tail
+	}
+	return changes, out, nil
+}
+
 // parseNumstatTracked reads git diff --numstat --no-renames -z, one
 // "added TAB deleted TAB path" record per path.
 func parseNumstatTracked(out string) ([]FileChange, error) {
