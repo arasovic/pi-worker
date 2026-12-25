@@ -1274,8 +1274,9 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   or without `--background`, whose prompts and data files together encode
   to more than 64 MiB is refused with exit `2` before any process starts.
   File content travels base64-encoded, about 1.33 times its size on disk,
-  so the data files alone reach the ceiling at roughly 48 MiB. Shrink the
-  input or split it across runs.
+  so the data files alone reach the ceiling at roughly 48 MiB. A prompt
+  travels as a JSON string, in which a quote or a line break takes 2 bytes
+  and `<`, `>` or `&` takes 6. Shrink the input or split it across runs.
 - Every data file is read once, up front, before any worker starts, in
   the same pass that validates the rest of the command line. A missing,
   unreadable, or otherwise failing file is a usage error that exits `2`

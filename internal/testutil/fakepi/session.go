@@ -61,7 +61,7 @@ func readJSON(path string, v any) error {
 // serve answers requests until stdin ends.
 func (s *session) serve(stdin io.Reader) error {
 	lines := bufio.NewScanner(stdin)
-	lines.Buffer(make([]byte, 64*1024), 16<<20)
+	lines.Buffer(make([]byte, 64*1024), 128<<20)
 	for lines.Scan() {
 		var req request
 		if json.Unmarshal(lines.Bytes(), &req) != nil {

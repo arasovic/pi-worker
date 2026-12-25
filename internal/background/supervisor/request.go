@@ -20,9 +20,14 @@ import (
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// ErrRequestTooLarge reports a run whose prompts and --data files do not fit
-// the frame the request travels in. A foreground run has no such limit.
-var ErrRequestTooLarge = errors.New("background start request too large")
+// requestLimit bounds an encoded Request, and with it the prompts and --data
+// files of a run. No later step may refuse their size, because other tasks of
+// the run can already be going by then.
+const requestLimit = 64 << 20
+
+// ErrRequestTooLarge reports a run whose prompts and --data files encode to more
+// than requestLimit.
+var ErrRequestTooLarge = errors.New("start request too large")
 
 // Request is one run as handed to a supervisor. It carries everything the
 // supervisor needs, so it derives nothing from the process that started it.

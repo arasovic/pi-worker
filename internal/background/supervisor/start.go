@@ -95,17 +95,17 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 	return &answer.snapshot, h.detach()
 }
 
-// requestFrame encodes req. One too large to deliver is refused here, before any
+// requestFrame encodes req. One above requestLimit is refused here, before any
 // process exists.
 func requestFrame(req Request) ([]byte, error) {
 	payload, err := encodeRequest(req)
 	if err != nil {
 		return nil, fmt.Errorf("start supervisor handoff: encode request: %w", err)
 	}
-	if len(payload) > roleproc.FrameLimit {
+	if len(payload) > requestLimit {
 		return nil, fmt.Errorf(
-			"%w: the run's prompts and --data files encode to %d bytes, above the %d MiB limit for background runs; shrink the input or run without --background",
-			ErrRequestTooLarge, len(payload), roleproc.FrameLimit>>20)
+			"%w: the run's prompts and --data files encode to %d bytes, above the limit of %d MiB; shrink the input or split it across runs",
+			ErrRequestTooLarge, len(payload), requestLimit>>20)
 	}
 	return payload, nil
 }
