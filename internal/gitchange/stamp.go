@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 )
 
 // fileStamp identifies what was at a dirty path, so that a path the run left
@@ -84,14 +83,22 @@ func snapshotStamp(root string, change rawChange) (fileStamp, error) {
 	return stamp, err
 }
 
-// lstat describes path without following it. A path below a file is missing
-// too, although the system has another error for it.
+// lstat describes path without following any link in it. Below a file or a link
+// there is nothing for git, so such a path is missing.
 func lstat(root, path string) (os.FileInfo, error) {
-	info, err := os.Lstat(filepath.Join(root, path))
-	if errors.Is(err, syscall.ENOTDIR) {
-		err = &os.PathError{Op: "lstat", Path: path, Err: os.ErrNotExist}
+	for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(filepath.Join(root, dir)); err == nil && !info.IsDir() {
+			return nil, &os.PathError{Op: "lstat", Path: path, Err: os.ErrNotExist}
+		}
 	}
+	info, err := os.Lstat(filepath.Join(root, path))
 	return info, pathError(path, err)
+}
+
+// readLink returns the target of a link, which is its content for git.
+func readLink(root, path string) (string, error) {
+	target, err := os.Readlink(filepath.Join(root, path))
+	return target, pathError(path, err)
 }
 
 // pathError names the file of an os error the way the manifest does, relative
@@ -108,10 +115,9 @@ func pathError(path string, err error) error {
 // a regular file or the unfollowed target of a symlink. The hash of any other
 // kind of entry is zero.
 func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byte, err error) {
-	full := filepath.Join(root, path)
 	switch {
 	case info.Mode().IsRegular():
-		file, err := os.Open(full)
+		file, err := os.Open(filepath.Join(root, path))
 		if err != nil {
 			return hash, pathError(path, err)
 		}
@@ -122,11 +128,8 @@ func hashPathContent(root, path string, info os.FileInfo) (hash [sha256.Size]byt
 		}
 		return [sha256.Size]byte(digest.Sum(nil)), nil
 	case info.Mode()&os.ModeSymlink != 0:
-		target, err := os.Readlink(full)
-		if err != nil {
-			return hash, pathError(path, err)
-		}
-		return sha256.Sum256([]byte(target)), nil
+		target, err := readLink(root, path)
+		return sha256.Sum256([]byte(target)), err
 	default:
 		return hash, nil
 	}

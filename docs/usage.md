@@ -945,6 +945,9 @@ two runs from distinct configuration files do not share a gate.
   puts a file or a link in its place. A nested repository that the run adds
   with `git add` is such a path too. The manifest lists that one path. The
   files in it are not listed. With `--writes`, the path must be declared.
+- A link is one path too, whatever it points to, and git does not look behind
+  it. When a run moves a directory and leaves a link in its place, the link is
+  added and the files that were in the directory are deleted.
 - A collapsed untracked nested repository is the fail-closed case:
   when outer Git reports it as a single untracked path ending in `/`
   and that path carries a `.git` marker, Pi Worker detects the marker

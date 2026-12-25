@@ -676,7 +676,8 @@ Each entry in `files` carries:
   subdirectory's files with its prefix, e.g. `sub/file.txt`)
 - `status`: always present; exactly one of `added`, `modified`, `deleted`
 - `added` and `deleted`: always present; the line counts, both `0` for a
-  binary file
+  binary file. The content of a link is its target, so a new link counts as
+  one added line, whatever it points to
 - `binary`: present and `true` only when git reported the file as binary
 - `directory`: present and `true` only when the changed path is itself
   a directory. That is a submodule, or a nested repository that was added
@@ -818,6 +819,11 @@ run adds, deletes, or puts back after it was missing is one entry with
 `directory: true`. So is a nested repository that the run adds with
 `git add`. A file or a link in the place of a submodule is a `modified`
 entry, in which git counts the submodule as one deleted line.
+A link is one path too, whatever it points to, and git does not look behind
+it. When a run moves a directory and leaves a link in its place, the link is
+`added` and the files that were in the directory are `deleted`. A file that a
+run writes through a link is listed under its real path, and not at all when
+that path is outside the repository.
 An untracked nested repository presents differently: when outer
 Git reports it as a single untracked path ending in `/` and
 that path carries a `.git` marker, Pi Worker detects the marker through
