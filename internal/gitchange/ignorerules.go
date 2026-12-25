@@ -110,14 +110,18 @@ type ruleStamp struct {
 // itself ignored is one of them, because its rules apply to its neighbours. A
 // file in an ignored directory is not. git status tells the two apart, while
 // ls-files --directory misses some of the first kind with git 2.25 and older.
+//
+// On a file system that ignores case git reads a .GITIGNORE too. A hook of
+// git --literal-pathspecs has that option in its environment, and the pattern
+// would then be the name of a file, so both commands turn the option off.
 func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, error) {
-	const ruleFiles = ":(glob)**/.gitignore"
-	tracked, err := gitexec.Run(ctx, root, "ls-files", "-z", "--", ruleFiles)
+	const ruleFiles = ":(glob,icase)**/.gitignore"
+	tracked, err := gitexec.Run(ctx, root, "--no-literal-pathspecs", "ls-files", "-z", "--", ruleFiles)
 	if err != nil {
 		return nil, err
 	}
-	others, err := gitexec.Run(ctx, root, "--no-optional-locks", "status", "--porcelain", "-z",
-		"--untracked-files=all", "--ignored=matching", "--", ruleFiles)
+	others, err := gitexec.Run(ctx, root, "--no-literal-pathspecs", "--no-optional-locks", "status",
+		"--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--", ruleFiles)
 	if err != nil {
 		return nil, err
 	}

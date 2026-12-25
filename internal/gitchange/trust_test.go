@@ -20,11 +20,11 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		git(t, dir, "config", "core.excludesFile", filepath.Join(dir, ".git", name))
 	}
 	type step = func(t *testing.T, dir string)
-	// newRules adds a .gitignore next to a file that it hides.
-	newRules := func(rules string) []step {
+	// newRules adds a rule file next to a file that it hides.
+	newRules := func(path, rules string) []step {
 		return []step{func(t *testing.T, dir string) {
-			write(t, dir, "sub/.gitignore", rules)
-			write(t, dir, "sub/hidden.dat", "hidden\n")
+			write(t, dir, path, rules)
+			write(t, dir, filepath.Join(filepath.Dir(path), "hidden.dat"), "hidden\n")
 		}}
 	}
 	gitStep := func(args ...string) step {
@@ -73,8 +73,9 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 				write(t, dir, "sub/.gitignore", "# rules\n*.tmp\n")
 				write(t, dir, "sub/hidden.tmp", "hidden\n")
 			}}},
-		{name: "new gitignore", cause: `"sub/.gitignore" changed during the run`, run: newRules("hidden.dat\n")},
-		{name: "new gitignore that ignores itself", cause: `"sub/.gitignore" changed during the run`, run: newRules("*\n")},
+		{name: "new gitignore", cause: `".gitignore" changed during the run`, run: newRules(".gitignore", "hidden.dat\n")},
+		{name: "new gitignore that ignores itself", cause: `"sub/.gitignore" changed during the run`, run: newRules("sub/.gitignore", "*\n")},
+		{name: "new gitignore in capitals", cause: `"sub/.GITIGNORE" changed during the run`, run: newRules("sub/.GITIGNORE", "*\n")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
