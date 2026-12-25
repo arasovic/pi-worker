@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -179,8 +180,9 @@ func (o runOptions) needsRunModel() bool {
 	return len(o.tasks) == 0
 }
 
-// parseWritesDeclaration splits a --writes value into paths. A blank value
-// declares that the task writes nothing; no path is spelled that way.
+// parseWritesDeclaration splits a --writes value into paths in their shortest
+// form, the only one that a run record accepts. A blank value declares that the
+// task writes nothing. No path is spelled that way.
 func parseWritesDeclaration(value string) (run.WriteDeclaration, error) {
 	declaration := run.WriteDeclaration{Declared: true}
 	if strings.TrimSpace(value) == "" {
@@ -190,7 +192,9 @@ func parseWritesDeclaration(value string) (run.WriteDeclaration, error) {
 	if !ok {
 		return declaration, fmt.Errorf("invalid writes %q: empty element between commas", value)
 	}
-	declaration.Paths = paths
+	for _, path := range paths {
+		declaration.Paths = append(declaration.Paths, filepath.Clean(path))
+	}
 	return declaration, nil
 }
 

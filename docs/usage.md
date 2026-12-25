@@ -1123,8 +1123,8 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
 
 - `--writes <paths>` optionally declares, as a comma-separated list, the
   workspace-relative paths a task intends to write; whitespace around
-  each comma-separated path is ignored, and each value is cleaned where
-  it is compared, so `src/a/`, `./src/a`, `src//a`, `src/./a`, and a
+  each comma-separated path is ignored, and each path is reduced to its
+  shortest form, so `src/a/`, `./src/a`, `src//a`, `src/./a`, and a
   non-escaping interior `..` all name `src/a`. An absolute path is
   rejected as a usage error before any worker starts, exiting `2`, and
   the rejection names the remedy — declare paths relative to the
