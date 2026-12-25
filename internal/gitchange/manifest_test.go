@@ -105,11 +105,12 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 		{"stray.txt", file("dirty\n", 0o644), leave, ""},
 		{"gone.txt", drop, leave, ""},
 		{"restored.txt", file("dirty\n", 0o644), file("dirty\n", 0o644), ""},
+		{"group-mode.txt", file("dirty\n", 0o644), file("dirty\n", 0o674), ""},
 		{"stray-link-restored", link("old"), link("old"), ""},
 
 		// The manifest has these, in this order.
 		{"more.txt", file("alpha\n", 0o644), file("alpha\nbeta\n", 0o644), "modified more.txt +2 -1 dirtyBefore"},
-		{"mode.txt", file("dirty\n", 0o644), file("dirty\n", 0o755), "modified mode.txt +1 -1 dirtyBefore"},
+		{"owner-mode.txt", file("dirty\n", 0o755), file("dirty\n", 0o655), "modified owner-mode.txt +1 -1 dirtyBefore"},
 		{"samesize.txt", file("dirty\n", 0o644), sameTime("clean\n"), "modified samesize.txt +1 -1 dirtyBefore"},
 		{"stray-link", link("old"), link("new"), "added stray-link +1 -0 dirtyBefore"},
 		{"stray-link-text", link("old"), file("old", 0o755), "added stray-link-text +1 -0 dirtyBefore noFinalNewline"},

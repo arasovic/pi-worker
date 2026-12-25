@@ -15,9 +15,8 @@ import (
 // alone can be told from one it changed. It holds what git tracks and no more.
 // With the modification time, writing the same bytes again would be a change.
 type fileStamp struct {
-	absent bool // a deletion is a dirty state too
-	exec   bool // the one mode bit git tracks
-	kind   os.FileMode
+	absent bool              // a deletion is a dirty state too
+	mode   os.FileMode       // only what git tracks of it
 	hash   [sha256.Size]byte // see hashPathContent
 
 	// git has no entry for a directory unless it is a repository. Any other
@@ -79,7 +78,8 @@ func snapshotStamp(root string, change rawChange) (fileStamp, error) {
 		stamp.absent = !stamp.repository && !stamp.gitMarker
 		return stamp, err
 	}
-	stamp.kind, stamp.exec = info.Mode().Type(), info.Mode()&0o111 != 0
+	// Of all permissions, git tracks only whether the owner can execute a file.
+	stamp.mode = info.Mode() & (os.ModeType | 0o100)
 	stamp.hash, err = hashPathContent(root, change.path, info)
 	return stamp, err
 }

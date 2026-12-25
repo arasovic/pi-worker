@@ -731,16 +731,16 @@ flight, keep one run at a time per workspace and leave the workspace
 alone. Every path that is already dirty when the run starts gets a stamp. A
 path with the same stamp at the end was just as dirty before the run, so it
 is left out. A stamp holds what git tracks of a path, which is its kind
-(file or link), its executable bit and the SHA-256 of its content. The
-content of a link is its target. Size, modification time and the other mode
-bits are no part of it, so writing the same bytes again is no change. Pi
-Worker reads the content for the hash only and never keeps, reports or sends
-it. git has no entry for a directory, so a directory in the place of a
-deleted file counts as the deletion, and the files in it are paths of their
-own. A repository is stamped by whether git has it as one entry and whether
-it has a `.git`. When git lists the files of a repository one by one, as in
-the shapes below where the index knows the directory, each has a stamp of
-its own. A path with another stamp is listed with `dirtyBefore` true. Its
+(file or link), whether its owner can execute it, and the SHA-256 of its
+content. The content of a link is its target. Size, modification time and
+the other permissions are no part of it, so writing the same bytes again is
+no change. Pi Worker reads the content for the hash only and never keeps,
+reports or sends it. git has no entry for a directory, so a directory in the
+place of a deleted file counts as the deletion, and the files in it are paths
+of their own. A repository is stamped by whether git has it as one entry and
+whether it has a `.git`. When git lists the files of a repository one by one,
+as in the shapes below where the index knows the directory, each has a stamp
+of its own. A path with another stamp is listed with `dirtyBefore` true. Its
 counts are measured against the last commit, or against an empty file when it
 is untracked.
 
