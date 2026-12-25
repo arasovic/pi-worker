@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
@@ -13,44 +14,49 @@ import (
 // listing is what git reports about the workspace compared with a commit. All
 // paths are relative to the repository root.
 type listing struct {
-	tracked       []FileChange    // line counts, no status yet
-	inBase        map[string]bool // files of the commit
+	tracked       []FileChange         // line counts, no status yet
+	base          map[string]entryKind // what the commit has at the tracked paths
 	untracked     []string
 	untrackedDirs map[string]bool // the untracked entries git listed as directories
 }
 
 func listWorkspace(ctx context.Context, root, base string) (listing, error) {
-	out, err := diffBase(ctx, root, base, "--numstat")
+	changes, counts, err := diffBase(ctx, root, base, "--numstat")
 	if err != nil {
 		return listing{}, err
 	}
-	found := listing{inBase: map[string]bool{}}
-	if found.tracked, err = parseNumstatTracked(out); err != nil {
-		return listing{}, err
+	found := listing{base: make(map[string]entryKind, len(changes))}
+	for _, change := range changes {
+		found.base[change.path] = change.from
 	}
-	tree, err := gitexec.Run(ctx, root, "ls-tree", "-r", "--name-only", "-z", base)
+	files, err := parseNumstatTracked(counts)
 	if err != nil {
 		return listing{}, err
 	}
-	for _, path := range nulSplit(tree) {
-		found.inBase[path] = true
+	for _, f := range files {
+		if _, differs := found.base[f.Path]; differs {
+			found.tracked = append(found.tracked, f)
+		}
 	}
 	found.untracked, found.untrackedDirs, err = listUntracked(ctx, root)
 	return found, err
 }
 
-// diffBase lists the tracked paths that differ from the commit base, in the
-// given format. Renames are not detected, so every path is literal. The content
-// of a submodule belongs to another repository, so submodules are ignored. One
-// that was added since base is still a new path of this repository, which is
-// why git is asked for the added paths separately.
-func diffBase(ctx context.Context, root, base, format string) (string, error) {
-	changed, err := gitexec.Run(ctx, root, "diff", format, "--no-renames", "--diff-filter=a", "--ignore-submodules=all", "-z", base, "--")
+// diffBase lists the tracked paths that differ from the commit base, followed
+// by the output of format when one is given. Renames are not detected, so every
+// path is literal. The files of a submodule and the commit it is on belong to
+// another repository, so a path that was a submodule and still is one is left
+// out.
+func diffBase(ctx context.Context, root, base string, format ...string) (changes []rawChange, rest string, err error) {
+	args := slices.Concat([]string{"diff", "--raw"}, format, []string{"--no-renames", "--ignore-submodules=dirty", "-z", base, "--"})
+	out, err := gitexec.Run(ctx, root, args...)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
-	added, err := gitexec.Run(ctx, root, "diff", format, "--no-renames", "--diff-filter=A", "--ignore-submodules=dirty", "-z", base, "--")
-	return changed + added, err
+	changes, rest, err = parseRaw(out)
+	return slices.DeleteFunc(changes, func(change rawChange) bool {
+		return change.from == entrySubmodule && change.to == entrySubmodule
+	}), rest, err
 }
 
 // listUntracked returns the untracked paths that are not ignored. git marks a

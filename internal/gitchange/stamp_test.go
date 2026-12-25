@@ -92,11 +92,11 @@ func TestFileErrorsNameTheRepositoryPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, statErr := lstat(dir, "sub/file.txt/below")
+	_, statErr := lstat(dir, "sub/\x00")
 	remove(t, dir, "sub/file.txt")
 	_, _, openErr := hashPathContent(dir, "sub/file.txt", info)
 	for want, err := range map[string]error{
-		"lstat sub/file.txt/below: not a directory":    statErr,
+		"lstat sub/\x00: invalid argument":             statErr,
 		"open sub/file.txt: no such file or directory": openErr,
 	} {
 		if err == nil || err.Error() != want {

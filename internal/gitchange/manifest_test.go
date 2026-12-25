@@ -13,6 +13,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	write(t, dir, "gone.txt", "gone\n")
+	write(t, dir, "folder/a.txt", "gone\n")
 	write(t, dir, "open.txt", "one\n")
 	write(t, dir, "logo.bin", "\x89PNG\x00")
 	write(t, dir, "icon.bin", "\x89PNG\x00")
@@ -26,6 +27,8 @@ func TestManifestOfACleanStart(t *testing.T) {
 		commitAll(t, dir) // the base stays the commit the run started from
 		remove(t, dir, "gone.txt")
 		remove(t, dir, "icon.bin")
+		remove(t, dir, "folder")
+		write(t, dir, "folder", "now a file\n")
 		write(t, dir, "logo.bin", "\xff\x00PNG")
 		write(t, dir, "open.txt", "two")
 		git(t, dir, "rm", "-q", "--cached", "unstaged.txt")
@@ -48,6 +51,8 @@ func TestManifestOfACleanStart(t *testing.T) {
 		"modified unstaged.txt +1 -1", // deleted from the index and untracked
 		"added café_naïve.txt +1 -0",
 		"added cr.txt +1 -0 noFinalNewline",
+		"added folder +1 -0",
+		"deleted folder/a.txt +0 -1",
 		"deleted gone.txt +0 -1",
 		"added link.txt +1 -0", // a symlink's missing newline is not reported
 		"added spaced file.txt +1 -0",
@@ -64,7 +69,7 @@ func TestManifestOfACleanStart(t *testing.T) {
 func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
-	for _, path := range []string{"untouched", "more", "reverted", "restored", "samesize", "mode", "gone", "back", "a"} {
+	for _, path := range []string{"untouched", "more", "reverted", "restored", "samesize", "mode", "gone", "back", "a", "unstaged"} {
 		write(t, dir, path+".txt", "one\n")
 	}
 	copyRepo(t, filepath.Join(dir, "sub"))
@@ -74,7 +79,6 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 
 	write(t, dir, "untouched.txt", "dirty\n")
 	write(t, dir, "stray.txt", "untracked\n")
-	write(t, dir, "sub/file.txt", "dirty\n")
 	write(t, dir, "more.txt", "alpha\n")
 	write(t, dir, "reverted.txt", "two\nthree\n")
 	write(t, dir, "restored.txt", "dirty\n")
@@ -86,8 +90,11 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 	remove(t, dir, "back.txt")
 	write(t, dir, "stray-gone.txt", "untracked\n")
 	git(t, dir, "mv", "a.txt", "b.txt")
+	write(t, dir, "unstaged.txt", "dirty\n")
+	git(t, dir, "rm", "-q", "--cached", "unstaged.txt")
 
 	report := measure(t, dir, [][]string{{"declared.txt"}}, func() {
+		write(t, dir, "sub/file.txt", "dirty\n")
 		git(t, filepath.Join(dir, "sub"), "commit", "-q", "-a", "-m", "in the submodule")
 		write(t, dir, "more.txt", "alpha\nbeta\n")
 		write(t, dir, "reverted.txt", "one\n")
@@ -101,7 +108,8 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 		write(t, dir, "back.txt", "one\n")
 		remove(t, dir, "stray-gone.txt")
 		write(t, dir, "a.txt", "one\n")
-		git(t, dir, "add", "a.txt")
+		write(t, dir, "unstaged.txt", "one\n")
+		git(t, dir, "add", "a.txt", "unstaged.txt")
 	})
 
 	wantFiles(t, report.Changes,
@@ -113,9 +121,10 @@ func TestDirtyStartListsOnlyWhatMoved(t *testing.T) {
 		"modified back.txt +0 -0 dirtyBefore",
 		"modified reverted.txt +0 -0 dirtyBefore",
 		"deleted stray-gone.txt +0 -0 dirtyBefore",
+		"modified unstaged.txt +0 -0 dirtyBefore",
 	)
 	wantUndeclared(t, report,
-		"a.txt", "back.txt", "mode.txt", "more.txt", "reverted.txt", "samesize.txt", "stray-gone.txt", "stray-samesize.txt")
+		"a.txt", "back.txt", "mode.txt", "more.txt", "reverted.txt", "samesize.txt", "stray-gone.txt", "stray-samesize.txt", "unstaged.txt")
 	if report.Git != nil {
 		t.Errorf("git = %+v, want nil when only the files moved", report.Git)
 	}

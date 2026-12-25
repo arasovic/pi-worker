@@ -61,6 +61,11 @@ func TestNestedRepositoryInTheIndex(t *testing.T) {
 		nest(t, dir)
 		git(t, dir, "add", "nested")
 	}
+	submodule := func(t *testing.T, dir string) {
+		add(t, dir)
+		commitAll(t, dir)
+	}
+	drop := func(t *testing.T, dir string) { remove(t, dir, "nested") }
 	for _, test := range []struct {
 		name   string
 		before step
@@ -70,11 +75,17 @@ func TestNestedRepositoryInTheIndex(t *testing.T) {
 		{name: "over a tracked directory", before: commit("nested/a.txt", "nested/b.txt"), work: nest,
 			want: []string{"deleted nested/a.txt +0 -1", "deleted nested/b.txt +0 -1", "added nested/file.txt +1 -0"}},
 		{name: "over a tracked file", before: commit("nested"), work: nest, want: []string{"deleted nested +1 -1"}},
+		{name: "only in the index, over a tracked file that changed", before: commit("nested"),
+			work: func(t *testing.T, dir string) {
+				write(t, dir, "nested", "one\ntwo\n")
+				git(t, dir, "update-index", "--cacheinfo", "160000,"+git(t, dir, "rev-parse", "HEAD")+",nested")
+			},
+			want: []string{"modified nested +2 -1"}},
 		{name: "added", work: add, want: []string{"added nested +0 -0 dir"}},
 		{name: "added and replaced by a file", want: []string{"added nested +1 -0"},
 			work: func(t *testing.T, dir string) {
 				add(t, dir)
-				remove(t, dir, "nested")
+				drop(t, dir)
 				write(t, dir, "nested", "a file\n")
 			}},
 		{name: "added before the run, where git status hides it", work: func(*testing.T, string) {},
@@ -83,9 +94,20 @@ func TestNestedRepositoryInTheIndex(t *testing.T) {
 				git(t, dir, "add", "-N", "nested")
 				git(t, dir, "config", "diff.ignoreSubmodules", "all")
 			}},
-		{name: "added before the run and removed by it", before: add,
-			work: func(t *testing.T, dir string) { remove(t, dir, "nested") },
+		{name: "added before the run and removed by it", before: add, work: drop,
 			want: []string{"deleted nested +0 -0 dir dirtyBefore"}},
+		{name: "a submodule deleted", before: submodule, work: drop, want: []string{"deleted nested +0 -0 dir"}},
+		{name: "a submodule replaced by a file", before: submodule, want: []string{"modified nested +1 -1"},
+			work: func(t *testing.T, dir string) {
+				drop(t, dir)
+				write(t, dir, "nested", "a file\n")
+			}},
+		{name: "a submodule deleted before the run and put back", work: nest,
+			before: func(t *testing.T, dir string) {
+				submodule(t, dir)
+				drop(t, dir)
+			},
+			want: []string{"modified nested +0 -0 dir dirtyBefore"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

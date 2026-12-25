@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -27,11 +28,13 @@ type fileStamp struct {
 	hashed      bool
 	contentHash [sha256.Size]byte
 
+	base entryKind // what the commit has there, the same in every snapshot
+
 	dir       bool
 	gitMarker bool // the directory has a .git entry
 	// descendants are the untracked files in a directory that git tracks as
-	// one path, a replaced file or an added repository. They are sorted, and
-	// nil for any other directory.
+	// one path, a replaced file or a repository. They are sorted, and nil for
+	// any other directory.
 	descendants []string
 }
 
@@ -43,30 +46,32 @@ func snapshotDirtyStamps(ctx context.Context, dir, base string) (map[string]file
 	if err != nil {
 		return nil, err
 	}
-	out, err := diffBase(ctx, root, base, "--name-only")
+	tracked, _, err := diffBase(ctx, root, base)
 	if err != nil {
 		return nil, err
-	}
-	tracked := nulSplit(out)
-	isTracked := make(map[string]bool, len(tracked))
-	for i, path := range tracked {
-		tracked[i] = strings.TrimSuffix(path, "/")
-		isTracked[tracked[i]] = true
 	}
 	untracked, untrackedDirs, err := listUntracked(ctx, root)
 	if err != nil {
 		return nil, err
 	}
 	stamps := make(map[string]fileStamp, len(tracked)+len(untracked))
-	for _, path := range slices.Concat(tracked, untracked) {
-		stamp, err := snapshotStamp(root, path)
+	for _, path := range untracked {
+		if stamps[path], err = snapshotStamp(root, path); err != nil {
+			return nil, err
+		}
+	}
+	// Tracked paths come last, because a file that was removed from the index
+	// and is still there is in both lists.
+	for _, change := range tracked {
+		stamp, err := snapshotStamp(root, change.path)
 		if err != nil {
 			return nil, err
 		}
-		if stamp.dir && isTracked[path] && !untrackedDirs[path] {
-			stamp.descendants = descendantsOf(path, untracked)
+		stamp.base = change.from
+		if stamp.dir && !untrackedDirs[change.path] {
+			stamp.descendants = descendantsOf(change.path, untracked)
 		}
-		stamps[path] = stamp
+		stamps[change.path] = stamp
 	}
 	return stamps, nil
 }
@@ -96,9 +101,13 @@ func snapshotStamp(root, path string) (fileStamp, error) {
 	return stamp, nil
 }
 
-// lstat describes path without following it.
+// lstat describes path without following it. A path below a file is missing
+// too, although the system has another error for it.
 func lstat(root, path string) (os.FileInfo, error) {
 	info, err := os.Lstat(filepath.Join(root, path))
+	if errors.Is(err, syscall.ENOTDIR) {
+		err = &os.PathError{Op: "lstat", Path: path, Err: os.ErrNotExist}
+	}
 	return info, pathError(path, err)
 }
 

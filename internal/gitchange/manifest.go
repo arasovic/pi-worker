@@ -132,8 +132,8 @@ func (m *manifest) add(f FileChange) {
 }
 
 // addTracked takes the status from the base commit and the workspace, because
-// line counts cannot tell a new file from a longer one. An added directory is a
-// repository, which git counts as one line.
+// line counts cannot tell a new file from a longer one. A repository that was
+// added or deleted has no counts, although git counts it as one line.
 func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 	for _, f := range found.tracked {
 		if unchanged[f.Path] {
@@ -143,15 +143,17 @@ func (m *manifest) addTracked(found listing, unchanged map[string]bool) error {
 		if err != nil {
 			return err
 		}
+		base := found.base[f.Path]
 		switch {
-		case found.inBase[f.Path] && present:
-			f.Status = statusModified
-		case found.inBase[f.Path]:
-			f.Status = statusDeleted
-		case present:
+		case base == entryNone:
 			f.Status = statusAdded
+		case present:
+			f.Status = statusModified
 		default:
-			f = FileChange{Path: f.Path, Status: statusAdded, Directory: true}
+			f.Status = statusDeleted
+		}
+		if !present && base != entryFile {
+			f = FileChange{Path: f.Path, Status: f.Status, Directory: true}
 		}
 		m.add(f)
 	}
@@ -199,12 +201,14 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		if err != nil {
 			return err
 		}
-		f := FileChange{Path: path, Directory: stamp.dir && !present, Status: statusModified}
+		f := FileChange{Path: path, Status: statusModified}
 		switch {
-		case !present:
-			f.Status = statusDeleted
-		case !found.inBase[path]:
+		case stamp.base != entryNone: // as in the commit again
+			f.Directory = stamp.base == entrySubmodule
+		case present:
 			f.Status = statusAdded
+		default:
+			f.Status, f.Directory = statusDeleted, stamp.dir
 		}
 		m.add(f)
 	}

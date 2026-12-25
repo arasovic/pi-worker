@@ -30,6 +30,21 @@ func TestParseNumstat(t *testing.T) {
 	}
 }
 
+func TestParseRaw(t *testing.T) {
+	t.Parallel()
+	const counts = "0\t1\ta b\x001\t0\t:c\x00"
+	got, rest, err := parseRaw(":100644 000000 1f 00 D\x00a b\x00:000000 160000 00 2e A\x00:c\x00" + counts)
+	want := []rawChange{{"a b", entryFile, entryNone}, {":c", entryNone, entrySubmodule}}
+	if err != nil || !reflect.DeepEqual(got, want) || rest != counts {
+		t.Errorf("raw = %+v, %q, %v, want %+v and the counts", got, rest, err, want)
+	}
+	for _, out := range []string{":100644\x00a\x00", ":100644 000000 1f 00 D\x00"} {
+		if got, _, err := parseRaw(out); err == nil {
+			t.Errorf("raw %q = %+v, want an error", out, got)
+		}
+	}
+}
+
 func TestParseOthers(t *testing.T) {
 	t.Parallel()
 	got := parseOthers(" M a\x00R  b\x00c d\x00?? e f\x00!! g\x00!! h/\x00")
