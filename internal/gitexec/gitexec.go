@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // Error is a git command that did not start or did not exit zero.
@@ -26,6 +28,11 @@ type Error struct {
 // maxSaid bounds the stderr in an error text. git can warn about every file
 // before it says why it failed.
 const maxSaid = 1 << 10
+
+// waitDelay is how long git has to end after its context did. It is also how
+// long the output of git is read after git ended, because a program that git
+// started, such as a hook, can run on and hold it open.
+const waitDelay = time.Second
 
 // Error states the command, how it ended and what git said, on one line.
 func (e *Error) Error() string {
@@ -63,13 +70,19 @@ func run(ctx context.Context, dir string, unset, args []string) (string, error) 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	// A killed git leaves its lock files behind, and the next git command of the
+	// user fails on them.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
-	if err == nil {
+	// ErrWaitDelay means that git exited zero, and that a program it started
+	// still holds its output.
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return stdout.String(), nil
 	}
 	if ctx.Err() != nil {
-		// The status of a killed git does not say why, and on Windows it is 1,
-		// which some commands use as an answer.
+		// The status of a git that was cut off does not say why, and on Windows
+		// it is 1, which some commands use as an answer.
 		return stdout.String(), &Error{Args: args, ExitCode: -1, Err: context.Cause(ctx)}
 	}
 	exitCode := -1
