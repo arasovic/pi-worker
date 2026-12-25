@@ -82,7 +82,7 @@ func testExecutable(t *testing.T) string {
 // startChild runs this test binary in role r and closes it at cleanup.
 func startChild(t *testing.T, r Role) *Process {
 	t.Helper()
-	p, err := Start(testExecutable(t), r)
+	p, err := Start(testExecutable(t), r, nil)
 	if err != nil {
 		t.Fatalf("Start(%q): %v", r, err)
 	}

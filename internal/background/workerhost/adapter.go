@@ -36,7 +36,7 @@ type Config struct {
 type Adapter struct {
 	config       Config
 	cleanupBound time.Duration
-	start        func(executable string, r roleproc.Role) (*roleproc.Process, error)
+	start        func(executable string, r roleproc.Role, env []string) (*roleproc.Process, error)
 }
 
 // NewAdapter returns an Adapter for config.

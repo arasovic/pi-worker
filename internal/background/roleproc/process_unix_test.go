@@ -41,7 +41,7 @@ func checkStarted(t *testing.T, p *Process, r Role, extraFiles int) {
 
 func TestStartFailuresLeakNoFDs(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
-	_, _ = Start(missing, WorkerHost) // lets the runtime open what it keeps
+	_, _ = Start(missing, WorkerHost, nil) // lets the runtime open what it keeps
 	before := bgtest.CountFDs()
 	for _, tc := range []struct {
 		name       string
@@ -53,7 +53,7 @@ func TestStartFailuresLeakNoFDs(t *testing.T) {
 		{"missing executable, supervisor", missing, Supervisor},
 		{"missing executable, worker host", missing, WorkerHost},
 	} {
-		if p, err := Start(tc.executable, tc.role); p != nil || err == nil {
+		if p, err := Start(tc.executable, tc.role, nil); p != nil || err == nil {
 			t.Errorf("%s: Start = %v, %v, want an error", tc.name, p, err)
 		}
 	}

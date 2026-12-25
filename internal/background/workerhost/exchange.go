@@ -12,7 +12,7 @@ import (
 
 // execute starts one host, hands it payload and returns its result.
 func (a *Adapter) execute(ctx context.Context, req pi.WorkerRequest, payload []byte) pi.WorkerResult {
-	host, err := a.start(a.config.RoleExecutable, roleproc.WorkerHost)
+	host, err := a.start(a.config.RoleExecutable, roleproc.WorkerHost, nil)
 	if err != nil {
 		return failed(req.Model, pi.StatusUnavailable, "start worker host: %v", err)
 	}

@@ -42,7 +42,7 @@ func startShipped(t *testing.T, sc *script.Script, data ...run.DataFile) shipped
 	req.MaxModelWorkers, req.PiExecutable = 1, bgtest.FakePi(t)
 	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
 	defer cancel()
-	accepted, err := Start(ctx, bgtest.PiWorker(t), req)
+	accepted, err := Start(ctx, bgtest.PiWorker(t), nil, req)
 	if accepted == nil || err != nil {
 		t.Fatalf("Start = %v, %v, want an accepted run", accepted, err)
 	}
@@ -180,7 +180,7 @@ func TestSupervisorWithoutRolePipes(t *testing.T) {
 // itself with its own exit code.
 func TestServeSurvivesASignalDuringTheExchange(t *testing.T) {
 	t.Setenv(modeEnv, "signal during the exchange")
-	p, err := roleproc.Start(testExe(t), roleproc.Supervisor)
+	p, err := roleproc.Start(testExe(t), roleproc.Supervisor, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

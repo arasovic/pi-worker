@@ -51,6 +51,7 @@ func (a *app) startRun(ctx context.Context, request runRequest) (*startedRun, in
 		PiExecutable:     a.env.piExecutable,
 		WorktreeName:     request.opts.worktree,
 		RoleExecutable:   a.env.roleExecutable,
+		Detached:         request.opts.background,
 		Debug:            request.opts.debug,
 		NoTranscript:     request.opts.noTranscript,
 	})

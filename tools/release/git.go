@@ -6,33 +6,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
-)
 
-// gitRedirects are the environment variables that point git at another
-// repository.
-var gitRedirects = []string{
-	"GIT_DIR",
-	"GIT_WORK_TREE",
-	"GIT_INDEX_FILE",
-	"GIT_OBJECT_DIRECTORY",
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_COMMON_DIR",
-}
+	"github.com/arasovic/pi-worker/internal/gitexec"
+)
 
 func (r releaser) runGit(ctx context.Context, root string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
-	cmd.Env = sanitizedGitEnvironment(os.Environ())
+	cmd.Env = gitexec.WithoutRepository(os.Environ())
 	output, err := r.gitOutput(cmd)
 	return strings.TrimSpace(string(output)), err
-}
-
-func sanitizedGitEnvironment(env []string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(entry string) bool {
-		key, _, hasValue := strings.Cut(entry, "=")
-		return hasValue && slices.Contains(gitRedirects, key)
-	})
 }
 
 // ensureCleanWorktree checks that root is the top of its git worktree and that

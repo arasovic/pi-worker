@@ -46,6 +46,51 @@ func TestLinkedWorktreeUsesTheMainRootAndTheCallersHead(t *testing.T) {
 	}
 }
 
+// git tells a hook of git commit which repository and which index the commit
+// uses. Both stay as they are, wherever the hook goes.
+func TestAHookLeavesItsCommitAlone(t *testing.T) {
+	for name, tc := range map[string]struct{ linked, leaves bool }{
+		"in the main worktree":            {},
+		"in a linked worktree":            {linked: true},
+		"that goes to another repository": {linked: true, leaves: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newRepo(t)
+			committed, hook := root, map[string]string{"GIT_INDEX_FILE": ".git/index"}
+			if tc.linked {
+				committed = root + "-linked"
+				gitRun(t, root, "worktree", "add", "-q", "-b", "feature", committed)
+				gitDir := gitRun(t, committed, "rev-parse", "--absolute-git-dir")
+				hook = map[string]string{"GIT_DIR": gitDir, "GIT_INDEX_FILE": filepath.Join(gitDir, "index")}
+			}
+			if err := os.WriteFile(filepath.Join(committed, "staged.txt"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, committed, "add", "staged.txt")
+			cwd := committed
+			if tc.leaves {
+				root = newRepo(t)
+				cwd = root
+			}
+			for variable, value := range hook {
+				t.Setenv(variable, value)
+			}
+
+			mustPrepare(t, cwd, "probe")
+			probe := Entry{Name: "probe", Path: filepath.Join(managedDir(root), "probe"), Branch: "run/probe", Merged: true}
+			if got := mustList(t, cwd); !slices.Equal(got, []Entry{probe}) {
+				t.Errorf("List = %+v, want %+v", got, probe)
+			}
+			if err := Remove(t.Context(), cwd, probe); err != nil {
+				t.Errorf("Remove: %v", err)
+			}
+			if got := gitRun(t, committed, "status", "--porcelain"); got != "A  staged.txt" {
+				t.Errorf("status of the commit = %q, want the staged file", got)
+			}
+		})
+	}
+}
+
 // In these layouts the common git directory does not name the main worktree.
 func TestPrepareStaysInAWorkTree(t *testing.T) {
 	t.Parallel()

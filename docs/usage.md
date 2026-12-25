@@ -1118,6 +1118,33 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   *workspace*: two runs given different `--worktree` names work in
   different checkouts and no longer share one workspace.
 
+### Runs started by a git hook or alias
+
+git sets environment variables such as `GIT_DIR` and `GIT_INDEX_FILE` for the
+hooks and aliases that it starts. They name the repository and the index that
+the git command works on, and they take precedence over the current directory.
+`git rev-parse --local-env-vars` lists them all. Two variables on that list,
+`GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, hold settings such as those of
+`git -c`, and every run gets them. The flags of a run decide which of the others
+it gets.
+
+| Flags | Variables | In a hook of `git commit` |
+| --- | --- | --- |
+| `--worktree`, also with `--background` | None | The run has its own index and branch, and the commit stays as it is. |
+| `--background` | All except `GIT_INDEX_FILE` | The workers use the normal index of the checkout. The index of the hook can be a temporary file, which is gone before the run ends. |
+| Neither | All | The workers see what is being committed. A file that they stage becomes part of the commit. |
+
+- `--worktree` and the `worktrees` commands use the repository that the current
+  directory is in, even when `GIT_DIR` names another one, as it does in some
+  shells for dotfiles. Outside of a repository, `--worktree` is refused.
+- A run that goes on after the hook needs `--background`. When the hook starts it
+  with `&`, pi-worker cannot see that nobody waits for it, and the run keeps the
+  index of the hook.
+- git also sets `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and `GIT_AUTHOR_DATE` for a
+  hook of `git commit`. Every run gets them, because a user can set them too. A
+  commit that a worker makes then has the author and the date of the commit in
+  progress. To prevent that, unset them in the hook.
+
 ### Declared writes
 
 - `--writes <paths>` optionally declares, as a comma-separated list, the
