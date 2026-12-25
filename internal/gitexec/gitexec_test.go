@@ -3,6 +3,7 @@ package gitexec
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -42,21 +43,39 @@ func TestErrorKeepsTheEndOfALongStderr(t *testing.T) {
 	}
 }
 
-// Whether git was killed or never started, the context says why.
+// Whether git was cut off or never started, the context says why. While the
+// filter hangs, it holds the pipes of git, and git holds the lock of the index.
 func TestAnEndedContextIsTheCause(t *testing.T) {
 	dir := t.TempDir()
-	if err := exec.Command("mkfifo", filepath.Join(dir, "pipe")).Run(); err != nil {
-		t.Fatalf("mkfifo: %v", err)
+	if _, err := RunAt(context.Background(), dir, "init", "-q"); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=slow\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	cause := errors.New("took too long")
-	for name, limit := range map[string]time.Duration{"before git starts": 0, "while git runs": 200 * time.Millisecond} {
+	for name, limit := range map[string]time.Duration{"before git starts": 0, "while git runs": 500 * time.Millisecond} {
 		ctx, cancel := context.WithTimeoutCause(context.Background(), limit, cause)
 		defer cancel()
-		// Nobody writes to the pipe, so git cannot finish.
-		_, err := Run(ctx, dir, "hash-object", "pipe")
+		started := time.Now()
+		_, err := RunAt(ctx, dir, "-c", "filter.slow.clean=sleep 10", "add", ".")
 		var gitErr *Error
-		if !errors.As(err, &gitErr) || gitErr.ExitCode != -1 || !errors.Is(err, cause) || err.Error() != "git hash-object pipe: took too long" {
+		if !errors.As(err, &gitErr) || gitErr.ExitCode != -1 || !errors.Is(err, cause) || err.Error() != "git -c filter.slow.clean=sleep 10 add .: took too long" {
 			t.Errorf("%s: err = %v, want the cause and exit code -1", name, err)
 		}
+		if took := time.Since(started); took >= 10*time.Second {
+			t.Errorf("%s: Run took %v, want it not to wait for the filter", name, took)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, ".git", "index.lock")); !os.IsNotExist(err) {
+			t.Errorf("%s: index.lock: %v, want it removed", name, err)
+		}
+	}
+}
+
+func TestRunDoesNotWaitForAProgramThatGitLeft(t *testing.T) {
+	started := time.Now()
+	out, err := RunAt(context.Background(), t.TempDir(), "-c", "alias.leave=!sleep 10 & echo done", "leave")
+	if took := time.Since(started); out != "done\n" || err != nil || took >= 10*time.Second {
+		t.Errorf("Run = %q, %v after %v, want the output of git", out, err, took)
 	}
 }

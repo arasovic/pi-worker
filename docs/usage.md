@@ -904,6 +904,10 @@ two runs from distinct configuration files do not share a gate.
   The before state and the pre-run stamping share one thirty-second
   budget, so a git command that hangs cannot hold the run before any
   worker starts; a budget that runs out is a measurement failure.
+  The same is true when a hook or a content filter that git started
+  hangs. Pi Worker then ends git, which still removes its lock files. The
+  hook or the filter runs on, and `leftoverProcesses` lists it when it
+  can be seen.
 - When the run moved HEAD, the branch, or the stash list, human mode
   prints one `pi-worker: warning: the run changed git state: ...` line
   on stderr naming what moved, and `--json` mode carries a `git` object
@@ -1093,6 +1097,10 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   on branch `run/<name>`, from `HEAD` — the current `HEAD` of the
   caller's tree. Uncommitted work in the caller's tree is not carried
   into it.
+- The worker starts when the `post-checkout` hook of the repository has
+  ended. A program that the hook leaves in the background runs on beside
+  the worker. Send its output to a file. Otherwise it can end when it
+  prints something.
 - The checkout is a separate working directory, not containment: `bash`
   still runs with the user's host permissions and a worker can reach
   outside the checkout. `--worktree` bounds where the run works by

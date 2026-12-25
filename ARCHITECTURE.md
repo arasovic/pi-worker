@@ -118,8 +118,8 @@ worker host   background/workerhost -> internal/pi -> Pi RPC
 | `internal/history` | The list of all runs on disk, and prune |
 | `internal/contracts` | Run status, outcome and exit code |
 
-`internal/gitexec` is the one place that starts git for these packages and
-words its failures. It also knows the environment variables that choose a
+`internal/gitexec` is the one place that starts and ends git for these packages
+and words its failures. It also knows the environment variables that choose a
 repository for git.
 `internal/durable` holds the shared rules for state files, which are a safe open,
 atomic replacement, directory sync and strict decoding.
