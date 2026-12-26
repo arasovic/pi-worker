@@ -23,7 +23,16 @@ const lockPollInterval = 20 * time.Millisecond
 // OutcomeSkipped when the shared skill is such a copy, and OutcomeBlocked when a
 // place holds something else. The error says why an install failed. It is the
 // error of ctx when ctx ended before the first change.
+//
+// Root becomes the owner of the home directory first and stays that user.
 func Install(ctx context.Context, receiptPath string) (Outcome, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return OutcomeFailed, err
+	}
+	if err := becomeOwnerOf(home); err != nil {
+		return OutcomeFailed, err
+	}
 	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
 		return OutcomeFailed, err
 	}
@@ -33,10 +42,6 @@ func Install(ctx context.Context, receiptPath string) (Outcome, error) {
 	}
 	defer unlock()
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return OutcomeFailed, err
-	}
 	places := skillPlaces(home)
 	if exists(nextReceiptPath(receiptPath)) {
 		// An install was interrupted. Only then is it ours what is beside a place.
