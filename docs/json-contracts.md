@@ -31,9 +31,7 @@ contract for agents and other machine consumers.
   fields (the snapshot reader also refuses an unsupported
   `schemaVersion`; the run record reader does not check it), so a
   new field there must be optional (absent is valid and no validation requires it)
-  or the change needs a new version. The npm launcher rejects
-  unknown fields on `skill status` but reads the document from a
-  binary shipped in the same package, so the two are always in step.
+  or the change needs a new version.
   Config and skill receipts persist and their readers reject unknown
   fields, so any new field there, optional or not, needs a new version.
 - Usage and early setup failures may write no JSON. Diagnostics and `--debug`
@@ -163,13 +161,12 @@ never reports `stale`. Like the other non-verified statuses, `stale` exits `3`.
 `externalInspection` always has `state` and `targets`. Its state is
 `performed` or `unavailable`. `unavailable` always carries an empty target
 array. Every performed target has `path` and an identity of `current`,
-`legacy`, `unknown`, or `none`.
+`unknown`, or `none`.
 
-The standalone native binary reports external inspection as unavailable. The
-npm launcher reports performed only after every resolved global target was
-inspected; any resolver or target-read failure discards partial findings and
-reports unavailable. External findings are informational and never change the
-native status exit code.
+The state is `performed` only when every resolved global target was inspected.
+Any resolver or target-read failure discards partial findings and reports
+`unavailable`, with the reason on stderr. External findings are informational
+and never change the exit code.
 
 ## `runs list --json`
 

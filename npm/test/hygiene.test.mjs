@@ -87,7 +87,7 @@ test("accepts bounded public tracked files", (t) => {
 
 test("allows the public Codex target contract only in its exact generated surfaces", (t) => {
   const root = fixture(t, {
-    "npm/generated/skills-rules.json": `{"fallback":"${codexMarker}"}\n`,
+    "internal/skillinstall/agents.json": `{"fallback":"${codexMarker}"}\n`,
     "npm/scripts/extract-skills-rules.mjs": `const fallback = "${codexMarker}";\n`,
     "npm/test/skill-rules.test.mjs": `const expected = "${codexMarker}";\n`,
   });

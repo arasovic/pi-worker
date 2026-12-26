@@ -6,7 +6,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -22,7 +21,6 @@ import {
   nativePath,
   nativeTarget,
   runNative,
-  runNativeCaptured,
 } from "../lib/native.mjs";
 
 const fixturesDir = mkdtempSync(join(tmpdir(), "pi-worker-native-test-"));
@@ -62,7 +60,7 @@ function waitForFile(path, timeoutMs = 4_000) {
   });
 }
 
-function launcherFixture(name, { status = false } = {}) {
+function launcherFixture(name) {
   const packageRoot = fixture(name);
   const binDir = join(packageRoot, "npm", "bin");
   const libDir = join(packageRoot, "npm", "lib");
@@ -70,17 +68,6 @@ function launcherFixture(name, { status = false } = {}) {
   mkdirSync(libDir, { recursive: true });
   copyFileSync(new URL("../bin/pi-worker.mjs", import.meta.url), join(binDir, "pi-worker.mjs"));
   copyFileSync(new URL("../lib/native.mjs", import.meta.url), join(libDir, "native.mjs"));
-  if (status) {
-    for (const module of ["external-inspection.mjs", "skill-receipt.mjs", "skill-rules.mjs", "skill-status.mjs", "skill-tree.mjs"]) {
-      copyFileSync(new URL(`../lib/${module}`, import.meta.url), join(libDir, module));
-    }
-    const generatedDir = join(packageRoot, "npm", "generated");
-    mkdirSync(generatedDir, { recursive: true });
-    copyFileSync(
-      new URL("../generated/skills-rules.json", import.meta.url),
-      join(generatedDir, "skills-rules.json"),
-    );
-  }
   return {
     packageRoot,
     launcher: join(binDir, "pi-worker.mjs"),
@@ -88,24 +75,11 @@ function launcherFixture(name, { status = false } = {}) {
   };
 }
 
-function nativeStatusDocument() {
-  return {
-    schemaVersion: 1,
-    receiptPath: "/receipt.json",
-    status: "verified",
-    verifiedTargets: [],
-    trackedTargets: [],
-    affectedTargets: [],
-    recovery: [],
-    externalInspection: { state: "unavailable", targets: [] },
-  };
-}
-
 // A package with the real installer. Its native binary reports the outcome in
 // the receipt as the status.
 function skillPackage(name) {
   const packageRoot = fixture(name);
-  for (const path of ["npm/bin", "npm/generated", "npm/lib", "skills"]) {
+  for (const path of ["internal/skillinstall/agents.json", "npm/bin", "npm/lib", "skills"]) {
     cpSync(new URL(`../../${path}`, import.meta.url), join(packageRoot, path), { recursive: true });
   }
   mkdirSync(join(packageRoot, "node_modules"));
@@ -119,7 +93,7 @@ function skillPackage(name) {
     if (process.argv[3] === "status") {
       const { outcome } = JSON.parse(require("node:fs").readFileSync(answer.receiptPath, "utf8"));
       const status = outcome === "installed" ? "verified" : outcome;
-      answer = { ...${JSON.stringify(nativeStatusDocument())}, status };
+      answer = { status, json: process.argv[4] === "--json" };
       process.exitCode = status === "verified" ? 0 : 3;
     }
     process.stdout.write(JSON.stringify(answer));`);
@@ -177,19 +151,15 @@ writeExecutable(
 );
 
 // Handles SIGTERM by writing `cancelled` and exiting with the documented
-// cancellation code 8. The optional argument is a ready file used by the
-// in-process captured-helper test to know the handler is installed before the
-// test signals itself.
+// cancellation code 8.
 writeExecutable(
   cancelFixture,
-  'import { writeFileSync } from "node:fs";\n' +
-    "const idle = setInterval(() => {}, 1_000_000);\n" +
+  "const idle = setInterval(() => {}, 1_000_000);\n" +
     "process.on('SIGTERM', () => {\n" +
     "  process.stdout.write('cancelled\\n');\n" +
     "  process.exitCode = 8;\n" +
     "  clearInterval(idle);\n" +
     "});\n" +
-    "if (process.argv[2]) writeFileSync(process.argv[2], 'ready');\n" +
     "process.stdout.write('ready\\n');"
 );
 
@@ -315,57 +285,32 @@ describe("launcher process behavior", () => {
     !["darwin", "linux"].includes(process.platform) || !["arm64", "x64"].includes(process.arch)
       ? "requires a supported npm platform and architecture"
       : undefined;
-	// Captured mode is reserved for the bounded skill-status projection.
-	test("captures bounded native status output without changing exit code", async () => {
-		const result = await runNativeCaptured(argsFixture, ["one", "two"], { maxOutputBytes: 1024 });
 
-		assert.equal(result.code, 0);
-		assert.equal(result.signal, null);
-		assert.equal(result.stdout, '["one","two"]');
-		assert.equal(result.stderr, "");
-	});
+  test("sanitizes an asynchronous pre-spawn error", async () => {
+    await assert.rejects(
+      runNative(fixture("missing-binary"), []),
+      (error) => error instanceof NativeProcessError,
+    );
+  });
 
-	test("rejects oversized captured status output", async () => {
-		await assert.rejects(
-			runNativeCaptured(argsFixture, ["x".repeat(2048)], { maxOutputBytes: 64 }),
-			(error) => {
-				assert.ok(error instanceof NativeProcessError);
-				assert.match(error.message, /capture limit/);
-				return true;
-			},
-		);
-	});
+  test("preserves an error after spawn", async () => {
+    const failure = new Error("post-spawn failure");
+    const originalEmit = ChildProcess.prototype.emit;
+    ChildProcess.prototype.emit = function (event, ...args) {
+      const result = originalEmit.call(this, event, ...args);
+      if (event === "spawn") originalEmit.call(this, "error", failure);
+      return result;
+    };
 
-  for (const [name, run] of [
-    ["uncaptured", (binary) => runNative(binary, [])],
-    ["captured", (binary) => runNativeCaptured(binary, [], { maxOutputBytes: 1024 })],
-  ]) {
-    test(`${name} helper sanitizes an asynchronous pre-spawn error`, async () => {
+    try {
       await assert.rejects(
-        run(fixture(`missing-${name}-binary`)),
-        (error) => error instanceof NativeProcessError,
+        runNative(exitFixture, []),
+        (error) => error === failure,
       );
-    });
-
-    test(`${name} helper preserves an error after spawn`, async () => {
-      const failure = new Error(`${name} post-spawn failure`);
-      const originalEmit = ChildProcess.prototype.emit;
-      ChildProcess.prototype.emit = function (event, ...args) {
-        const result = originalEmit.call(this, event, ...args);
-        if (event === "spawn") originalEmit.call(this, "error", failure);
-        return result;
-      };
-
-      try {
-        await assert.rejects(
-          run(exitFixture),
-          (error) => error === failure,
-        );
-      } finally {
-        ChildProcess.prototype.emit = originalEmit;
-      }
-    });
-  }
+    } finally {
+      ChildProcess.prototype.emit = originalEmit;
+    }
+  });
 
   test("entrypoint preserves the native child exit code", () => {
     const packageRoot = join(fixturesDir, "package-exit-code");
@@ -391,35 +336,6 @@ describe("launcher process behavior", () => {
     assert.equal(child.stderr, "");
   });
 
-  test("routes skill status JSON through the augmentation path", { skip: unsupportedNativeSkip }, () => {
-
-    const fixture = launcherFixture("status-routing", { status: true });
-    const home = join(fixture.packageRoot, "home");
-    const external = join(home, ".agents", "skills", "pi-worker");
-    mkdirSync(external, { recursive: true });
-    writeFileSync(join(external, "PI_WORKER_IDENTITY"), "pi-worker-skill/v1\n");
-    writeFileSync(join(external, "SKILL.md"), "---\nname: pi-worker\n---\nexternal\n");
-    mkdirSync(join(fixture.binary, ".."), { recursive: true });
-    writeExecutable(
-      fixture.binary,
-      `process.stdout.write(${JSON.stringify(`${JSON.stringify(nativeStatusDocument())}\n`)});`,
-    );
-
-    const child = spawnSync(bin, [fixture.launcher, "skill", "status", "--json"], {
-      encoding: "utf8",
-      env: { HOME: home, PATH: process.env.PATH },
-    });
-
-    assert.equal(child.status, 0, child.stderr);
-    assert.equal(child.signal, null);
-    assert.equal(child.stderr, "");
-    const result = JSON.parse(child.stdout);
-    assert.deepEqual(result.externalInspection, {
-      state: "performed",
-      targets: [{ path: external, identity: "current" }],
-    });
-  });
-
   test("skill install reports like skill status and says why it did not install", { skip: unsupportedNativeSkip }, () => {
     const { home, skillsCLI, args, options } = skillPackage("skill-install");
     symlinkSync(new URL("../../node_modules/skills", import.meta.url), skillsCLI, "dir");
@@ -430,7 +346,7 @@ describe("launcher process behavior", () => {
 
     const installed = spawnSync(bin, args, options);
     assert.equal(installed.status, 0, installed.stderr);
-    assert.equal(JSON.parse(installed.stdout).status, "verified");
+    assert.deepEqual(JSON.parse(installed.stdout), { status: "verified", json: true });
     assert.equal(installed.stderr, "");
     assert.ok(existsSync(skill));
 
@@ -461,113 +377,19 @@ describe("launcher process behavior", () => {
     assert.deepEqual(output, { stdout: "", stderr: "pi-worker: skill cancelled\n" });
   });
 
-  for (const [name, args] of [
-    ["human", ["skill", "status"]],
-    ["JSON", ["skill", "status", "--json"]],
-  ]) {
-    test(`ends quietly when its own stdout write hits a closed pipe for ${name}`, { skip: unsupportedNativeSkip, timeout: 10_000 }, async () => {
-      const fixture = launcherFixture(`closed-stdout-${name}`, { status: true });
-      const home = join(fixture.packageRoot, "home");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(join(fixture.binary, ".."), { recursive: true });
-      writeExecutable(
-        fixture.binary,
-        `process.stdout.write(${JSON.stringify(`${JSON.stringify(nativeStatusDocument())}\n`)});`,
-      );
+  test("missing staged binary has the documented failure shape", { skip: unsupportedNativeSkip }, () => {
+    const fixture = launcherFixture("missing-staged-binary");
+    assert.equal(existsSync(fixture.binary), false);
 
-      const child = spawn(bin, [fixture.launcher, ...args], {
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { HOME: home, PATH: process.env.PATH },
-      });
-      child.stdout.destroy();
-      let stderr = "";
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", (chunk) => {
-        stderr += chunk;
-      });
-
-      const close = await new Promise((resolve) => {
-        child.on("close", (code, signal) => resolve({ code, signal }));
-      });
-
-      assert.equal(close.code, 141, stderr);
-      assert.equal(close.signal, null);
-      assert.equal(stderr, "");
-    });
-  }
-
-  test("ends quietly when its own stderr write hits a closed pipe", { skip: unsupportedNativeSkip, timeout: 10_000 }, async () => {
-    const fixture = launcherFixture("closed-stderr", { status: true });
-    const home = join(fixture.packageRoot, "home");
-    mkdirSync(home, { recursive: true });
-    mkdirSync(join(fixture.binary, ".."), { recursive: true });
-    writeExecutable(
-      fixture.binary,
-      `process.stdout.write(${JSON.stringify(`${JSON.stringify(nativeStatusDocument())}\n`)});\n` +
-        `process.stderr.write("native diagnostic\\n");`,
-    );
-
-    const child = spawn(bin, [fixture.launcher, "skill", "status", "--json"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { HOME: home, PATH: process.env.PATH },
-    });
-    child.stderr.destroy();
-    child.stdout.resume();
-
-    const close = await new Promise((resolve) => {
-      child.on("close", (code, signal) => resolve({ code, signal }));
-    });
-
-    assert.equal(close.code, 141);
-    assert.equal(close.signal, null);
-  });
-
-  test("oversized native status document has the documented failure shape", { skip: unsupportedNativeSkip }, () => {
-    const fixture = launcherFixture("oversized-status-document", { status: true });
-    mkdirSync(join(fixture.binary, ".."), { recursive: true });
-    writeFileSync(
-      fixture.binary,
-      "#!/bin/sh\nhead -c 1100000 /dev/zero | tr '\\0' a\n",
-      { mode: 0o755 },
-    );
-
-    const child = spawnSync(bin, [fixture.launcher, "skill", "status", "--json"], {
+    const child = spawnSync(bin, [fixture.launcher, "version"], {
       encoding: "utf8",
     });
 
     assert.equal(child.status, 9);
     assert.equal(child.signal, null);
     assert.equal(child.stdout, "");
-    assert.equal(child.stderr, "pi-worker: stdout exceeded the native capture limit\n");
-    assert.doesNotMatch(child.stderr, /stack|at /i);
+    assert.equal(child.stderr, "pi-worker: native process could not be started\n");
   });
-
-  for (const [name, args] of [
-    ["ordinary command", ["version"]],
-    ["skill status human", ["skill", "status"]],
-    ["skill status JSON", ["skill", "status", "--json"]],
-  ]) {
-    test(`missing staged binary has the documented failure shape for ${name}`, { skip: unsupportedNativeSkip }, () => {
-      const fixture = launcherFixture(`missing-binary-${name.replaceAll(" ", "-")}`, {
-        status: args[0] === "skill",
-      });
-      assert.equal(existsSync(fixture.binary), false);
-
-      const child = spawnSync(bin, [fixture.launcher, ...args], {
-        encoding: "utf8",
-      });
-
-      assert.equal(child.status, 9);
-      assert.equal(child.signal, null);
-      assert.equal(child.stdout, "");
-      assert.equal(child.stderr, "pi-worker: native process could not be started\n");
-      assert.doesNotMatch(child.stderr, /stack|at /i);
-      for (const installPath of [fixture.packageRoot, realpathSync(fixture.packageRoot)]) {
-        assert.doesNotMatch(child.stderr, new RegExp(installPath.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&")));
-      }
-      if (args[2] === "--json") assert.equal(child.stdout.trim(), "", "internal failure emits no JSON document");
-    });
-  }
 
   test("entrypoint renders one sanitized unsupported-platform diagnostic without spawning", () => {
     const packageRoot = join(fixturesDir, "package-unsupported-platform");
@@ -779,40 +601,6 @@ describe("launcher process behavior", () => {
     assert.equal(child.status, 141);
     assert.equal(child.signal, null);
     assert.equal(child.stderr, "");
-  });
-
-  test("captured helper settles with the SIGPIPE status when the child dies by it", { timeout: 5_000 }, async () => {
-    const result = await runNativeCaptured(pipeFixture, [], { maxOutputBytes: 1024 });
-
-    assert.equal(result.code, 141);
-  });
-
-  test("captured helper resolves the child exit code after forwarding a handled signal", { timeout: 5_000 }, async (t) => {
-    const ready = fixture(`captured-cancel-ready-${process.pid}`);
-    rmSync(ready, { force: true });
-    // A regression that re-raises the forwarded signal would otherwise kill
-    // this test process before the assertion below can run.
-    const guard = () => {};
-    process.on("SIGTERM", guard);
-    t.after(() => {
-      process.off("SIGTERM", guard);
-      rmSync(ready, { force: true });
-    });
-
-    let timer;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(null), 2_000);
-    });
-    const resultPromise = runNativeCaptured(cancelFixture, [ready], { maxOutputBytes: 1024 });
-    await waitForFile(ready);
-    assert.equal(process.kill(process.pid, "SIGTERM"), true);
-    const result = await Promise.race([resultPromise, timeout]);
-    clearTimeout(timer);
-
-    assert.ok(result, "runNativeCaptured did not resolve after the child exited with a code");
-    assert.equal(result.code, 8);
-    assert.equal(result.signal, null);
-    assert.match(result.stdout, /cancelled/);
   });
 
   test("forwards a terminal process-group SIGINT exactly once", { timeout: 5_000 }, async (t) => {

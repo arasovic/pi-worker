@@ -24,7 +24,7 @@ import {
 } from "../lib/skill-rules.mjs";
 
 const npmRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const generatedPath = join(npmRoot, "generated", "skills-rules.json");
+const generatedPath = join(npmRoot, "..", "internal", "skillinstall", "agents.json");
 const extractorPath = join(npmRoot, "scripts", "extract-skills-rules.mjs");
 
 function sourceFixture() {

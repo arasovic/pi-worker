@@ -26,8 +26,8 @@
     "pi-worker": "npm/bin/pi-worker.mjs"
   },
   "files": [
+    "internal/skillinstall/agents.json",
     "npm/bin/",
-    "npm/generated/",
     "npm/lib/",
     "npm/native/",
     "npm/scripts/postinstall.mjs",
@@ -45,7 +45,7 @@
     "postinstall": "node npm/scripts/postinstall.mjs",
     "stage": "node npm/scripts/stage-package.mjs",
     "test": "GIT_INDEX_FILE=/nonexistent/index node --test --import ./npm/test/prerequisites.mjs npm/test/*.test.mjs",
-    "check:rules": "node npm/scripts/extract-skills-rules.mjs --check npm/generated/skills-rules.json",
+    "check:rules": "node npm/scripts/extract-skills-rules.mjs --check internal/skillinstall/agents.json",
     "check:notices": "go run ./tools/notices --check THIRD_PARTY_NOTICES",
     "check:piversion": "go run ./tools/piversion --check",
     "check:hygiene": "node npm/scripts/check-hygiene.mjs",

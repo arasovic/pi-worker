@@ -14,7 +14,7 @@ import { writeReceipt } from "../lib/skill-receipt.mjs";
 import { PINNED_SKILLS_VERSION } from "../lib/skill-rules.mjs";
 import { classifyTarget, hashSkillTree } from "../lib/skill-tree.mjs";
 
-const realRulesPath = fileURLToPath(new URL("../generated/skills-rules.json", import.meta.url));
+const realRulesPath = fileURLToPath(new URL("../../internal/skillinstall/agents.json", import.meta.url));
 const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
 const SAFE_RETRY = "pi-worker skill install";
 const OWNER_DEATH_GUARD_SNIPPET = `const ownerPid = process.ppid;

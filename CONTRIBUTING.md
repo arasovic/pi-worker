@@ -141,7 +141,7 @@ on its own branch:
   `EXPECTED_NO_GLOBAL_TARGET_COUNT` in `npm/lib/skill-rules.mjs`, updates the
   `skills@…` prose in `README.md` and `docs/usage.md`, and regenerates the
   bundle with `node npm/scripts/extract-skills-rules.mjs --write
-  npm/generated/skills-rules.json`. The counts are not to be guessed: the
+  internal/skillinstall/agents.json`. The counts are not to be guessed: the
   generator prints the measured values in its
   `rule count mismatch (agents=…, global=…, no-global=…)` error, and those are
   what gets written. If the `engines.node` derivation assertion in

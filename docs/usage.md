@@ -218,9 +218,10 @@ pi-worker skill status [--json]
 - `skill receipt-path` reports the absolute path where the installer receipt is
   stored.
 - `skill status` reads and verifies that receipt, including managed/affected
-  target status and recovery instructions. The npm launcher also probes live
-  global skill targets without adopting or changing them. It is read-only: it
-  never installs, repairs, removes, or adopts a skill.
+  target status and recovery instructions. It also looks for skills that the
+  receipt does not name, in the global skill directories of all known coding
+  agents. It is read-only: it never installs, repairs, removes, or adopts a
+  skill.
 - `--json` emits one complete `schemaVersion: 1` document with `status`,
   `receiptPath`, `installerVersion` (the version recorded when the install
   ran), `programVersion` (the version of the binary producing the document),
@@ -238,10 +239,9 @@ pi-worker skill status [--json]
   build reports `programVersion` `dev` and never reports `stale`, because a
   dev build does not name a release it could compare against.
 - `externalInspection.state` is always `performed` or `unavailable`, and
-  `targets` is always an array. Standalone native binaries report
-  `unavailable`; the npm launcher reports `performed` only after every global
+  `targets` is always an array. It is `performed` only when every global
   target was resolved and inspected. Any partial failure discards all external
-  findings. Missing paths are successful absence.
+  findings, and stderr says why. Missing paths are successful absence.
 - External findings are informational and never change the receipt-derived
   exit code. Known identity markers are externally managed and may be stale;
   unknown or absent markers require manual inspection. Markerless, foreign,

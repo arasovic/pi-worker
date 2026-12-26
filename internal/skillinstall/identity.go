@@ -3,6 +3,7 @@ package skillinstall
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,23 +18,34 @@ const (
 
 const skillFile = "SKILL.md"
 
-// hasValidSkillIdentity reports whether the directory at path holds this skill,
-// which needs the marker file and a skill file that names pi-worker.
-func hasValidSkillIdentity(path string) bool {
-	before, err := os.Lstat(path)
-	if err != nil || !before.IsDir() {
-		return false
+// identityOf says whose skill is at path, which is a directory or a link to one.
+// This skill has the marker file and a skill file that names pi-worker.
+func identityOf(path string) (ExternalIdentity, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
 	}
-	identity, err := readStableRegularFile(filepath.Join(path, IdentityFile), int64(len(IdentityContent)))
-	if err != nil || string(identity) != IdentityContent {
-		return false
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s is not a directory", path)
 	}
 	skill, err := readStableRegularFile(filepath.Join(path, skillFile), maxReceiptBytes)
 	if err != nil || !hasPiWorkerFrontMatter(skill) {
-		return false
+		return ExternalIdentityNone, nil
 	}
-	after, err := os.Lstat(path)
-	return err == nil && after.IsDir() && os.SameFile(before, after)
+	marker, err := readStableRegularFile(filepath.Join(path, IdentityFile), maxReceiptBytes)
+	switch {
+	case err != nil:
+		return ExternalIdentityNone, nil
+	case string(marker) == IdentityContent:
+		return ExternalIdentityCurrent, nil
+	}
+	return ExternalIdentityUnknown, nil
+}
+
+// holdsSkill reports whether this skill is at path.
+func holdsSkill(path string) bool {
+	identity, err := identityOf(path)
+	return err == nil && identity == ExternalIdentityCurrent
 }
 
 // hasPiWorkerFrontMatter accepts a closed front matter block of key and value
@@ -97,7 +109,7 @@ func hasVerifiedReceiptEvidence(r Receipt) bool {
 			canonical = append(canonical, target)
 		}
 	}
-	if len(canonical) != 1 || !hasValidSkillIdentity(canonical[0].Path) {
+	if len(canonical) != 1 || !holdsSkill(canonical[0].Path) {
 		return false
 	}
 	sum := sha256.Sum256([]byte(IdentityContent))
