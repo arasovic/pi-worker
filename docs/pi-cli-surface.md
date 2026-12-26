@@ -439,9 +439,48 @@ written (Pi Worker creates it before Pi starts), and the system prompt gained
 a model section; those are behaviours the model sees, not an RPC surface Pi
 Worker parses.
 
+The surface was re-probed on 2026-12-26 against 1.11.0 (2026-12-21). 1.12.0
+was one day old and is not covered. 1.10.0 and 1.11.0 were installed with
+`npm i --ignore-scripts` into empty scratch directories, and the global
+installation stayed at 1.10.0 during the probes. All `@earendil-works/*`
+dependencies remain exact pins. Of the others only `minimatch` changed (11.0.9 to
+11.0.13). `bin` and `engines.node` (`>=22.19.0`) are unchanged. `pi --help` is
+identical to 1.10.0. So are all `.js` and `.d.ts` files in `dist/modes/rpc/` and
+every other file of that kind in `dist/modes/` outside the interactive mode. The
+promptless/no-inference RPC probe described for 1.0.0, now switching between two
+catalog models and steering `pi-worker-1.11.0-probe`, gave the same answers on
+1.10.0, on 1.11.0, and on a copy of the 1.11.0 installation with every dependency
+removed. The RPC process exited 0 each time. MCP isolation, re-measured with the
+1.0.0 recipe on the same three installations, started the server without
+`--no-extensions` and did not start it with Pi Worker's exact launch flags.
+`npm run check:livepiprobe` passed on the full installation and on the copy
+without dependencies. Thus `pi --version` still identifies the Pi code Pi Worker
+runs. `pi-worker models --json` returned the identical answer on 1.10.0 and
+1.11.0 the same day (173 selectors). `pi-worker run --timeout 3s` on 1.11.0
+exited 7 with outcome `timeout` and no leftover Pi process. `pi-worker doctor` on
+1.11.0 before the pin moved reported an unverified version warning with
+`ready: yes`. With the pin moved, real tasks on 1.11.0 gave the expected outcomes
+for a declared write with `--verify`, an undeclared write (exit 4), two workers in a
+`--worktree` checkout with thinking `high`, a `--background` run read with
+`runs wait`, and a cancelled run (exit 8).
+
+`RETRYABLE_PROVIDER_ERROR_PATTERN` gained `schema_enforcement_failed` in 1.11.0.
+`isRetryableAssistantError` still returns false for `Upstream incomplete:
+missing_terminal_event` and `upstream stream ended early
+(missing_terminal_event)`, so the issue #439 reading still holds. The source has
+one change at startup that can reach a run. With a Radius login, Pi waits up to
+five seconds for that provider's catalog before it picks a default model. This was
+not exercised, because no Radius login was at hand. The model sees that the file
+tools keep a leading `@` and Unicode spaces in a path, and that `read` names the
+file of an image. Pi Worker takes changed paths from git and does not parse
+either. No Pi Worker production adaptation was needed. The remaining 1.11.0
+changes do not reach Pi Worker: the interactive TUI, decision and image models in
+`models.json`, provider catalogs and default models, Radius billing labels,
+codemode messages, the extension and SDK API, and the shell lookup on Windows.
+
 ## Compatibility gate
 
-**Gate result: pass for Pi 1.10.0.** The expected `--mode rpc` surface and all
+**Gate result: pass for Pi 1.11.0.** The expected `--mode rpc` surface and all
 required flags are present. Pin or re-probe this exact surface before allowing
 an unpinned Pi upgrade, because RPC command names and event shapes are not
 guaranteed stable by this document.
