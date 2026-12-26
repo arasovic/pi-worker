@@ -236,6 +236,7 @@ func TestRunThatCannotStart(t *testing.T) {
 		stderr string
 	}{
 		{name: "a worktree outside a repository", extra: []string{"--worktree", "probe"}, code: 2, stderr: "git"},
+		{name: "a check that is not valid UTF-8", extra: []string{"--verify", "ls bad\xff.txt"}, code: 2, stderr: `not valid UTF-8: "bad\xff.txt"`},
 		{name: "a platform without supervised runs", change: func(env *environment) { env.supportsRuns = func() bool { return false } },
 			code: 9, stderr: "pi-worker: run is not supported on this platform\n"},
 		{name: "no records directory", change: func(env *environment) { env.recordsDir = func() (string, error) { return "", errors.New("no home") } },

@@ -29,6 +29,9 @@ const requestLimit = 64 << 20
 // than requestLimit.
 var ErrRequestTooLarge = errors.New("start request too large")
 
+// ErrNotUTF8 reports a path or an argument that the JSON of a run cannot carry.
+var ErrNotUTF8 = errors.New("not valid UTF-8")
+
 // Request is one run as handed to a supervisor. It carries everything the
 // supervisor needs, so it derives nothing from the process that started it.
 type Request struct {
@@ -79,7 +82,25 @@ func validateRequest(req Request) error {
 	if err := validateTasks(req.Tasks); err != nil {
 		return err
 	}
+	if err := validateUTF8(req); err != nil {
+		return err
+	}
 	return validateWorktree(req.Worktree)
+}
+
+// validateUTF8 refuses what JSON would change on the way. The run would work with
+// another path than the one it was given.
+func validateUTF8(req Request) error {
+	values := append([]string{req.Workspace, req.BackgroundRoot}, req.Verify...)
+	for _, task := range req.Tasks {
+		values = append(values, task.Writes.Paths...)
+	}
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return fmt.Errorf("%w: %q", ErrNotUTF8, value)
+		}
+	}
+	return nil
 }
 
 func validateTasks(tasks []run.Task) error {

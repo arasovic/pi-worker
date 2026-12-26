@@ -87,6 +87,10 @@ func TestEncodeRequestRejects(t *testing.T) {
 		{"bad worktree name", func(r *Request) { r.Worktree.Name = "Bad!" }, "invalid name"},
 		{"foreign worktree branch", func(r *Request) { r.Worktree.Branch = "main" }, "branch must be run/"},
 		{"no pi executable", func(r *Request) { r.PiExecutable = "" }, "piExecutable is required"},
+		{"workspace not in UTF-8", func(r *Request) { r.Workspace = "/re\xffpo" }, `not valid UTF-8: "/re\xffpo"`},
+		{"backgroundRoot not in UTF-8", func(r *Request) { r.BackgroundRoot = "/\xf6" }, `not valid UTF-8: "/\xf6"`},
+		{"verify not in UTF-8", func(r *Request) { r.Verify = []string{"ls", "\xff"} }, `not valid UTF-8: "\xff"`},
+		{"write path not in UTF-8", func(r *Request) { r.Tasks[1].Writes.Paths = []string{"\xff"} }, `not valid UTF-8: "\xff"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := validStartRequest()

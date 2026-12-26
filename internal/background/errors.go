@@ -9,10 +9,11 @@ import (
 )
 
 // IsRefusal reports whether err is Start refusing the run as it was asked for:
-// prompts and data too large to hand over, or a worktree that cannot be made as
-// named. The caller can change either. Every other failure is internal.
+// prompts and data too large to hand over, a path that is not text, or a worktree
+// that cannot be made as named. The caller can change each. Every other failure
+// is internal.
 func IsRefusal(err error) bool {
-	return errors.Is(err, supervisor.ErrRequestTooLarge) || worktree.IsRefusal(err)
+	return errors.Is(err, supervisor.ErrRequestTooLarge) || errors.Is(err, supervisor.ErrNotUTF8) || worktree.IsRefusal(err)
 }
 
 // SupervisorUnavailableError reports a run that is not terminal and whose

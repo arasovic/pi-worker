@@ -683,7 +683,8 @@ Each entry in `files` carries:
 
 - `path`: always present; the path relative to the repository root (not
   to the workspace: a run started in a subdirectory reports that
-  subdirectory's files with its prefix, e.g. `sub/file.txt`)
+  subdirectory's files with its prefix, e.g. `sub/file.txt`). A byte that is
+  not valid UTF-8 reads as U+FFFD
 - `status`: always present; exactly one of `added`, `modified`, `deleted`
 - `added` and `deleted`: always present; the line counts, both `0` for a
   binary file. The content of a link is its target, so a new link counts as

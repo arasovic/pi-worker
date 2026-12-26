@@ -567,7 +567,8 @@ pi-worker runs cancel <id> [--json]
   refused with exit `9`.
 - A start that was refused exits non-zero without leaving a run behind,
   with or without `--background`, and prints no document:
-  `2` when the workspace or the requested private checkout is refused or
+  `2` when the workspace or the requested private checkout is refused, a path
+  or the `--verify` command is not valid UTF-8, or
   the start request is too large (see `### Carried material`),
   `7` when the acceptance handshake ran out of time, `8` when the start
   was cancelled, and `9` for any other internal failure. The handshake
@@ -1179,6 +1180,7 @@ two runs from distinct configuration files do not share a gate.
 - With a task flag, stdin is not read. Text that you pipe into such a run is
   ignored.
 - A prompt must be valid UTF-8; bytes that are not are a usage error that exits `2` before anything starts, whoever supplied the prompt — `--task`, `--task-file`, or stdin.
+- The path of the workspace, the `--writes` paths and the `--verify` command must be valid UTF-8 too, because a run is stored as JSON. Otherwise the start is refused with exit `2`.
 - Default timeout is `30m` per task. Each task's execution budget starts independently after that task receives an admission lease; queue time does not consume it.
 
 ### Workspace and worker sharing
