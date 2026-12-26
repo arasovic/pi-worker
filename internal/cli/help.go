@@ -67,8 +67,8 @@ Flags:
                          waiting in the queue (up to 15m) is not counted.
                          A worker queues because the whole machine runs at
                          most max-model-workers at once (pi-worker config)
-  --verify <command>     one check run in the workspace after the workers
-                         finish, with its own budget of the same size.
+  --verify <command>     one check run in the workspace after every worker
+                         completed, with its own budget of the same size.
                          Split on spaces, no shell: | & ; < > $ ` + "`" + ` quotes
                          and backslashes are refused; put more in a script
   --worktree <name>      work in a new checkout at
@@ -273,7 +273,8 @@ install       installs or updates the skill of this pi-worker for every
               coding agent it finds, then prints what status prints. It
               needs no network and replaces only a skill that pi-worker
               installed and nobody changed. npm up to version 11 does the
-              same when it installs pi-worker, npm 12 does not
+              same when it installs pi-worker, npm 12 only when you have
+              allowed its install script
 status        read-only: checks the installer's receipt against the files
               on disk and names a recovery command when they disagree.
               stale means the files are intact but an older release
