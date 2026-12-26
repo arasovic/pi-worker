@@ -2,12 +2,18 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
 )
+
+// recordWait bounds the wait for another git to finish with the record of its
+// worktree.
+const recordWait = time.Second
 
 // repository runs the git commands of this package. Tests put their own
 // function in git.
@@ -23,11 +29,24 @@ func newRepository() repository {
 // says which repository is meant. git sets variables for a hook or an alias that
 // name the checkout and the index it works on, and those must not change.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := gitexec.RunAt(ctx, dir, args...)
-	if err != nil {
-		return "", err
+	for deadline := time.Now().Add(recordWait); ; time.Sleep(10 * time.Millisecond) {
+		out, err := gitexec.RunAt(ctx, dir, args...)
+		if err == nil {
+			return strings.TrimSpace(out), nil
+		}
+		if !metHalfRecord(err) || time.Now().After(deadline) {
+			return "", err
+		}
 	}
-	return strings.TrimSpace(out), nil
+}
+
+// metHalfRecord reports whether git stopped because another git is making or
+// removing a worktree. Some commands read the records of all worktrees first,
+// and in that one the file commondir is empty or gone for a moment. They have not
+// changed anything then, so the command can run again.
+func metHalfRecord(err error) bool {
+	var failed *gitexec.Error
+	return errors.As(err, &failed) && strings.Contains(failed.Stderr, "/commondir")
 }
 
 // resolveMainRoot returns the root of the main worktree of the repository dir

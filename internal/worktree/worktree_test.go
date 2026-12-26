@@ -178,6 +178,25 @@ func TestPrepareReportsAnEndedContextAsSuch(t *testing.T) {
 	}
 }
 
+// While another start makes its worktree, the record of that one is empty for a
+// moment, and git stops at it.
+func TestPrepareBesideAnotherStart(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	mustPrepare(t, root, "other")
+	record := filepath.Join(root, ".git", "worktrees", "other", "commondir")
+	content, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(record, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(100*time.Millisecond, func() { _ = os.WriteFile(record, content, 0o600) })
+
+	mustPrepare(t, root, "probe")
+}
+
 func TestPrepareStartsAtTheHeadItReports(t *testing.T) {
 	t.Parallel()
 	root := newRepo(t)
