@@ -3,6 +3,7 @@ package skillinstall
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -54,10 +55,15 @@ func Inspect(path string) (Inspection, error) {
 
 func inspectReceipt(path string) (Inspection, error) {
 	receipt, err := Load(path)
+	next, nextErr := Load(nextReceiptPath(path))
+	unfinished := nextErr == nil
+	if unfinished {
+		// An install is running or was interrupted. Another one completes it.
+		receipt, err = next, nil
+		receipt.Outcome = OutcomeFailed
+	}
 	if errors.Is(err, fs.ErrNotExist) {
-		insp := newInspection(path, StatusMissing)
-		insp.Recovery = []string{SafeRecoveryCommand}
-		return insp, nil
+		return newInspection(path, StatusMissing), nil
 	}
 	if err != nil {
 		return Inspection{}, err
@@ -65,6 +71,9 @@ func inspectReceipt(path string) (Inspection, error) {
 
 	found := inspectTargets(receipt.Targets)
 	status := found.status(receipt.Outcome)
+	if unfinished {
+		status = StatusFailed
+	}
 	if receipt.Outcome == OutcomeInstalled && !hasVerifiedReceiptEvidence(receipt) {
 		found.verified = nil
 		if status == StatusVerified {
@@ -84,15 +93,19 @@ func inspectReceipt(path string) (Inspection, error) {
 	insp.InstallerVersion = installer
 	insp.ProgramVersion = program
 	insp.VerifiedTargets = append(insp.VerifiedTargets, found.verified...)
-	insp.TrackedTargets = trackedTargetPaths(receipt.Targets)
+	insp.TrackedTargets = slices.AppendSeq(insp.TrackedTargets, maps.Keys(byPlace(receipt.Targets)))
+	slices.Sort(insp.TrackedTargets)
 	insp.AffectedTargets = sortedByPath(receipt.AffectedTargets)
-	insp.Recovery = recoveryFor(receipt, status, found)
 	return insp, nil
 }
 
-// newInspection returns a document with no targets. Its lists are empty and not
-// nil, so they print as [].
+// newInspection returns a document with no targets. Its lists are never nil, so
+// that an empty one prints as [].
 func newInspection(path string, status InspectionStatus) Inspection {
+	recovery := []string{}
+	if status != StatusVerified && status != StatusSkipped {
+		recovery = append(recovery, SafeRecoveryCommand)
+	}
 	return Inspection{
 		SchemaVersion:   SchemaVersion,
 		ReceiptPath:     path,
@@ -100,7 +113,7 @@ func newInspection(path string, status InspectionStatus) Inspection {
 		VerifiedTargets: []string{},
 		TrackedTargets:  []string{},
 		AffectedTargets: []AffectedTarget{},
-		Recovery:        []string{},
+		Recovery:        recovery,
 	}
 }
 
@@ -111,82 +124,10 @@ func versionWithoutReleasePrefix(version string) string {
 	return version
 }
 
-// trackedTargetPaths lists what the receipt tracks, which is each directory and
-// each link of a directory of links.
-func trackedTargetPaths(targets []Target) []string {
-	paths := []string{}
-	for _, target := range targets {
-		if target.Kind != targetKindSymlink {
-			paths = append(paths, filepath.Clean(target.Path))
-			continue
-		}
-		for _, file := range target.Files {
-			paths = append(paths, joinReceiptPath(target.Path, file.Path))
-		}
-	}
-	sort.Strings(paths)
-	return slices.Compact(paths)
-}
-
 func sortedByPath(targets []AffectedTarget) []AffectedTarget {
 	sorted := append([]AffectedTarget{}, targets...)
 	sort.Slice(sorted, func(i, j int) bool {
 		return filepath.Clean(sorted[i].Path) < filepath.Clean(sorted[j].Path)
 	})
 	return sorted
-}
-
-// recoveryFor returns the commands the document may tell the user to run. A
-// command from the receipt is passed on only when it is one that is known.
-func recoveryFor(r Receipt, status InspectionStatus, found targetReport) []string {
-	failedOrSkipped := r.Outcome == OutcomeFailed || r.Outcome == OutcomeSkipped
-	switch {
-	case status == StatusStale,
-		failedOrSkipped && slices.Equal(r.Recovery, []string{SafeRecoveryCommand}),
-		!failedOrSkipped && len(found.missing) > 0:
-		return []string{SafeRecoveryCommand}
-	case mayRemoveGlobally(r, found):
-		return append([]string{}, r.Recovery...)
-	}
-	return []string{}
-}
-
-// mayRemoveGlobally reports whether the global remove command of a blocked
-// receipt is safe to show. That needs every affected path to be one the user was
-// told to back up, and the changed targets to be exactly those the receipt calls
-// drifted.
-func mayRemoveGlobally(r Receipt, found targetReport) bool {
-	globalRemove := []string{"npx --yes skills@" + PinnedSkillsVersion + " remove pi-worker -g -y", SafeRecoveryCommand}
-	if r.Outcome != OutcomeBlocked || len(found.missing) > 0 || !slices.Equal(r.Recovery, globalRemove) {
-		return false
-	}
-	targets := map[string]bool{}
-	for _, target := range r.Targets {
-		targets[filepath.Clean(target.Path)] = true
-	}
-	drifted := map[string]bool{}
-	for _, affected := range r.AffectedTargets {
-		clean := filepath.Clean(affected.Path)
-		switch affected.State {
-		case AffectedUnmanaged:
-			if filepath.Base(clean) != skillName || !holdsSkill(affected.Path) || !asksToBackUp(affected) {
-				return false
-			}
-		case AffectedDrifted:
-			if !targets[clean] || !asksToBackUp(affected) {
-				return false
-			}
-			drifted[clean] = true
-		default:
-			return false
-		}
-	}
-	if len(drifted) != len(found.drifted) {
-		return false
-	}
-	return !slices.ContainsFunc(found.drifted, func(path string) bool { return !drifted[path] })
-}
-
-func asksToBackUp(affected AffectedTarget) bool {
-	return len(affected.Recovery) > 0 && affected.Recovery[0] == "Inspect and back up "+affected.Path+" before retrying."
 }

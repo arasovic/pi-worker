@@ -1,8 +1,6 @@
 package skillinstall
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,13 +110,11 @@ func hasVerifiedReceiptEvidence(r Receipt) bool {
 	if len(canonical) != 1 || !holdsSkill(canonical[0].Path) {
 		return false
 	}
-	sum := sha256.Sum256([]byte(IdentityContent))
-	identityHash := hex.EncodeToString(sum[:])
 	marker, skill := false, false
 	for _, file := range canonical[0].Files {
 		switch filepath.Clean(file.Path) {
 		case IdentityFile:
-			if !strings.EqualFold(file.SHA256, identityHash) {
+			if !strings.EqualFold(file.SHA256, hashOf([]byte(IdentityContent))) {
 				return false
 			}
 			marker = true

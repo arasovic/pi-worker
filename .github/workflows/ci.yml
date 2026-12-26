@@ -200,6 +200,10 @@ jobs:
           test -f "$tmp/home/.agents/skills/pi-worker/SKILL.md"
           receipt="$(HOME="$tmp/home" "$tmp/prefix/bin/pi-worker" skill receipt-path --json | node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0, "utf8")).receiptPath)')"
           test -f "$receipt"
+          # Something else in the place of the skill does not stop the package.
+          mkdir -p "$tmp/taken/.agents/skills/pi-worker" "$tmp/prefix-taken"
+          HOME="$tmp/taken" npm install -g --foreground-scripts --prefix "$tmp/prefix-taken" "$tmp/$tarball"
+          test -x "$tmp/prefix-taken/bin/pi-worker"
           # npm 12 does not run the install script.
           mkdir -p "$tmp/home12" "$tmp/prefix12"
           HOME="$tmp/home12" npx --yes npm@12.2.3 install -g --prefix "$tmp/prefix12" "$tmp/$tarball"

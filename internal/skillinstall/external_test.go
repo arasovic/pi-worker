@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 )
 
@@ -46,7 +45,7 @@ func TestSkillPlacesFollowTheRulesOfTheAgents(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", " "+filepath.Join(home, "claude")+" ")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	makeDir(t, filepath.Join(home, ".clawdbot"))
-	places, err := skillPlaces()
+	places, err := skillPlaces(home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +59,8 @@ func TestSkillPlacesFollowTheRulesOfTheAgents(t *testing.T) {
 		".clawdbot":    true, // the first of three names that exists
 		".openclaw":    false,
 	} {
-		if place := filepath.Join(home, directory, "skills", skillName); slices.Contains(places, place) != want {
+		place := filepath.Join(home, directory, "skills", skillName)
+		if _, listed := places[place]; listed != want {
 			t.Errorf("places have %s = %v, want %v", place, !want, want)
 		}
 	}

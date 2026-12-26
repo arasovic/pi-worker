@@ -42,7 +42,7 @@ func blockedReceipt(root string) Receipt {
 	receipt := newReceipt(OutcomeBlocked, Target{
 		Path:  filepath.Join(root, "target"),
 		Kind:  targetKindCanonical,
-		Files: []FileHash{{Path: "one.txt", SHA256: hashString("one")}},
+		Files: []FileHash{{Path: "one.txt", SHA256: hashOf([]byte("one"))}},
 	})
 	receipt.AffectedTargets = []AffectedTarget{affectedAt(filepath.Join(root, "pi-worker"), AffectedDrifted)}
 	receipt.Recovery = []string{"recover"}

@@ -77,42 +77,22 @@ func (r targetReport) status(outcome Outcome) InspectionStatus {
 	return StatusFailed
 }
 
-// inspectTarget checks the directory at path, and checks again afterwards that
-// the same directory still has the name.
 func inspectTarget(path string, target Target) targetState {
-	before, err := os.Lstat(path)
-	if err != nil {
-		return stateOfError(err)
-	}
-	if !before.IsDir() {
-		return targetDrifted
-	}
-	var state targetState
 	if target.Kind == targetKindSymlink {
-		state = inspectLinks(path, target.Files)
-	} else {
-		state = inspectExactTree(path, target.Files)
+		return inspectLinks(path, target.Files)
 	}
-	after, err := os.Lstat(path)
-	if err != nil {
-		return stateOfError(err)
-	}
-	if !after.IsDir() || !os.SameFile(before, after) {
-		return targetDrifted
-	}
-	return state
+	return inspectExactTree(path, target.Files)
 }
 
 // inspectLinks checks the recorded links. The directory may hold other entries,
-// which the receipt does not describe.
+// which the receipt does not describe, and may be a link itself.
 func inspectLinks(root string, files []FileHash) targetState {
 	for _, file := range files {
 		destination, err := os.Readlink(joinReceiptPath(root, file.Path))
 		if err != nil {
 			return stateOfError(err)
 		}
-		sum := sha256.Sum256([]byte(destination))
-		if !strings.EqualFold(hex.EncodeToString(sum[:]), file.SHA256) {
+		if !strings.EqualFold(hashOf([]byte(destination)), file.SHA256) {
 			return targetDrifted
 		}
 	}
@@ -233,6 +213,11 @@ func (t *exactTree) check(path, relative string) targetState {
 	}
 	t.seen[relative] = true
 	return targetVerified
+}
+
+func hashOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // hashRegularFile returns the SHA-256 of the file at path. It fails when the

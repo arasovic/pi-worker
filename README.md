@@ -39,7 +39,7 @@ Requirements: Node.js 22.20+, a [Pi](https://pi.dev/) CLI with provider authenti
 
    Run both again to update. A warning of npm about the install script of `pi-worker` needs no action, because the second command does the same work.
 
-   `go install github.com/arasovic/pi-worker/cmd/pi-worker@latest` gives you the binary without the skill. `npx --yes pi-worker skill install` adds it.
+   Without npm, `go install github.com/arasovic/pi-worker/cmd/pi-worker@latest` takes the place of the first command.
 
 2. **Pick a model.** Replace `provider/model` with one exact selector printed by `pi-worker models`.
 

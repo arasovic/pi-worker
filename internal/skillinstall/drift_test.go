@@ -37,7 +37,7 @@ func TestInspectExactTree(t *testing.T) {
 			for i := range directoryReadBatchSize {
 				name := fmt.Sprintf("more-%03d.txt", i)
 				writeFile(t, filepath.Join(root, name), name)
-				target.Files = append(target.Files, FileHash{Path: name, SHA256: hashString(name)})
+				target.Files = append(target.Files, FileHash{Path: name, SHA256: hashOf([]byte(name))})
 			}
 		}, want: StatusVerified},
 
@@ -106,7 +106,7 @@ func TestInspectLinks(t *testing.T) {
 			replaceWithLink(t, link, "destination")
 			test.change(t, link)
 
-			target := Target{Path: root, Kind: targetKindSymlink, Files: []FileHash{{Path: "pi-worker", SHA256: hashString("destination")}}}
+			target := Target{Path: root, Kind: targetKindSymlink, Files: []FileHash{{Path: "pi-worker", SHA256: hashOf([]byte("destination"))}}}
 			if got := targetStatus(target); got != test.want {
 				t.Fatalf("status = %q, want %q", got, test.want)
 			}

@@ -42,8 +42,8 @@ npm install -g pi-worker
 pi-worker skill install
 ```
 
-The binary alone can be installed from the public Go module. The skill is not in
-the binary, and `npx --yes pi-worker skill install` adds it:
+The binary alone can be installed from the public Go module. It contains the
+skill too, so `pi-worker skill install` works without npm:
 
 ```sh
 go install github.com/arasovic/pi-worker/cmd/pi-worker@latest
@@ -77,29 +77,38 @@ commands in this document.
 
 ## Skill installation
 
-`pi-worker skill install` installs the bundled provider-neutral `pi-worker`
-skill for detected agent targets via pinned `skills@1.7.0`. It needs no network.
-It records an `installed`, `blocked`, `skipped`, or `failed` outcome in the
-durable receipt. Existing conflicts may block, skip, or fail without overwriting
-them. Then it prints what `pi-worker skill status` prints.
+`pi-worker skill install` installs the skill of the running version for every
+coding agent it finds on this machine. It needs no network. The skill goes to
+`~/.agents/skills/pi-worker`, where many agents look for skills. An agent that
+looks only in a directory of its own gets a link there.
 
-The npm package also has an install script that does the same install. npm runs
+The command replaces only what an earlier install left and nobody changed. It
+records one of these outcomes in the receipt, and then prints what
+`pi-worker skill status` prints:
+
+- `installed`: every agent that was found has the skill of this version.
+- `blocked`: a place holds a changed skill, or something else with the name
+  `pi-worker`. Nothing was installed. The report names each place and what to do
+  with it.
+- `skipped`: this skill was installed in another way, for example as a link to a
+  directory of your own. Nothing was installed.
+- `failed`: a place could not be written, and stderr names it. The next install
+  tries again.
+
+`pi-worker skill status` reports an interrupted install as `failed`, and the next
+install completes it. Installs that run at the same time wait for each other.
+
+The npm package also has an install script that runs `skill install`. npm runs
 it up to version 11. npm 12 and current versions of pnpm and Bun run it only when
-the user has allowed it. `pi-worker skill install` does not need the script.
+the user has allowed it. Whatever the outcome, the package itself is installed.
 
 npm 11 warns that the install scripts of `pi-worker` are not yet covered by
 `allowScripts`, but runs them. To silence that, and to let npm 12 run them on
 each update, run `npm config set allow-scripts=pi-worker --location=user`,
 keeping any packages you already allow in the comma-separated list.
 
-npm shows the output of the script only with `--foreground-scripts`; otherwise
-run `pi-worker skill status` to see the outcome. In an interactive terminal the
-output is a compact status block with the package version, skill outcome,
-installed target count, and next command. The outcome word is the only colored
-element. CI, `NO_COLOR`, and non-interactive installs retain one plain diagnostic
-line. On an unsupported npm platform or architecture, the script can skip before
-the native CLI creates a receipt; `pi-worker skill status` is unavailable when
-the launcher itself is unsupported.
+npm shows the output of the script only with `--foreground-scripts`. Without it,
+run `pi-worker skill status` to see the outcome.
 
 ## Supported commands
 
@@ -213,8 +222,7 @@ pi-worker skill status [--json]
 - `skill install` installs or updates the skill, as described in
   [Skill installation](#skill-installation). Then it prints the report of
   `skill status` and exits with its code. When nothing was installed, stderr
-  says why. Only the npm package has the skill. A standalone binary exits `3`,
-  names `npx --yes pi-worker skill install` on stderr, and prints no report.
+  says why. A failed install exits `3` also when the report is `verified`.
 - `skill receipt-path` reports the absolute path where the installer receipt is
   stored.
 - `skill status` reads and verifies that receipt, including managed/affected
@@ -244,13 +252,11 @@ pi-worker skill status [--json]
   findings, and stderr says why. Missing paths are successful absence.
 - External findings are informational and never change the receipt-derived
   exit code. Known identity markers are externally managed and may be stale;
-  unknown or absent markers require manual inspection. Markerless, foreign,
-  or mixed content is never overwritten automatically; recovery from a
-  blocked, skipped, or failed install — after backing up and verifying every
-  affected path as recognized content — is
-  `npx --yes skills@1.7.0 remove pi-worker -g -y` followed by
-  `pi-worker skill install`. Never use the global remove command on
-  unrecognized content.
+  unknown or absent markers require manual inspection.
+- `skill install` never overwrites a changed skill, one that was installed in
+  another way, or anything else. To replace such a skill, move each path that the
+  report names to another directory, or delete it. Then run
+  `pi-worker skill install` again.
 - Exit code `0` means the inspection reports `verified`. Missing receipts,
   missing or drifted targets, blocked, skipped, and failed completions, and
   `stale` reports exit `3`.

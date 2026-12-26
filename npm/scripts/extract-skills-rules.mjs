@@ -13,13 +13,11 @@ import {
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  EXPECTED_AGENT_COUNT,
-  EXPECTED_GLOBAL_TARGET_COUNT,
-  EXPECTED_NO_GLOBAL_TARGET_COUNT,
-  PINNED_SKILLS_VERSION,
-  RULE_SCHEMA_VERSION,
-} from "../lib/skill-rules.mjs";
+export const PINNED_SKILLS_VERSION = "1.7.0";
+export const EXPECTED_AGENT_COUNT = 79;
+export const EXPECTED_GLOBAL_TARGET_COUNT = 77;
+export const EXPECTED_NO_GLOBAL_TARGET_COUNT = 2;
+const RULE_SCHEMA_VERSION = 3;
 
 const require = createRequire(import.meta.url);
 const MAX_SOURCE_BYTES = 1024 * 1024;

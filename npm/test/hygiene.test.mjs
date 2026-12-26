@@ -344,7 +344,7 @@ test("trusted release workflow publishes tagged staged artifacts through OIDC", 
   assert.doesNotMatch(workflow, /RELEASE_VERSION:\s*v0\.1\.0/);
 });
 
-test("package Node floor and Go receipt pin are inherited from the pinned skills dependency", () => {
+test("Go receipt pin and installed version are those of the pinned skills dependency", () => {
   const packageManifest = JSON.parse(readFileSync(join(repository, "package.json"), "utf8"));
   const installedSkills = JSON.parse(readFileSync(join(repository, "node_modules", "skills", "package.json"), "utf8"));
   assert.equal(
@@ -360,13 +360,6 @@ test("package Node floor and Go receipt pin are inherited from the pinned skills
     goPin,
     packageManifest.dependencies.skills,
     `internal/skillinstall/receipt.go PinnedSkillsVersion (${goPin}) must match package.json dependencies.skills (${packageManifest.dependencies.skills})`,
-  );
-  assert.equal(
-    packageManifest.engines.node,
-    installedSkills.engines.node,
-    "package.json engines.node is inherited from the exact pinned skills dependency, not chosen independently; " +
-      "when skills' Node floor moves, write the same number in package.json, README.md, docs/usage.md, " +
-      "docs/releasing.md, and the literal in npm/test/readme.test.mjs",
   );
 });
 

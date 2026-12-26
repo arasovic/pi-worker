@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -132,7 +131,6 @@ func TestSkillReceiptPathAndFailures(t *testing.T) {
 		{args: "skill status", setup: at(relative, nil), code: 9, stderr: fmt.Sprintf("skill receipt path must be absolute: %q", relative)},
 		{args: "skill receipt-path", setup: at("", errors.New("no home")), code: 9, stderr: "determine skill receipt path: no home"},
 		{args: "skill status --json", setup: func(cli *testCLI) { cli.useInspection(skillinstall.Inspection{}, errors.New("broken")) }, code: 9, stderr: "inspect skill status: broken"},
-		{args: "skill install --json", setup: func(*testCLI) {}, code: 3, stderr: "the skill comes with the npm package; install it with: npx --yes pi-worker skill install"},
 	} {
 		cli := newTestCLI()
 		test.setup(cli)
@@ -146,13 +144,57 @@ func TestSkillReceiptPathAndFailures(t *testing.T) {
 	}
 }
 
+// "skill install" prints the report of "skill status". Before it, stderr says
+// why the skill was not installed.
+func TestSkillInstall(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		outcome skillinstall.Outcome
+		err     error
+		cancel  bool // the context ends during the installation
+		status  skillinstall.InspectionStatus
+		code    int
+		stderr  string
+	}{
+		{name: "installed", outcome: skillinstall.OutcomeInstalled, status: skillinstall.StatusVerified},
+		{name: "installed before the cancel came", outcome: skillinstall.OutcomeInstalled, cancel: true, status: skillinstall.StatusVerified},
+		{name: "blocked", outcome: skillinstall.OutcomeBlocked, status: skillinstall.StatusBlocked, code: 3, stderr: "pi-worker: skill installation is blocked\n"},
+		{name: "skipped", outcome: skillinstall.OutcomeSkipped, status: skillinstall.StatusSkipped, code: 3, stderr: "pi-worker: the skill was installed in another way and stays as it is\n"},
+		{name: "failed", outcome: skillinstall.OutcomeFailed, err: errors.New("disk full"), status: skillinstall.StatusFailed, code: 3, stderr: "pi-worker: skill installation failed: disk full\n"},
+		{name: "failed and left a verified skill", outcome: skillinstall.OutcomeFailed, err: errors.New("disk full"), status: skillinstall.StatusVerified, code: 3, stderr: "pi-worker: skill installation failed: disk full\n"},
+	} {
+		cli := newTestCLI()
+		cli.useInspection(skillinstall.Inspection{
+			Status: test.status, ReceiptPath: "/r",
+			ExternalInspection: skillinstall.ExternalInspection{State: skillinstall.ExternalInspectionPerformed},
+		}, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		cli.env.installSkill = func(_ context.Context, path string) (skillinstall.Outcome, error) {
+			if path != absoluteReceiptPath {
+				t.Errorf("%s: installed with the receipt %q", test.name, path)
+			}
+			if test.cancel {
+				cancel()
+			}
+			return test.outcome, test.err
+		}
+		code, stdout, stderr := cli.runContext(t, ctx, []string{"skill", "install"}, "")
+		want := "status: " + string(test.status) + "\nreceipt-path: /r\nexternal-inspection: performed\n"
+		if code != test.code || stdout != want || stderr != test.stderr {
+			t.Errorf("%s = (%d, %q, %q), want (%d, %q, %q)", test.name, code, stdout, stderr, test.code, want, test.stderr)
+		}
+	}
+}
+
 // A command whose context ends at any step reports that and prints no result.
 func TestSkillEnded(t *testing.T) {
-	for _, during := range []string{"start", "path", "inspection"} {
-		for _, args := range []string{"skill status --json", "skill receipt-path"} {
-			if during == "inspection" && strings.HasPrefix(args, "skill receipt-path") {
-				continue
-			}
+	for args, steps := range map[string][]string{
+		"skill status --json":  {"start", "path", "inspection"},
+		"skill receipt-path":   {"start", "path"},
+		"skill install --json": {"start", "path", "installation"},
+	} {
+		for _, during := range steps {
 			cli := newTestCLI()
 			ctx, cancel := context.WithCancel(context.Background())
 			end := func(at string) {
@@ -172,6 +214,13 @@ func TestSkillEnded(t *testing.T) {
 				end("inspection")
 				return skillinstall.Inspection{Status: skillinstall.StatusVerified}, nil
 			}
+			cli.env.installSkill = func(ctx context.Context, _ string) (skillinstall.Outcome, error) {
+				if during != "installation" {
+					t.Errorf("%s ended at %s installed the skill", args, during)
+				}
+				end("installation")
+				return skillinstall.OutcomeFailed, ctx.Err()
+			}
 			code, stdout, stderr := cli.runContext(t, ctx, strings.Fields(args), "")
 			if code != 8 || stdout != "" || stderr != "pi-worker: skill cancelled\n" {
 				t.Errorf("%s ended at %s = (%d, %q, %q), want exit 8", args, during, code, stdout, stderr)
@@ -184,30 +233,5 @@ func TestSkillEnded(t *testing.T) {
 	code, stdout, stderr := newTestCLI().runContext(t, ctx, []string{"skill", "status"}, "")
 	if code != 7 || stdout != "" || stderr != "pi-worker: skill timed out\n" {
 		t.Errorf("past its deadline = (%d, %q, %q), want exit 7", code, stdout, stderr)
-	}
-}
-
-// The installer writes this document and Load reads it back.
-func TestDurableReceiptJSONShape(t *testing.T) {
-	data, err := json.Marshal(skillinstall.Receipt{
-		SchemaVersion:    skillinstall.SchemaVersion,
-		InstallerVersion: "0.1.0",
-		SkillsVersion:    "1.7.0",
-		Outcome:          skillinstall.OutcomeSkipped,
-		Targets:          []skillinstall.Target{},
-		AffectedTargets:  []skillinstall.AffectedTarget{},
-		Recovery:         []string{},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = `{"schemaVersion":1,"installerVersion":"0.1.0","skillsVersion":"1.7.0","outcome":"skipped","targets":[],"affectedTargets":[],"recovery":[]}`
-	if string(data) != want {
-		t.Errorf("receipt = %s, want %s", data, want)
-	}
-	path := filepath.Join(t.TempDir(), "receipt.json")
-	writeFile(t, path, want+"\n")
-	if _, err := skillinstall.Load(path); err != nil {
-		t.Errorf("load the written receipt: %v", err)
 	}
 }

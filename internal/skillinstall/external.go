@@ -3,6 +3,7 @@ package skillinstall
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 )
@@ -51,13 +52,19 @@ func inspectExternal(tracked []string) ExternalInspection {
 }
 
 func externalTargets(tracked []string) ([]ExternalTarget, error) {
-	places, err := skillPlaces()
+	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
+	places, err := skillPlaces(home)
+	if err != nil {
+		return nil, err
+	}
+	canonical := canonicalPlace(home)
+	known := slices.Contains(tracked, canonical)
 	targets := []ExternalTarget{}
-	for _, path := range places {
-		if slices.Contains(tracked, path) {
+	for _, path := range slices.Sorted(maps.Keys(places)) {
+		if slices.Contains(tracked, path) || known && leadsTo(path, canonical) {
 			continue
 		}
 		if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
