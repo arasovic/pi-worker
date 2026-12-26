@@ -88,7 +88,7 @@ func TestResultDocument(t *testing.T) {
 		Workers: []pi.WorkerResult{{Model: "acme/m-1", Status: pi.StatusCompleted}},
 		Changes: &gitchange.Changes{Omitted: "why"}, Writes: &gitchange.WriteCheck{Skipped: "why"}}
 	code, stdout, stderr = printed(t, small, jsonOutput)
-	const wantSmall = `{"schemaVersion":1,"status":"completed","outcome":"completed","workers":[{"model":"acme/m-1","status":"completed"}],"changes":{"omitted":"why","totalFiles":0},"writes":{"skipped":"why","undeclaredCount":0}}` + "\n"
+	const wantSmall = `{"schemaVersion":1,"status":"completed","outcome":"completed","workers":[{"model":"acme/m-1","status":"completed"}],"changes":{"omitted":"why","totalFiles":0},"writes":{"skipped":"why"}}` + "\n"
 	if code != 0 || stdout != wantSmall || stderr != "" {
 		t.Errorf("exit %d, stderr %q, document =\n%s\nwant\n%s", code, stderr, stdout, wantSmall)
 	}

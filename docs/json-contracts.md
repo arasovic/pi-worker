@@ -655,13 +655,12 @@ reason a failed measurement reports, and the error of the run as its
 git inspector omits the field entirely. Unlike `git` it is not gated by a
 state change: a run that only left modified
 files behind still carries it, because those files are what it names. It
-carries either a reason it could not be measured or the measurement, never
-both:
+carries either a reason it could not be measured or the measurement:
 
 - `omitted`: present only when the manifest could not be measured; one of
   `unborn head`, `context already done`, `measurement failed`, or
-  `work tree not confirmed`. `files`, `totalFiles`, and `truncated` carry
-  no meaning when it is present
+  `work tree not confirmed`. `files` and `truncated` are absent then, and
+  `totalFiles` is a `0` that means nothing
 - `cause`: present only with `omitted: "measurement failed"`. It names what
   stopped the measurement, for example
   `core.fileMode is false, so git may hide changes`,
@@ -893,8 +892,8 @@ reason it could not run or the verdict, never both:
   some tasks declare and others do not is rejected before the run as a
   usage error, never reported as a skip; so is a run that declares more
   than 10 000 write paths in total. Both exit `2` and print no document.
-  `undeclaredCount`, `undeclared`, and `truncated` carry no meaning when
-  `skipped` is present
+  `skipped` is the only field then. Version 1.4.0 and older also print
+  `undeclaredCount` with it, as a `0` that means nothing
 - `undeclaredCount`: always present on a verdict; the true number of
   paths in `undeclared` — both final changed paths no task declared and
   task-owned output paths proven changed/added/erased after their owner
