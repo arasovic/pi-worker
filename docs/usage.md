@@ -973,7 +973,8 @@ two runs from distinct configuration files do not share a gate.
   long, with the elided middle marked), plus the full
   `pi-worker-verify-*.log` path in the system temp directory when one
   was written; `--json` mode carries `output`, `truncated`, and
-  `logFile` in the `verification` object.
+  `logFile` in the `verification` object. An output above 256 MiB has no
+  log, so a check that prints without end does not fill the disk.
 - A context that expires while the check runs is not a verification
   failure: the run ran out of time and exits the way a timed-out run
   exits (`7`), with the timed-out document.

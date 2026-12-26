@@ -142,6 +142,27 @@ func TestVerifyOutputDropsAPartialLog(t *testing.T) {
 	}
 }
 
+// A log that cannot hold the whole output is of no use, so it gives its space
+// back while the check still runs.
+func TestVerifyOutputGivesALogUpAtOnce(t *testing.T) {
+	for reason, spoil := range map[string]func(*verifyOutput){
+		"a write failed":         func(o *verifyOutput) { o.log.Close() },
+		"the output is too long": func(o *verifyOutput) { o.total = maxVerifyLog },
+	} {
+		var output verifyOutput
+		t.Cleanup(output.discardLog)
+		output.Write(make([]byte, verifyShortBytes+1))
+		path := output.log.Name()
+		spoil(&output)
+
+		output.Write([]byte("more"))
+
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s: %v, want the log removed", reason, err)
+		}
+	}
+}
+
 func TestVerifyExcerptKeepsCharactersWhole(t *testing.T) {
 	const mark = "\u2713" // 3 bytes, straddling each cut
 	head := strings.Repeat("a", verifyHeadBytes-2)
