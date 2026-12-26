@@ -73,10 +73,11 @@ Flags:
                          and backslashes are refused; put more in a script
   --worktree <name>      work in a new checkout at
                          <repo>/.pi-worker/worktrees/<name> on branch
-                         run/<name>, made from HEAD. The run works in its
-                         root, also when you start it in a subdirectory:
-                         --writes and --verify are relative to that root.
-                         A separate directory, not a sandbox
+                         run/<name>, made from HEAD. It has committed files
+                         only, no node_modules or .env. The run works in
+                         its root, also when you start it in a
+                         subdirectory: --writes and --verify are relative
+                         to that root. A separate directory, not a sandbox
   --background           return at once with the run id; follow it with
                          pi-worker runs wait <id> --timeout <slice> --json
   --json                 print one JSON document on stdout; do not pipe it

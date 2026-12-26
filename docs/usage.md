@@ -1116,6 +1116,8 @@ two runs from distinct configuration files do not share a gate.
   - `--task-file` repeated 1..3 times, or
   - no task flags: one task read from stdin.
 - Mixing `--task` and `--task-file` is rejected.
+- With a task flag, stdin is not read. Text that you pipe into such a run is
+  ignored.
 - A prompt must be valid UTF-8; bytes that are not are a usage error that exits `2` before anything starts, whoever supplied the prompt — `--task`, `--task-file`, or stdin.
 - Default timeout is `30m` per task. Each task's execution budget starts independently after that task receives an admission lease; queue time does not consume it.
 
@@ -1145,6 +1147,9 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   on branch `run/<name>`, from `HEAD` — the current `HEAD` of the
   caller's tree. Uncommitted work in the caller's tree is not carried
   into it.
+- So it has committed files only. Ignored files such as `node_modules` or
+  `.env` are not there. When the task or the `--verify` command needs them, a
+  `post-checkout` hook of the repository or the task itself has to make them.
 - The run works in the root of that checkout, also when you start it in a
   subdirectory. Its `--writes` paths and a relative `--verify` program are
   relative to that root. `--task-file` and `--data` are read from the
@@ -1233,7 +1238,8 @@ it gets.
   workspace-relative paths a task intends to write; whitespace around
   each comma-separated path is ignored, and each path is reduced to its
   shortest form, so `src/a/`, `./src/a`, `src//a`, `src/./a`, and a
-  non-escaping interior `..` all name `src/a`. An absolute path is
+  non-escaping interior `..` all name `src/a`. A path that contains a comma
+  cannot be named, declare its directory. An absolute path is
   rejected as a usage error before any worker starts, exiting `2`, and
   the rejection names the remedy — declare paths relative to the
   workspace. In a run with more than one task, `--writes` binds
@@ -1367,7 +1373,8 @@ it gets.
   `--task` or `--task-file`, at most once per task, exactly like
   `--writes`. The value is a comma-separated list of paths, so several
   files per task are allowed; whitespace around each comma-separated
-  path is ignored. In a run with more than one task, `--data` must
+  path is ignored. A file whose path contains a comma cannot be named, pass
+  a copy with another name. In a run with more than one task, `--data` must
   follow the task it applies to — placed before them all, no task can
   be named and the run is rejected with the remedy stated. In a run
   with exactly one task the order carries nothing: `--data` may appear
