@@ -1233,7 +1233,8 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   before the run record is written and before any worker launches —
   exiting `2` and naming the leftover. A checkout git itself refuses
   to create is refused the same way, with git's own words in the
-  message. Outside a git work tree the flag is refused the same way.
+  message. Outside a git work tree and on a branch without a commit the
+  flag is refused the same way.
 - A run that has started never automatically removes its checkout or branch:
   a leftover is reported by the next run that collides with its name. Removal
   is only through the explicit safe `pi-worker worktrees remove` command

@@ -3,6 +3,7 @@ package worktree
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -81,7 +82,10 @@ func (r repository) list(ctx context.Context, cwd string) ([]Entry, error) {
 
 // mergedBranches returns the run branches that are merged into the HEAD of dir.
 func (r repository) mergedBranches(ctx context.Context, dir string) ([]string, error) {
-	head, err := r.git(ctx, dir, "rev-parse", "HEAD")
+	head, err := r.head(ctx, dir)
+	if errors.Is(err, errNoCommit) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve caller HEAD: %w", err)
 	}
