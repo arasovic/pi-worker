@@ -556,6 +556,10 @@ pi-worker runs cancel <id> [--json]
   records directory cannot be resolved, the start is refused with exit
   `9` before any worker starts. A record the supervisor cannot write never fails the
   run and is not reported: the supervisor has no terminal to report to.
+- The records directory has to be on a file system that keeps file locks,
+  because a lock tells a live run from a dead one. A start elsewhere is refused
+  with exit `9`. Directories that Docker Desktop on macOS shares with a container
+  do not keep them. Set `XDG_CONFIG_HOME` to a directory of the container there.
 - A run holds 1 MiB of disk space back for its result, in the file
   `.snapshot.json.tmp-reserve` of its run directory. So the result is stored even
   when the workers have filled the disk. A larger result then loses the workers'

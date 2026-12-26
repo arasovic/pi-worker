@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -63,6 +64,20 @@ func TestOwnerLockStates(t *testing.T) {
 	other.Close()
 	if ok, err := TryLockOwner(other); ok || err == nil {
 		t.Errorf("TryLockOwner of a closed file = %v, %v, want false and an error", ok, err)
+	}
+}
+
+// Some file systems grant a lock and do not keep it. Every reader would take the
+// run for interrupted, so there must be no run.
+func TestAcquireOwnerLockRefusesALockThatIsNotKept(t *testing.T) {
+	dir := t.TempDir()
+	grant := func(fd, how int) error { return nil }
+	f, err := acquireOwnerLock(dir, grant)
+	if f != nil || err == nil || !strings.Contains(err.Error(), "does not keep file locks") {
+		t.Fatalf("acquireOwnerLock = %v, %v, want no lock and the reason", f, err)
+	}
+	if got := ProbeOwnerLock(dir); got != LockAbsent {
+		t.Errorf("probe after the refusal = %v, want LockAbsent", got)
 	}
 }
 
