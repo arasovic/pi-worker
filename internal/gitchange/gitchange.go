@@ -41,7 +41,7 @@ type Baseline struct {
 // taskClaim is what one task declared it writes and what it left there.
 type taskClaim struct {
 	paths   []string             // relative to the repository root
-	settled map[string]fileStamp // set by Settle, see watching
+	settled map[string]fileStamp // nil until Settle, see watching
 	err     error                // why Settle has no stamps
 }
 
@@ -148,8 +148,9 @@ func (b *Baseline) strays() (paths []string, err error) {
 			err = task.err
 			continue
 		}
-		// A task that never started has no settled stamps, so every dirty
-		// path it claimed counts as moved.
+		if task.settled == nil { // never started, so it left what was there
+			task.settled = b.claimedBy(i, b.dirty)
+		}
 		paths = append(paths, movedPaths(task.settled, b.claimedBy(i, stamps))...)
 	}
 	return paths, err

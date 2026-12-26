@@ -1285,7 +1285,8 @@ it gets.
   `writes.undeclared` / `undeclaredCount` fields and the run exits `4`
   with outcome `undeclared-writes`, even though the path was declared by
   its owner. Proven interference means the final identity differs from
-  that settled identity. No JSON field or schema version changes.
+  that settled identity. For a task that never started, the identity from
+  before the run takes its place. No JSON field or schema version changes.
   Identity includes content/kind/executable state and relevant
   directory/nested-repository shape; contents/hashes are never exposed.
   Pi-worker never restores or overwrites files to repair interference.

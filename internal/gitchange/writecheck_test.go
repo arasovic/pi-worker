@@ -83,7 +83,8 @@ func TestSettledTasks(t *testing.T) {
 
 	for _, test := range []struct {
 		name      string
-		workspace string // below the repository root
+		workspace string   // below the repository root
+		before    []string // files of the user, as pairs of path and content
 		claims    [][]string
 		tasks     []work
 		want      []string
@@ -118,6 +119,11 @@ func TestSettledTasks(t *testing.T) {
 			claims: [][]string{{}, {"file.txt"}},
 			tasks:  []work{writes("file.txt", "edited\n")},
 			want:   []string{"file.txt"}},
+		{name: "uncommitted files that a task claimed and never got to",
+			before: []string{"file.txt", "by the user\n", "new.txt", "by the user\n", "notes.txt", "by the user\n"},
+			claims: [][]string{{}, {"file.txt", "new.txt"}},
+			tasks:  []work{writes("new.txt", "tampered\n")},
+			want:   []string{"new.txt"}},
 		// The nested repository fails the stamp of the first task only.
 		{name: "rewriting a settled file after another stamp failed",
 			claims: [][]string{{}, {"file.txt"}, {}},
@@ -137,6 +143,7 @@ func TestSettledTasks(t *testing.T) {
 			dir := newRepo(t)
 			write(t, dir, "sub/.keep", "")
 			commitAll(t, dir)
+			writes(test.before...)(t, dir)
 			var tasks []func()
 			for _, task := range test.tasks {
 				tasks = append(tasks, func() { task(t, dir) })
