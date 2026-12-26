@@ -100,6 +100,7 @@ func interruptContext() (context.Context, context.CancelFunc) {
 	if !signal.Ignored(syscall.SIGHUP) {
 		signals = append(signals, syscall.SIGHUP)
 	}
+	handleContinue()
 	return signal.NotifyContext(context.Background(), signals...)
 }
 
