@@ -86,7 +86,7 @@ type testCLI struct {
 func newTestCLI() *testCLI { return &testCLI{env: testMachine} }
 
 func (cli *testCLI) app(stdin io.Reader, stdout, stderr io.Writer) *app {
-	return &app{stdin: stdin, stdout: stdout, stderr: stderr, env: cli.env}
+	return newApp(stdin, stdout, stderr, cli.env)
 }
 
 // execute runs one command line whose work is cancelled by ctx, so that a test

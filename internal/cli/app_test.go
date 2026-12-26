@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -146,6 +148,29 @@ func TestCommandArgumentErrors(t *testing.T) {
 		if want := "pi-worker: " + test.reason + "\n" + usageText; code != 2 || stdout != "" || stderr != want {
 			t.Errorf("%q = (%d, %q, %q), want (2, \"\", %q)", test.args, code, stdout, stderr, want)
 		}
+	}
+}
+
+// Answers, file names and the output of a check are printed as text, whatever a
+// terminal would do with them. A JSON document keeps every character.
+func TestOutputDoesNotControlTheTerminal(t *testing.T) {
+	const text = "\x1b[2A\x1b[1;31mred\x1b[0m\x1b[K \x1b]0;title\a\rover\r\n\t\x7f\u009b2J é"
+	const shown = `red \u001b]0;title\u0007\u000dover` + "\r\n\t" + `\u007f\u009b2J é`
+	var stdout, stderr bytes.Buffer
+	a := newTestCLI().app(nil, &stdout, &stderr)
+
+	n, err := a.stdout.Write([]byte(text))
+	if n != len(text) || err != nil || stdout.String() != shown {
+		t.Errorf("stdout = %q, %d, %v, want %q, %d", stdout.String(), n, err, shown, len(text))
+	}
+	if a.fail("%s", text); stderr.String() != "pi-worker: "+shown+"\n" {
+		t.Errorf("stderr = %q, want %q", stderr.String(), shown)
+	}
+	stdout.Reset()
+	a.printJSON("text", text)
+	var decoded string
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil || decoded != text || strings.ContainsAny(stdout.String(), "\x7f\u009b") {
+		t.Errorf("document = %q (%v), want one that decodes to %q", stdout.String(), err, text)
 	}
 }
 

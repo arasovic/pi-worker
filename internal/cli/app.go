@@ -19,6 +19,10 @@ type app struct {
 	env            environment
 }
 
+func newApp(stdin io.Reader, stdout, stderr io.Writer, env environment) *app {
+	return &app{stdin: stdin, stdout: textWriter{stdout}, stderr: textWriter{stderr}, env: env}
+}
+
 // command is one top-level command.
 type command struct {
 	name, help string
@@ -56,8 +60,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return code
 		}
 	}
-	a := &app{stdin: stdin, stdout: stdout, stderr: stderr, env: systemEnvironment()}
-	return a.run(args)
+	return newApp(stdin, stdout, stderr, systemEnvironment()).run(args)
 }
 
 func (a *app) run(args []string) int {

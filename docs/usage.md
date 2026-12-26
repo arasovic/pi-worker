@@ -1419,6 +1419,12 @@ it gets.
   `worker N [model=provider/model thinking=level]:`.
   - Completed worker output goes to stdout.
   - Failed/errored worker output goes to stderr.
+- Human output cannot control the terminal. Answers, error messages, file names
+  and the output of a `--verify` command can contain control characters. A
+  sequence that starts with `ESC [`, such as a colour or a cursor movement, is
+  left out. Any other control character is printed as an escape like `\u0007`,
+  except newline, tab and the carriage return of a CR LF. `--json` has the exact
+  text.
 - A run that ends in a human summary prints one final `outcome=<word>`
   line to stdout after the change manifest and write-check lines; the
   word and the exit code are the same decision wherever a document or a
