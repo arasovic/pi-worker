@@ -590,8 +590,8 @@ commits, or removes never appear in them. The verification result records
 only the command's own exit code and output; a caller who needs a clean
 evidence report must keep the check read-only or inspect its artifacts
 separately. Output from processes the check leaves running is collected
-for at most 5 seconds after the check exits or times out; those processes
-are not stopped, and such a check that exited `0` passes.
+for at most 5 seconds after the check exits; those processes are not
+stopped, and such a check that exited `0` passes.
 
 - `argv`: the check command split into argv (always present)
 - `exitCode`: the process exit code (always present); a passing check

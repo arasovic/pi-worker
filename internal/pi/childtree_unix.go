@@ -56,3 +56,14 @@ func (t *childTree) kill() error {
 	endIdentified(descendants)
 	return err
 }
+
+// EndTree ends a child that nobody has waited for yet, and its descendants. The
+// child comes first, so that a shell does not go on to its next command.
+func EndTree(child *os.Process) error {
+	tree, err := newChildTree(child)
+	if err != nil {
+		return child.Kill()
+	}
+	endIdentified(append([]ProcessIdentity{tree.root}, tree.liveDescendants()...))
+	return nil
+}

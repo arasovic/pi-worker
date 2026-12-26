@@ -157,20 +157,22 @@ func TestVerifyExcerptKeepsCharactersWhole(t *testing.T) {
 	}
 }
 
-// A process the check leaves behind holds the output pipe open.
+// A process the check leaves behind holds the output pipe open. A check that is
+// stopped leaves none.
 func TestCheckDoesNotWaitForLeftBehindProcesses(t *testing.T) {
 	for _, test := range []struct {
-		script string
-		want   error
+		script    string
+		waitDelay time.Duration
+		want      error
 	}{
-		{"sleep 10 & exit 0", nil},
-		{"sleep 10 & sleep 10", context.DeadlineExceeded},
+		{"sleep 10 & exit 0", 100 * time.Millisecond, nil},
+		{"sleep 10 & while :; do sleep 0.1; done", 10 * time.Second, context.DeadlineExceeded},
 	} {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
 		started := time.Now()
 
-		got, err := runCheckWithDelay(ctx, t.TempDir(), []string{"sh", "-c", test.script}, 100*time.Millisecond)
+		got, err := runCheckWithDelay(ctx, t.TempDir(), []string{"sh", "-c", test.script}, test.waitDelay)
 
 		if !errors.Is(err, test.want) || got.ExitCode != 0 || time.Since(started) > 3*time.Second {
 			t.Errorf("%q: exit %d, %v after %v, want %v", test.script, got.ExitCode, err, time.Since(started), test.want)
