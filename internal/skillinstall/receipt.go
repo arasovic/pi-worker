@@ -12,10 +12,6 @@ import (
 // SchemaVersion is the version of the receipt and of the documents about it.
 const SchemaVersion = 1
 
-// PinnedSkillsVersion is the version of the skills tool that agents.json was
-// taken from. It must equal dependencies.skills in package.json.
-const PinnedSkillsVersion = "1.7.0"
-
 // SafeRecoveryCommand is the command that installs the skill again.
 const SafeRecoveryCommand = "pi-worker skill install"
 

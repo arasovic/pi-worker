@@ -48,7 +48,7 @@ func (t targetsByPlace) receipt(outcome Outcome) Receipt {
 	receipt := Receipt{
 		SchemaVersion:    SchemaVersion,
 		InstallerVersion: versionWithoutReleasePrefix(buildinfo.Current().Version),
-		SkillsVersion:    PinnedSkillsVersion,
+		SkillsVersion:    "none", // Versions up to 1.4.0 named their skills tool here, and they need a value.
 		Outcome:          outcome,
 		Targets:          slices.AppendSeq([]Target{}, maps.Values(t)),
 		AffectedTargets:  []AffectedTarget{},

@@ -39,29 +39,3 @@ func TestInspectReportsInstallsTheReceiptDoesNotName(t *testing.T) {
 		t.Errorf("reason = %v, want the broken link", external.Err)
 	}
 }
-
-func TestSkillPlacesFollowTheRulesOfTheAgents(t *testing.T) {
-	home := newHome(t)
-	t.Setenv("CLAUDE_CONFIG_DIR", " "+filepath.Join(home, "claude")+" ")
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	makeDir(t, filepath.Join(home, ".clawdbot"))
-	places, err := skillPlaces(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for directory, want := range map[string]bool{
-		".agents":      true, // the one several agents share
-		".cursor":      false,
-		".hermes":      true, // no variable set
-		"claude":       true, // moved by a variable
-		".claude":      false,
-		"config/goose": true,
-		".clawdbot":    true, // the first of three names that exists
-		".openclaw":    false,
-	} {
-		place := filepath.Join(home, directory, "skills", skillName)
-		if _, listed := places[place]; listed != want {
-			t.Errorf("places have %s = %v, want %v", place, !want, want)
-		}
-	}
-}

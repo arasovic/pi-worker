@@ -82,6 +82,10 @@ coding agent it finds on this machine. It needs no network. The skill goes to
 `~/.agents/skills/pi-worker`, where many agents look for skills. An agent that
 looks only in a directory of its own gets a link there.
 
+Versions up to 1.4.0 also made links for agents that now look in
+`~/.agents/skills`, for example `~/.pi/agent/skills/pi-worker`. These links stay.
+Only older versions of these agents need them.
+
 The command replaces only what an earlier install left and nobody changed. It
 records one of these outcomes in the receipt, and then prints what
 `pi-worker skill status` prints:

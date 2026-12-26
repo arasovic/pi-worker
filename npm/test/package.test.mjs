@@ -132,8 +132,6 @@ function copyPackageFixture(root) {
   }
   git(root, "init", "--quiet");
   git(root, "add", "--all");
-  mkdirSync(join(root, "node_modules"));
-  symlinkSync(join(repository, "node_modules/skills"), join(root, "node_modules/skills"), "dir");
 }
 
 const expectedFiles = [
@@ -421,13 +419,12 @@ test("never replaces a pre-existing npm/native directory", (t) => {
   assert.equal(readFileSync(join(native, "stale"), "utf8"), "keep me");
 });
 
-test("prepack executes the configured notice, skill-rule, hygiene, and Pi-version checks", (t) => {
+test("prepack executes the configured notice, hygiene, and Pi-version checks", (t) => {
   const manifest = JSON.parse(readFileSync(join(repository, "package.json"), "utf8"));
-  assert.equal(manifest.scripts.prepack, "npm run check:notices && npm run check:rules && npm run check:hygiene && npm run check:piversion");
+  assert.equal(manifest.scripts.prepack, "npm run check:notices && npm run check:hygiene && npm run check:piversion");
 
   const cases = [
     ["notice", (root) => writeFileSync(join(root, "THIRD_PARTY_NOTICES"), "controlled failure\n")],
-    ["skills rules", (root) => writeFileSync(join(root, "internal/skillinstall/agents.json"), "{}\n")],
     ["hygiene", (root) => writeFileSync(join(root, "README.md"), `private ${["/Us", "ers/example"].join("")}\n`)],
     ["Pi pin", (root) => writeFileSync(join(root, "compat/pi/package.json"), `{\n  \"dependencies\": {\n    \"@earendil-works/pi-coding-agent\": \"9.9.9\"\n  }\n}\n`)],
   ];
@@ -452,7 +449,6 @@ test("manifest allowlist includes all ignored binaries and excludes npm/test", (
 
 test("manifest exposes one non-duplicated local verification pipeline", () => {
   const manifest = JSON.parse(readFileSync(join(repository, "package.json"), "utf8"));
-  assert.equal(manifest.scripts["check:rules"], "node npm/scripts/extract-skills-rules.mjs --check internal/skillinstall/agents.json");
   assert.equal(manifest.scripts["check:notices"], "go run ./tools/notices --check THIRD_PARTY_NOTICES");
   assert.equal(manifest.scripts["check:piversion"], "go run ./tools/piversion --check");
   assert.equal(manifest.scripts["check:hygiene"], "node npm/scripts/check-hygiene.mjs");
@@ -466,7 +462,7 @@ test("manifest exposes one non-duplicated local verification pipeline", () => {
   assert.equal(manifest.scripts["check:livepiprobe"], "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...");
   assert.equal(manifest.scripts["check:gotest"], "GIT_INDEX_FILE=/nonexistent/index go test -race -count=1 ./...");
   assert.equal(manifest.scripts.test, "GIT_INDEX_FILE=/nonexistent/index node --test npm/test/*.test.mjs");
-  assert.equal(manifest.scripts.verify, "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:rules && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest");
+  assert.equal(manifest.scripts.verify, "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest");
 });
 
 test("npm pack has the exact allowlisted inventory, modes, and identity bytes", (t) => {

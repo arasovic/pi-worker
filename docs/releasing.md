@@ -16,7 +16,6 @@ From a clean checkout:
 
 ```sh
 git status --short
-npm ci --ignore-scripts
 npm run verify
 
 export PACKAGE_VERSION="$(node -p "require('./package.json').version")"

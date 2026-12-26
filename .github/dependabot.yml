@@ -15,20 +15,6 @@ version: 2
 # the new pull request before the old one closes; with a limit of 1 that never
 # happened, and an entry with one open pull request stayed silent (#542).
 updates:
-  # `skills` says where each coding agent looks for skills, and the generated
-  # list of agents records the version it came from.
-  - package-ecosystem: "npm"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "06:00"
-      timezone: "Europe/Istanbul"
-    open-pull-requests-limit: 2
-    groups:
-      npm:
-        patterns: ["*"]
-
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:

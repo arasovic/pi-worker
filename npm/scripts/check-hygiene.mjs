@@ -20,12 +20,7 @@ const MACHINE_HOME_MARKER = pieces("/Us", "ers/");
 const CODEX_MARKER = pieces(".", "cod", "ex");
 const SUPERPOWERS_MARKER = pieces(".", "super", "powers");
 const PRIVATE_PATH_MARKERS = Object.freeze([CODEX_MARKER, SUPERPOWERS_MARKER]);
-const PRIVATE_CONTENT_MARKERS = Object.freeze([MACHINE_HOME_MARKER, SUPERPOWERS_MARKER]);
-const CODEX_CONTENT_ALLOWLIST = new Set([
-  "internal/skillinstall/agents.json",
-  "npm/scripts/extract-skills-rules.mjs",
-  "npm/test/skill-rules.test.mjs",
-]);
+const PRIVATE_CONTENT_MARKERS = Object.freeze([MACHINE_HOME_MARKER, CODEX_MARKER, SUPERPOWERS_MARKER]);
 const DEPENDENCY_DIR = pieces("node_", "modules");
 const BUILD_DIR = pieces("di", "st");
 const NATIVE_DIR = pieces("npm/", "native");
@@ -206,7 +201,6 @@ function checkContent(relativePath, bytes) {
   for (const marker of PRIVATE_CONTENT_MARKERS) {
     if (hasBytes(bytes, marker)) return "H002";
   }
-  if (!CODEX_CONTENT_ALLOWLIST.has(relativePath) && hasBytes(bytes, CODEX_MARKER)) return "H002";
   if (CREDENTIAL_MARKERS.some((marker) => hasBytes(bytes, marker))) return "H007";
   if (hasModelSelector(bytes)) return "H012";
   return undefined;

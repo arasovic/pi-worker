@@ -85,16 +85,6 @@ test("accepts bounded public tracked files", (t) => {
   assert.equal(result.stdout, "");
 });
 
-test("allows the public Codex target contract only in its exact generated surfaces", (t) => {
-  const root = fixture(t, {
-    "internal/skillinstall/agents.json": `{"fallback":"${codexMarker}"}\n`,
-    "npm/scripts/extract-skills-rules.mjs": `const fallback = "${codexMarker}";\n`,
-    "npm/test/skill-rules.test.mjs": `const expected = "${codexMarker}";\n`,
-  });
-  const result = run(root);
-  assert.equal(result.status, 0, result.stderr);
-});
-
 test("rejects credential names, private markers, internal material, and package debris", (t) => {
   const cases = [
     [{ "local.env": "not a credential value\n" }, "local.env", "H001"],
@@ -234,7 +224,6 @@ test("CI keeps read-only reproducible source and snapshot gates", () => {
     assert.match(ciWorkflow, new RegExp(`goos: \\[[^\\n]*\\b${goos}\\b`), `go-crossbuild matrix includes ${goos}`);
     assert.match(ciWorkflow, /GOOS=\$\{\{ matrix\.goos \}\} GOARCH=amd64 CGO_ENABLED=0 go build/, `go-crossbuild compiles ${goos}`);
   }
-  assert.match(ciWorkflow, /npm ci --ignore-scripts/);
   assert.match(ciWorkflow, /npm run verify/);
   assert.equal(ciWorkflow.match(/^ +run: npm run lint$/gm)?.length, 2, "Linux and macOS both check the code rules");
   const packedInstall = ciWorkflow.match(/HOME="\$tmp\/home" npm install -g[^\n]*/);
@@ -342,25 +331,6 @@ test("trusted release workflow publishes tagged staged artifacts through OIDC", 
   assert.match(workflow, /npm publish "\.\/dist\/\$\{\{ steps\.release\.outputs\.npm_tarball \}\}" --provenance --access public/);
   assert.doesNotMatch(workflow, /registry-url|NPM_TOKEN|\$\{\{\s*secrets\./);
   assert.doesNotMatch(workflow, /RELEASE_VERSION:\s*v0\.1\.0/);
-});
-
-test("Go receipt pin and installed version are those of the pinned skills dependency", () => {
-  const packageManifest = JSON.parse(readFileSync(join(repository, "package.json"), "utf8"));
-  const installedSkills = JSON.parse(readFileSync(join(repository, "node_modules", "skills", "package.json"), "utf8"));
-  assert.equal(
-    installedSkills.version,
-    packageManifest.dependencies.skills,
-    "the installed skills version must be the exact version pinned in package.json dependencies.skills",
-  );
-  const receiptSource = readFileSync(join(repository, "internal", "skillinstall", "receipt.go"), "utf8");
-  const goPinMatch = receiptSource.match(/const PinnedSkillsVersion = \"([^\"]+)\"/);
-  assert.ok(goPinMatch, "internal/skillinstall/receipt.go must declare PinnedSkillsVersion");
-  const goPin = goPinMatch[1];
-  assert.equal(
-    goPin,
-    packageManifest.dependencies.skills,
-    `internal/skillinstall/receipt.go PinnedSkillsVersion (${goPin}) must match package.json dependencies.skills (${packageManifest.dependencies.skills})`,
-  );
 });
 
 test("rejects body-level t.skip that can continue and hide failures", () => {

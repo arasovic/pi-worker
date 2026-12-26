@@ -56,10 +56,7 @@ func externalTargets(tracked []string) ([]ExternalTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	places, err := skillPlaces(home)
-	if err != nil {
-		return nil, err
-	}
+	places := skillPlaces(home)
 	canonical := canonicalPlace(home)
 	known := slices.Contains(tracked, canonical)
 	targets := []ExternalTarget{}

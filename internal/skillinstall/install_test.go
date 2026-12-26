@@ -51,15 +51,6 @@ func TestInstall(t *testing.T) {
 
 func TestInstallByWhatIsThere(t *testing.T) {
 	const canonical, claude = ".agents", ".claude"
-	released, err := os.ReadFile(filepath.Join("testdata", "SKILL-0.1.0.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeReleased := func(t *testing.T, m machine, more string) {
-		removeFile(t, m.at(claude))
-		writeFile(t, filepath.Join(m.at(claude), IdentityFile), IdentityContent)
-		writeFile(t, filepath.Join(m.at(claude), skillFile), string(released)+more)
-	}
 	for _, test := range []struct {
 		name     string
 		change   func(t *testing.T, m machine) // after a first install
@@ -145,14 +136,14 @@ func TestInstallByWhatIsThere(t *testing.T) {
 
 		// Up to 1.4.0 a failed install could leave a skill that it did not record.
 		{name: "released skill after a failed install", change: func(t *testing.T, m machine) {
-			writeReleased(t, m, "")
+			replaceWithReleasedSkill(t, m.at(claude), "")
 			m.record(t, OutcomeFailed, m.load(t).Targets...)
 		}, outcome: OutcomeInstalled},
 		{name: "released skill without a failed install", change: func(t *testing.T, m machine) {
-			writeReleased(t, m, "")
+			replaceWithReleasedSkill(t, m.at(claude), "")
 		}, outcome: OutcomeInstalled, kept: true, external: []string{claude}},
 		{name: "changed skill after a failed install", change: func(t *testing.T, m machine) {
-			writeReleased(t, m, "mine")
+			replaceWithReleasedSkill(t, m.at(claude), "mine")
 			m.record(t, OutcomeFailed, m.load(t).Targets...)
 		}, outcome: OutcomeInstalled, kept: true, external: []string{claude}},
 
@@ -170,8 +161,8 @@ func TestInstallByWhatIsThere(t *testing.T) {
 			replaceWithLink(t, filepath.Dir(m.at(claude)), moved)
 		}, outcome: OutcomeInstalled, kept: true, added: map[string]string{"dotfiles/claude/skills/pi-worker": "../../../.agents/skills/pi-worker"}},
 		{name: "new agent", change: func(t *testing.T, m machine) {
-			makeDir(t, filepath.Join(m.home, ".augment"))
-		}, outcome: OutcomeInstalled, kept: true, added: map[string]string{".augment/skills": "", ".augment/skills/pi-worker": "../../.agents/skills/pi-worker"}},
+			makeDir(t, filepath.Join(m.home, ".bob"))
+		}, outcome: OutcomeInstalled, kept: true, added: map[string]string{".bob/skills": "", ".bob/skills/pi-worker": "../../.agents/skills/pi-worker"}},
 		{name: "removed agent", change: func(t *testing.T, m machine) {
 			if err := os.RemoveAll(filepath.Join(m.home, claude)); err != nil {
 				t.Fatal(err)
@@ -216,6 +207,33 @@ func TestInstallByWhatIsThere(t *testing.T) {
 				t.Errorf("affected = %+v, want %+v", got.AffectedTargets, affected)
 			}
 		})
+	}
+}
+
+// Up to 1.4.0 an agent that also looks in ~/.agents/skills got a link, or a copy
+// when it was alone. An install updates the copy, and nobody misses the link.
+func TestInstallForFormerAgent(t *testing.T) {
+	for _, former := range []string{"link", "copy"} {
+		m := newMachine(t)
+		m.install(t)
+		place := m.at(".augment")
+		if former == "copy" {
+			replaceWithReleasedSkill(t, place, "")
+			m.record(t, OutcomeFailed)
+		} else {
+			makeDir(t, filepath.Join(m.home, ".augment"))
+			makeDir(t, filepath.Dir(place))
+			replaceWithLink(t, place, m.at(".agents"))
+			m.record(t, OutcomeInstalled, append(m.load(t).Targets, linkTarget(place, m.at(".agents")))...)
+		}
+		m.install(t)
+		if !leadsTo(place, m.at(".agents")) {
+			t.Errorf("%s: the agent has no link to the shared skill", former)
+		}
+		removeFile(t, place)
+		if got := m.inspect(t).Status; got != StatusVerified {
+			t.Errorf("%s: status without the link = %q", former, got)
+		}
 	}
 }
 
@@ -277,7 +295,7 @@ func TestInstallIntoReadOnlyDirectory(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root writes everywhere")
 	}
-	for _, directory := range []string{".agents", ".augment"} {
+	for _, directory := range []string{".agents", ".bob"} {
 		m := newMachine(t)
 		readOnly := filepath.Join(m.home, directory)
 		makeDir(t, readOnly)
@@ -294,7 +312,7 @@ func TestInstallIntoReadOnlyDirectory(t *testing.T) {
 		if got := m.load(t).Outcome; got != OutcomeFailed {
 			t.Errorf("%s: recorded outcome = %q", directory, got)
 		}
-		if linked := exists(m.at(".claude")); linked != (directory == ".augment") {
+		if linked := exists(m.at(".claude")); linked != (directory == ".bob") {
 			t.Errorf("%s: the other agent has the skill = %v", directory, linked)
 		}
 

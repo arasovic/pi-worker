@@ -37,10 +37,7 @@ func Install(ctx context.Context, receiptPath string) (Outcome, error) {
 	if err != nil {
 		return OutcomeFailed, err
 	}
-	places, err := skillPlaces(home)
-	if err != nil {
-		return OutcomeFailed, err
-	}
+	places := skillPlaces(home)
 	if exists(nextReceiptPath(receiptPath)) {
 		// An install was interrupted. Only then is it ours what is beside a place.
 		for place := range places {
@@ -92,7 +89,9 @@ func install(receiptPath, home string, places map[string]bool, targets targetsBy
 	canonical := canonicalPlace(home)
 	outdated := inspectExactTree(canonical, files) != targetVerified
 	unlinked := func(place string) bool {
-		return place != canonical && places[place] && !leadsTo(place, canonical)
+		// A copy becomes a link even where no agent needs one, because it gets old.
+		_, copied := targets[place]
+		return place != canonical && (places[place] || copied) && !leadsTo(place, canonical)
 	}
 	inOrder := slices.Sorted(maps.Keys(places))
 	if outdated || slices.ContainsFunc(inOrder, unlinked) {
@@ -119,8 +118,9 @@ func install(receiptPath, home string, places map[string]bool, targets targetsBy
 				failures = append(failures, err)
 				continue
 			}
+			delete(targets, place)
 		}
-		if destination, err := os.Readlink(place); err == nil {
+		if destination, err := os.Readlink(place); err == nil && places[place] {
 			targets[place] = linkTarget(place, destination)
 		}
 	}

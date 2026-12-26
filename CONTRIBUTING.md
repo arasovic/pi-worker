@@ -14,8 +14,8 @@ documentation, and commit messages.
 
 Run checks appropriate to the changed surface:
 
-- `npm run verify` covers formatting (`gofmt`), vetting (`go vet ./...`), the Go suite with race detection (`go test -race -count=1 ./...`), the JavaScript suite (`npm test`), and the four project checks (`check:rules`, `check:notices`, `check:piversion`, `check:hygiene`).
-- Focused per-check commands: `npm run check:gofmt`, `npm run check:govet`, `npm run check:gotest`, `npm run check:rules`, `npm run check:notices`, `npm run check:piversion`, and `npm run check:hygiene`.
+- `npm run verify` covers formatting (`gofmt`), vetting (`go vet ./...`), the Go suite with race detection (`go test -race -count=1 ./...`), the JavaScript suite (`npm test`), and the three project checks (`check:notices`, `check:piversion`, `check:hygiene`).
+- Focused per-check commands: `npm run check:gofmt`, `npm run check:govet`, `npm run check:gotest`, `npm run check:notices`, `npm run check:piversion`, and `npm run check:hygiene`.
 - `npm run lint` checks the code rules below. The first run downloads and
   compiles its three tools, golangci-lint, deadcode and dupl. CI runs it in
   `go-linux` and `go-macos`, because the first two see only the Go files of the
@@ -31,8 +31,6 @@ Run checks appropriate to the changed surface:
   uses `npm/test/git.mjs`. `npm test` and `check:gotest` set `GIT_INDEX_FILE` to
   a file that cannot exist, so that `git add` and `git commit` fail in a test
   that kept it.
-- Install the pinned npm dependencies in the checkout before `npm test` with
-  `npm ci --ignore-scripts`.
 - `skill install` changes your home directory, also when you run it from the
   checkout. To try it, set `HOME` to an empty directory and unset
   `XDG_CONFIG_HOME`. The tests of `internal/cli` and `internal/skillinstall` run
@@ -132,19 +130,6 @@ on its own branch:
   updates move both together. The companion change updates `ACTION_PINS`
   in `npm/test/hygiene.test.mjs` after reading the action's release
   notes, because these pins guard the publication path.
-- `skills`: this package knows where each coding agent looks for skills, and
-  `internal/skillinstall/agents.json` is taken from it. The pin is declared
-  twice more, as `PINNED_SKILLS_VERSION` in
-  `npm/scripts/extract-skills-rules.mjs` and as `PinnedSkillsVersion` in
-  `internal/skillinstall/receipt.go`. A Dependabot bump lands red until all move
-  together. The companion commit updates the two constants, writes the measured
-  `EXPECTED_AGENT_COUNT`, `EXPECTED_GLOBAL_TARGET_COUNT`, and
-  `EXPECTED_NO_GLOBAL_TARGET_COUNT` in `npm/scripts/extract-skills-rules.mjs`,
-  and regenerates the list with `node npm/scripts/extract-skills-rules.mjs --write
-  internal/skillinstall/agents.json`. The counts are not to be guessed: the
-  generator prints the measured values in its
-  `rule count mismatch (agents=…, global=…, no-global=…)` error, and those are
-  what gets written.
 - Linters: `check:lint`, `check:deadcode` and `check:copies` name their
   versions in `package.json`, where Dependabot does not look. Raise them by
   hand, and fix what the new version reports in the same pull request.
@@ -162,5 +147,11 @@ on its own branch:
 
 The red run is the intended signal, not a failure to work around. Do not relax
 a check to make the update merge.
+
+`internal/skillinstall/agents.go` lists where the coding agents look for skills,
+and no tool reports when that changes. A comment there names the table that the
+list follows. Before a release, compare the list with the newest version of that
+table, and raise the version in the comment. An agent that changes to
+`~/.agents/skills` moves to `formerAgents`.
 
 Security reports follow SECURITY.md, not public issues.
