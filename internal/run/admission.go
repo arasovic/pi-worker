@@ -45,7 +45,7 @@ func (a Admission) check(tasks int) error {
 // taskRuns is what running every task produced.
 type taskRuns struct {
 	workers      []pi.WorkerResult // in task order
-	admissionErr error             // queue failures, each with its task number
+	admissionErr error             // why the queue gave a task no turn, with its number
 }
 
 // taskRun is what running one task produced.
@@ -73,35 +73,33 @@ func (c *Controller) runTasks(ctx context.Context, req Request, token string, ba
 }
 
 // runTask waits for the task's turn, runs its worker and gives the turn back.
-func (c *Controller) runTask(ctx context.Context, req Request, index int, token string, baseline *gitchange.Baseline) (run taskRun) {
+func (c *Controller) runTask(ctx context.Context, req Request, index int, token string, baseline *gitchange.Baseline) taskRun {
 	queueCtx, cancelQueue := context.WithDeadline(ctx, c.admission.AcceptedAt.Add(QueueBudget))
 	defer cancelQueue()
 	lease, err := c.admission.Tickets[index].Wait(queueCtx)
 	if err != nil {
-		return c.notStarted(req.Tasks[index], index, err)
+		return c.notStarted(req.Tasks[index], err)
 	}
-	defer func() { run.admissionErr = lease.Release() }()
+	defer lease.Release()
 
 	startedAt := time.Now().UTC()
 	executionCtx, cancel := context.WithTimeout(ctx, c.admission.ExecutionTimeout)
 	defer cancel()
 	request, dataFiles := workerRequest(req, index, token)
-	run.worker = c.worker.Run(executionCtx, request)
+	worker := c.worker.Run(executionCtx, request)
 	// The worker never sees the files, only the prompt composed from them.
-	run.worker.DataFiles = dataFiles
+	worker.DataFiles = dataFiles
 	// Stamp before the lease is released, so a queued task cannot write first.
 	baseline.Settle(index)
 	finishedAt := time.Now().UTC()
-	run.worker.StartedAt, run.worker.FinishedAt = &startedAt, &finishedAt
-	c.stampAccepted(&run.worker)
-	return run
+	worker.StartedAt, worker.FinishedAt = &startedAt, &finishedAt
+	c.stampAccepted(&worker)
+	return taskRun{worker: worker}
 }
 
 // notStarted reports a task that never got its turn.
-func (c *Controller) notStarted(task Task, index int, waitErr error) taskRun {
-	// Wait may have failed to cancel the ticket. Try again, and report a ticket
-	// that stays in the queue even if the task only timed out.
-	run := taskRun{admissionErr: c.admission.Tickets[index].Cancel()}
+func (c *Controller) notStarted(task Task, waitErr error) taskRun {
+	var run taskRun
 	status := pi.StatusError
 	switch {
 	case errors.Is(waitErr, context.DeadlineExceeded):
@@ -109,7 +107,7 @@ func (c *Controller) notStarted(task Task, index int, waitErr error) taskRun {
 	case errors.Is(waitErr, context.Canceled):
 		status = pi.StatusCancelled
 	default:
-		run.admissionErr = waitErr // holds a failed cancel too
+		run.admissionErr = waitErr
 	}
 	finishedAt := time.Now().UTC()
 	run.worker = pi.WorkerResult{

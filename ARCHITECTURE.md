@@ -82,12 +82,13 @@ when verification begins.
 Cancelling the run (a Ctrl-C to the waiting `run`, or `runs cancel`) removes
 every queued ticket and cancels running workers.
 Leases are held through settled-output attribution and released on terminal
-paths. Stale ownership is detected by PID plus creation-time fail-safe: a
-ticket whose owner process is absent from the process table or whose
-creation time no longer matches is reaped automatically. When the owner
-process is present and the creation time matches, liveness is confirmed.
-When the owner's process-table row cannot be read or the creation time
-is unreadable, the ticket is retained and continues to occupy capacity.
+paths. A ticket that cannot leave the queue at once, for example on a full disk,
+leaves it as soon as the queue can be saved. Stale ownership is detected by PID
+plus creation-time fail-safe: a ticket whose owner process is absent from the
+process table or whose creation time no longer matches is reaped automatically.
+When the owner process is present and the creation time matches, liveness is
+confirmed. When the owner's process-table row cannot be read or the creation
+time is unreadable, the ticket is retained and continues to occupy capacity.
 
 ## Code Layout
 

@@ -103,6 +103,24 @@ func (g *Gate) updateState(update func(*state) (changed bool, err error)) error 
 	return actionErr
 }
 
+// drop takes a ticket out of the queue. The tickets behind it wait for that, so a
+// drop that fails, for example on a full disk, is repeated until it succeeds or
+// this process ends. Its error only says that the ticket leaves later.
+func (g *Gate) drop(ticketID string) error {
+	err := g.updateState(func(st *state) (bool, error) {
+		i := st.find(ticketID)
+		if i < 0 {
+			return false, nil
+		}
+		st.Tickets = slices.Delete(st.Tickets, i, i+1)
+		return true, nil
+	})
+	if err != nil {
+		time.AfterFunc(g.pollEvery, func() { _ = g.drop(ticketID) })
+	}
+	return err
+}
+
 // reapStale removes the tickets whose owner is gone and reports whether it
 // removed any. A ticket whose owner cannot be checked stays.
 func (g *Gate) reapStale(st *state) bool {

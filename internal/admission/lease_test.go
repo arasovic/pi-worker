@@ -19,9 +19,7 @@ func TestOnlyTheOldestQueuedTicketGetsAFreeSlot(t *testing.T) {
 		t.Fatalf("queue = %q, want %q", got, want)
 	}
 
-	if err := first.Release(); err != nil {
-		t.Fatal(err)
-	}
+	first.Release()
 	third.mustBeGranted(t)
 	if got, want := queue(t, root), "t2:leased t3:leased"; got != want {
 		t.Errorf("queue = %q, want %q", got, want)

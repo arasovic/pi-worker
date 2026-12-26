@@ -3,6 +3,8 @@ package run
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -19,13 +21,8 @@ func holdSlot(t *testing.T, gate *admission.Gate) (release func()) {
 	if err != nil {
 		t.Fatalf("take the slot: %v", err)
 	}
-	release = func() {
-		if err := lease.Release(); err != nil {
-			t.Errorf("release the slot: %v", err)
-		}
-	}
-	t.Cleanup(release)
-	return release
+	t.Cleanup(lease.Release)
+	return lease.Release
 }
 
 // wantSlotFree checks that the run left no ticket or lease behind.
@@ -37,9 +34,7 @@ func wantSlotFree(t *testing.T, gate *admission.Gate) {
 	if err != nil {
 		t.Fatalf("the queue is still held: %v", err)
 	}
-	if err := lease.Release(); err != nil {
-		t.Fatal(err)
-	}
+	lease.Release()
 }
 
 func TestExecutionClockStartsWithTheLease(t *testing.T) {
@@ -89,7 +84,7 @@ func TestLaterRunWaitsBehindEveryTask(t *testing.T) {
 	go func() {
 		lease, err := later.Wait(ctx)
 		if err == nil {
-			err = lease.Release()
+			lease.Release()
 		}
 		turn <- err
 	}()
@@ -175,7 +170,9 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 	}
 }
 
-func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
+// A damaged queue file fails only the task that did not get its turn because of
+// it. The run leaves no ticket behind when the file is whole again.
+func TestRunWithADamagedQueue(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		req  Request
@@ -184,16 +181,11 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 		status contracts.RunStatus
 		err    string
 	}{
-		{name: "queue file damaged by the first task", req: validRequest("a", "b"), left: QueueBudget, status: contracts.RunPartial,
-			err: "task 1: admission release: ...\n" +
-				"task 2: admission wait: ...\n" +
+		{name: "damaged by the first of two tasks", req: validRequest("a", "b"), left: QueueBudget, status: contracts.RunPartial,
+			err: "task 2: admission wait: ...\n" +
 				"admission cleanup: ..."},
-		{name: "queue file damaged and budget spent", req: validRequest("a", "b"), left: 0, status: contracts.RunTimedOut,
-			err: "task 1: admission cleanup: ...\n" +
-				"task 2: admission cleanup: ..."},
-		{name: "queue file damaged and check interrupted", req: validRequest("a"), left: QueueBudget, status: contracts.RunCompleted,
-			err: "verification: context canceled\n" +
-				"task 1: admission release: ..."},
+		{name: "damaged and budget spent", req: validRequest("a", "b"), left: 0, status: contracts.RunTimedOut, err: "<nil>"},
+		{name: "damaged by the only task", req: validRequest("a"), left: QueueBudget, status: contracts.RunCompleted, err: "<nil>"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -202,6 +194,10 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 				t.Fatal(err)
 			}
 			accepted := preparedAdmission(t, gate, time.Now().Add(test.left-QueueBudget), len(test.req.Tasks))
+			whole, err := os.ReadFile(filepath.Join(root, "state.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
 			damage := func() { write(t, root, "state.json", "{broken") }
 			if test.left == 0 {
 				damage() // no worker runs that could do it
@@ -210,13 +206,8 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 				damage()
 				return completed(req)
 			})
-			controller := New(worker, accepted)
-			controller.runCheck = func(context.Context, string, []string) (Verification, error) {
-				return Verification{}, context.Canceled
-			}
-			test.req.Verify = []string{"check"}
 
-			result, err := controller.Run(context.Background(), test.req)
+			result, err := New(worker, accepted).Run(context.Background(), test.req)
 
 			if result.Status != test.status {
 				t.Errorf("status = %q, want %q", result.Status, test.status)
@@ -225,6 +216,8 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 			if got := detail.ReplaceAllString(fmt.Sprint(err), "..."); got != test.err {
 				t.Errorf("error = %q, want %q", got, test.err)
 			}
+			write(t, root, "state.json", string(whole))
+			wantSlotFree(t, gate)
 		})
 	}
 }

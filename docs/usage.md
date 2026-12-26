@@ -556,6 +556,11 @@ pi-worker runs cancel <id> [--json]
   records directory cannot be resolved, the start is refused with exit
   `9` before any worker starts. A record the supervisor cannot write never fails the
   run and is not reported: the supervisor has no terminal to report to.
+- A run holds 1 MiB of disk space back for its result, in the file
+  `.snapshot.json.tmp-reserve` of its run directory. So the result is stored even
+  when the workers have filled the disk. A larger result then loses the workers'
+  answers, like one above the 32 MiB ceiling. A start without that space is
+  refused with exit `9`.
 - A start that was refused exits non-zero without leaving a run behind,
   with or without `--background`, and prints no document:
   `2` when the workspace or the requested private checkout is refused or
@@ -850,7 +855,9 @@ this execution clock; a Ctrl-C during them cancels the start.
 Cancelling the run — a Ctrl-C to the waiting `run`, or `runs cancel` — removes
 every queued ticket and cancels running workers.
 Leases are held through settled-output attribution and released on terminal
-paths. Stale ownership is detected by PID plus creation-time fail-safe: a
+paths. A ticket that cannot leave the queue at once, for example on a full disk,
+leaves it as soon as the queue can be saved, and the task keeps its result. Stale
+ownership is detected by PID plus creation-time fail-safe: a
 ticket whose owner process is absent from the process table or whose creation
 time no longer matches is reaped automatically.
 
@@ -1579,11 +1586,11 @@ Example:
   internal error (`outcome=internal-error`), or a worker's process identity
   could not be recorded even though its task completed; its changes are
   still listed. Otherwise, when the workers' answers had to be dropped
-  because the stored document would exceed the 32 MiB ceiling, the run ends
-  `failed` with `outcome=internal-error` while every other field is kept,
-  including each worker's `status` and the run's `changes`, `writes`,
-  `verification`, `git`, `leftoverProcesses` and `worktree`, and the
-  run-level error says why. Ask the workers for
+  because the stored document would exceed the 32 MiB ceiling or did not fit
+  on the disk, the run ends `failed` with `outcome=internal-error` while every
+  other field is kept, including each worker's `status` and the run's
+  `changes`, `writes`, `verification`, `git`, `leftoverProcesses` and
+  `worktree`, and the run-level error says why. Ask the workers for
   shorter final reports, or run fewer tasks per run
 
 A caller parsing `--json` should read root `outcome` rather than

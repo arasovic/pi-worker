@@ -48,7 +48,7 @@ func TestWaitGivesUpAndLeavesTheQueue(t *testing.T) {
 		}, errQueueTicketCancelled},
 		"removed by someone else": {1, func(t *testing.T, ticket *QueueTicket, _ context.CancelFunc) {
 			ticket.beforeTryGrant = func() {
-				if err := ticket.gate.removeQueuedTicket(ticket.ticketID); err != nil {
+				if err := ticket.gate.drop(ticket.ticketID); err != nil {
 					t.Error(err)
 				}
 			}
@@ -144,7 +144,8 @@ func TestWaitReleasesALeaseItCannotDeliver(t *testing.T) {
 	}
 }
 
-func TestCancelRetriesTheReleaseThatWaitCouldNotDo(t *testing.T) {
+// A ticket that stays in the queue blocks everybody behind it.
+func TestATicketThatCannotLeaveTheQueueLeavesItLater(t *testing.T) {
 	root := t.TempDir()
 	g := openTestGate(t, root, 1)
 	ticket := prepare(t, g, 1)[0]
@@ -155,7 +156,7 @@ func TestCancelRetriesTheReleaseThatWaitCouldNotDo(t *testing.T) {
 		switch saves++; saves {
 		case 1: // the grant
 			end()
-		case 2: // the release
+		case 2, 3: // taking it out
 			return errors.New("disk full")
 		}
 		return save(s)
@@ -163,18 +164,10 @@ func TestCancelRetriesTheReleaseThatWaitCouldNotDo(t *testing.T) {
 
 	lease, err := ticket.Wait(ctx)
 
-	if lease != nil || !errors.Is(err, context.Canceled) || !strings.HasSuffix(err.Error(), "\nadmission release: disk full") {
-		t.Fatalf("Wait = %v, %v, want no lease, the cancel and the failed release", lease, err)
+	if lease != nil || !errors.Is(err, context.Canceled) || !strings.HasSuffix(err.Error(), "\nadmission cleanup: disk full") {
+		t.Fatalf("Wait = %v, %v, want no lease, the cancel and the failed cleanup", lease, err)
 	}
-	if got := queue(t, root); got != "t1:leased" {
-		t.Fatalf("queue = %q, want the lease still recorded", got)
-	}
-	if err := ticket.Cancel(); err != nil {
-		t.Fatalf("Cancel: %v", err)
-	}
-	if got := queue(t, root); got != "" {
-		t.Errorf("queue = %q, want the slot free", got)
-	}
+	waitForRuns(t, root, "")
 }
 
 // waiter is a Wait in the background that stops before every attempt until the
