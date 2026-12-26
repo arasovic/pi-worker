@@ -3,6 +3,7 @@ package pi
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -207,11 +208,17 @@ func assistantContentHasNoText(raw json.RawMessage) bool {
 		if json.Unmarshal(content.Type, &partType) != nil || partType != "text" {
 			continue
 		}
-		if json.Unmarshal(content.Text, &text) == nil && strings.TrimSpace(text) != "" {
+		if json.Unmarshal(content.Text, &text) == nil && strings.TrimFunc(text, blankToPi) != "" {
 			return false
 		}
 	}
 	return true
+}
+
+// blankToPi reports whether Pi takes r for white space. JavaScript's trim also
+// removes the byte order mark.
+func blankToPi(r rune) bool {
+	return unicode.IsSpace(r) || r == '\uFEFF'
 }
 
 // parseAssistantMessage reads a message whose role is "assistant".
