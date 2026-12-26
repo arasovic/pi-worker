@@ -35,7 +35,7 @@ func snapshotIgnoreRules(ctx context.Context, root string) (ignoreRules, error) 
 	if rules.exclude, err = statMetadata(rules.excludePath); err != nil {
 		return rules, err
 	}
-	if rules.excludesFile, err = gitConfigValue(ctx, root, "core.excludesFile"); err != nil {
+	if rules.excludesFile, err = excludesFileSetting(ctx, root); err != nil {
 		return rules, err
 	}
 	rules.excludesFilePath = resolveExcludesFile(root, rules.excludesFile)
@@ -55,7 +55,7 @@ func (r ignoreRules) changed(ctx context.Context, root string) (string, error) {
 	if exclude, err := statMetadata(r.excludePath); err != nil || !exclude.equal(r.exclude) {
 		return "info/exclude", err
 	}
-	if value, err := gitConfigValue(ctx, root, "core.excludesFile"); err != nil || value != r.excludesFile {
+	if value, err := excludesFileSetting(ctx, root); err != nil || value != r.excludesFile {
 		return "core.excludesFile", err
 	}
 	if r.excludesFilePath != "" {
@@ -160,6 +160,16 @@ func gitPath(ctx context.Context, root, name string) (string, error) {
 		path = filepath.Join(root, path)
 	}
 	return path, nil
+}
+
+// excludesFileSetting returns core.excludesFile, or "" when it is unset.
+func excludesFileSetting(ctx context.Context, root string) (string, error) {
+	out, err := gitexec.Run(ctx, root, "config", "--get", "core.excludesFile")
+	value := strings.TrimSpace(out)
+	if value == "" && exitedOne(err) {
+		return "", nil
+	}
+	return value, err
 }
 
 // resolveExcludesFile returns the file git reads for core.excludesFile, or its

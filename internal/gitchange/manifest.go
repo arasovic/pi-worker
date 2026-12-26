@@ -96,7 +96,7 @@ func compareWithBase(ctx context.Context, root, base string, dirty map[string]fi
 	if err := m.addUntracked(ctx, found.untracked, unchanged); err != nil {
 		return nil, err
 	}
-	if err := m.addReverted(found, dirty, unchanged); err != nil {
+	if err := m.addUnlisted(found, dirty, unchanged); err != nil {
 		return nil, err
 	}
 	m.markDirtyBefore(dirty)
@@ -180,10 +180,11 @@ func (m *manifest) addUntracked(ctx context.Context, paths []string, unchanged m
 	return nil
 }
 
-// addReverted covers dirty paths that git no longer lists although they moved:
-// the run put them back to the committed content, or removed them. Leaving
-// them out would hide that uncommitted work was destroyed.
-func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchanged map[string]bool) error {
+// addUnlisted covers stamped paths that moved although git does not list them.
+// Either the run put them back to the committed content or removed them, and
+// leaving them out would hide that uncommitted work was destroyed. Or they are
+// marked, and their lines are not counted.
+func (m *manifest) addUnlisted(found listing, dirty map[string]fileStamp, unchanged map[string]bool) error {
 	listed := make(map[string]bool, len(found.tracked)+len(found.untracked))
 	for _, f := range found.tracked {
 		listed[f.Path] = true
@@ -201,12 +202,12 @@ func (m *manifest) addReverted(found listing, dirty map[string]fileStamp, unchan
 		}
 		f := FileChange{Path: path, Status: statusModified}
 		switch {
-		case stamp.base != entryNone: // as in the commit again
-			f.Directory = stamp.base == entrySubmodule
-		case present:
-			f.Status = statusAdded
-		default:
+		case stamp.base == entrySubmodule: // as in the commit again
+			f.Directory = true
+		case !present:
 			f.Status, f.Directory = statusDeleted, stamp.repository
+		case stamp.base == entryNone:
+			f.Status = statusAdded
 		}
 		m.add(f)
 	}

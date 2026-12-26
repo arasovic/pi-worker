@@ -3,32 +3,42 @@ package gitchange
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
-// trustInputs is what decides whether git's later answers can be believed,
-// read before a worker could change any of it.
+// trustInputs is what decides whether an empty diff means no change, read before
+// a worker could change any of it.
 type trustInputs struct {
-	hiding  string       // what already hid changes, see hidingSetting
-	leftOut indexEntries // whose files are not checked out, see hiddenFile
+	// hadFile holds the marked entries of the index and whether each had a file.
+	// The key is the hash of its record, because a sparse checkout can leave out
+	// hundreds of thousands of files.
+	hadFile map[[sha256.Size]byte]bool
+	// marked has the entries with a file, which git does not compare. They get a
+	// stamp, see snapshotDirtyStamps.
+	marked  []rawChange
 	ignores ignoreRules
 }
 
-// indexEntries identifies entries of the index by the hash of their records. A
-// sparse checkout can leave out hundreds of thousands of files.
-type indexEntries map[[sha256.Size]byte]bool
-
 func snapshotTrust(ctx context.Context, root string) (*trustInputs, error) {
-	var trust trustInputs
-	var err error
-	if trust.hiding, trust.leftOut, err = hidingSetting(ctx, root, nil); err != nil {
+	entries, err := markedEntries(ctx, root)
+	if err != nil {
 		return nil, err
+	}
+	trust := trustInputs{hadFile: make(map[[sha256.Size]byte]bool, len(entries))}
+	files := lookup{root: root}
+	for _, entry := range entries {
+		missing, err := files.missing(entry.path)
+		if err != nil {
+			return nil, err
+		}
+		trust.hadFile[entry.id()] = !missing
+		if !missing {
+			trust.marked = append(trust.marked, rawChange{entry.path, entry.kind, entry.kind})
+		}
 	}
 	if trust.ignores, err = snapshotIgnoreRules(ctx, root); err != nil {
 		return nil, err
@@ -37,15 +47,12 @@ func snapshotTrust(ctx context.Context, root string) (*trustInputs, error) {
 }
 
 // check returns why an empty diff cannot be taken to mean no change, or nil. A
-// setting that hides changes counts even when the run did not set it. An ignore
-// rule that changed during the run can hide what the run wrote.
+// file that was marked and an ignore rule that changed during the run can hide
+// what the run wrote.
 func (t *trustInputs) check(ctx context.Context, root string) error {
-	hiding := t.hiding
-	if hiding == "" {
-		var err error
-		if hiding, _, err = hidingSetting(ctx, root, t.leftOut); err != nil {
-			return err
-		}
+	hiding, err := t.hiddenFile(ctx, root)
+	if err != nil {
+		return err
 	}
 	if hiding == "" {
 		changed, err := t.ignores.changed(ctx, root)
@@ -57,60 +64,53 @@ func (t *trustInputs) check(ctx context.Context, root string) error {
 	return fmt.Errorf("%s, so git may hide changes", hiding)
 }
 
-// hidingSetting names the first setting that lets git report no change for a
-// file that changed, or returns "". See hiddenFile for known and leftOut.
-func hidingSetting(ctx context.Context, root string, known indexEntries) (hiding string, leftOut indexEntries, err error) {
-	hiding, leftOut, err = hiddenFile(ctx, root, known)
-	if err != nil || hiding != "" {
-		return hiding, nil, err
-	}
-	for _, key := range []string{"core.trustctime", "core.fileMode"} {
-		value, err := gitConfigValue(ctx, root, "--bool", key)
-		if err != nil {
-			return "", nil, err
-		}
-		// Both are true when unset.
-		if value != "" && value != "true" {
-			return key + " is " + value, nil, nil
-		}
-	}
-	return "", leftOut, nil
-}
-
-// hiddenFile names the first file that git may not compare, or returns "". A
-// sparse checkout marks each file that it leaves out. git hides nothing there as
-// long as there is no file, so these entries are returned as leftOut. After the
-// run only the known ones count, because a worker can delete a file and mark it.
-// known is nil before the run.
-func hiddenFile(ctx context.Context, root string, known indexEntries) (hidden string, leftOut indexEntries, err error) {
-	out, err := gitexec.Run(ctx, root, "ls-files", "-v", "-s", "-z", "--")
+// hiddenFile names the first marked file that has no stamp from before the run,
+// or returns "". An entry that had no file and still has none hides nothing. That
+// is how a sparse checkout marks what it leaves out. A new entry does count
+// without a file, because a worker can delete a file and mark it.
+func (t *trustInputs) hiddenFile(ctx context.Context, root string) (string, error) {
+	entries, err := markedEntries(ctx, root)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
-	leftOut = indexEntries{}
 	files := lookup{root: root}
-	for _, record := range nulSplit(out) {
-		tag, path, err := parseIndexRecord(record)
-		switch {
-		case err != nil:
-			return "", nil, err
-		case 'a' <= tag && tag <= 'z':
-			return fmt.Sprintf("%q is marked assume-unchanged", path), nil, nil
-		case tag != 'S':
+	for _, entry := range entries {
+		hadFile, known := t.hadFile[entry.id()]
+		if hadFile {
 			continue
 		}
-		missing, err := files.missing(path)
+		missing, err := files.missing(entry.path)
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		entry := sha256.Sum256([]byte(record))
-		if !missing || known != nil && !known[entry] {
-			return fmt.Sprintf("%q is marked skip-worktree", path), nil, nil
+		if !known || !missing {
+			return fmt.Sprintf("%q is marked %s", entry.path, entry.mark), nil
 		}
-		leftOut[entry] = true
 	}
-	return "", leftOut, nil
+	return "", nil
 }
+
+// markedEntries lists the entries of the index that tell git not to compare
+// their files.
+func markedEntries(ctx context.Context, root string) ([]indexEntry, error) {
+	out, err := gitexec.Run(ctx, root, "ls-files", "-v", "-s", "-z", "--")
+	if err != nil {
+		return nil, err
+	}
+	var marked []indexEntry
+	for _, record := range nulSplit(out) {
+		entry, err := parseIndexEntry(record)
+		if err != nil {
+			return nil, err
+		}
+		if entry.mark != "" {
+			marked = append(marked, entry)
+		}
+	}
+	return marked, nil
+}
+
+func (e indexEntry) id() [sha256.Size]byte { return sha256.Sum256([]byte(e.record)) }
 
 // lookup finds out which index entries have no file. git lists the entries of a
 // directory in a row, so one that is not there is looked up once.
@@ -133,21 +133,4 @@ func (l *lookup) missing(path string) (bool, error) {
 		return true, nil
 	}
 	return false, err
-}
-
-// gitConfigValue returns "" for an unset key.
-func gitConfigValue(ctx context.Context, root string, args ...string) (string, error) {
-	out, err := gitexec.Run(ctx, root, append([]string{"config", "--get"}, args...)...)
-	value := strings.TrimSpace(out)
-	if value == "" && exitedOne(err) {
-		return "", nil
-	}
-	return value, err
-}
-
-// exitedOne reports whether git exited 1. That is an answer from git config
-// for an unset key, and from git diff --no-index for a difference.
-func exitedOne(err error) bool {
-	var gitErr *gitexec.Error
-	return errors.As(err, &gitErr) && gitErr.ExitCode == 1
 }

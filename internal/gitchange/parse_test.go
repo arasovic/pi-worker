@@ -53,13 +53,17 @@ func TestParseOthers(t *testing.T) {
 	}
 }
 
-func TestParseIndexRecord(t *testing.T) {
+func TestParseIndexEntry(t *testing.T) {
 	t.Parallel()
-	if tag, path, err := parseIndexRecord("S 100644 1f 0\ta\tb c"); tag != 'S' || path != "a\tb c" || err != nil {
-		t.Errorf("record = %q, %q, %v", tag, path, err)
+	for tag, mark := range map[string]string{"H": "", "M": "", "S": "skip-worktree", "s": "skip-worktree", "h": "assume-unchanged", "m": "assume-unchanged"} {
+		record := tag + " 160000 1f 0\ta\tb c"
+		want := indexEntry{record: record, path: "a\tb c", kind: entrySubmodule, mark: mark}
+		if entry, err := parseIndexEntry(record); entry != want || err != nil {
+			t.Errorf("entry = %+v, %v, want %+v", entry, err, want)
+		}
 	}
-	for _, record := range []string{"H", "H a", "H 100644 1f 0\t", "Hx 100644 1f 0\ta", "\ta"} {
-		if _, _, err := parseIndexRecord(record); err == nil {
+	for _, record := range []string{"H", "H a", "H 100644 1f 0\t", "H 100644 1f\ta", "\ta"} {
+		if _, err := parseIndexEntry(record); err == nil {
 			t.Errorf("record %q: no error", record)
 		}
 	}

@@ -2,6 +2,7 @@ package gitchange
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,13 +43,18 @@ func listWorkspace(ctx context.Context, root, base string) (listing, error) {
 	return found, err
 }
 
+// closely makes git compare every file with care, whatever the user or a worker
+// configured. Otherwise a changed permission, a rewrite that kept size and time,
+// or a link that became a file with the same text can be no change for git.
+var closely = []string{"-c", "core.fileMode=true", "-c", "core.trustctime=true", "-c", "core.symlinks=true"}
+
 // diffBase lists the tracked paths that differ from the commit base, followed
 // by the output of format when one is given. Renames are not detected, so every
 // path is literal. The files of a submodule and the commit it is on belong to
 // another repository, so a path that was a submodule and still is one is left
 // out.
 func diffBase(ctx context.Context, root, base string, format ...string) (changes []rawChange, rest string, err error) {
-	args := slices.Concat([]string{"diff", "--raw"}, format, []string{"--no-renames", "--ignore-submodules=dirty", "-z", base, "--"})
+	args := slices.Concat(closely, []string{"diff", "--raw"}, format, []string{"--no-renames", "--ignore-submodules=dirty", "-z", base, "--"})
 	out, err := gitexec.Run(ctx, root, args...)
 	if err != nil {
 		return nil, "", err
@@ -171,4 +177,11 @@ func measureUntracked(ctx context.Context, root, path string) (FileChange, error
 	}
 	f.Path, f.Status = path, statusAdded
 	return f, nil
+}
+
+// exitedOne reports whether git exited 1. That is an answer from git config
+// for an unset key, and from git diff --no-index for a difference.
+func exitedOne(err error) bool {
+	var gitErr *gitexec.Error
+	return errors.As(err, &gitErr) && gitErr.ExitCode == 1
 }

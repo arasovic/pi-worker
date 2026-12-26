@@ -151,13 +151,29 @@ func parseOthers(out string) []string {
 	return files
 }
 
-// parseIndexRecord reads "tag mode object stage TAB path" from git ls-files -v
+// indexEntry is one entry of the index.
+type indexEntry struct {
+	record string // as git prints it
+	path   string
+	kind   entryKind
+	mark   string // skip-worktree or assume-unchanged, else empty
+}
+
+// parseIndexEntry reads "tag mode object stage TAB path" from git ls-files -v
 // -s. The tag is S for an entry marked skip-worktree, and a lower case letter
-// for one marked assume-unchanged. git may skip comparing the files of both.
-func parseIndexRecord(record string) (tag byte, path string, err error) {
+// for one marked assume-unchanged. An s is both.
+func parseIndexEntry(record string) (indexEntry, error) {
 	info, path, _ := strings.Cut(record, "\t")
-	if len(info) < 2 || info[1] != ' ' || path == "" {
-		return 0, "", fmt.Errorf("malformed ls-files record %q", record)
+	fields := strings.Fields(info)
+	if len(fields) != 4 || path == "" {
+		return indexEntry{}, fmt.Errorf("malformed ls-files record %q", record)
 	}
-	return info[0], path, nil
+	entry := indexEntry{record: record, path: path, kind: entryKindOf(fields[1])}
+	switch tag := fields[0]; {
+	case tag == "S", tag == "s":
+		entry.mark = "skip-worktree"
+	case tag != strings.ToUpper(tag):
+		entry.mark = "assume-unchanged"
+	}
+	return entry, nil
 }

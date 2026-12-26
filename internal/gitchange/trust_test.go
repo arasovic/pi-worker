@@ -5,10 +5,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
-// An empty diff proves nothing when git was told to look less closely, or when
-// what it ignores moved during the run.
+// An empty diff proves nothing when a file was marked during the run, or when
+// what git ignores moved.
 func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 	t.Parallel()
 	const exclude = ".git/info/exclude"
@@ -31,8 +32,6 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		return func(t *testing.T, dir string) { git(t, dir, args...) }
 	}
 	skipWorktree := gitStep("update-index", "--skip-worktree", "--", "file.txt")
-	trustCtimeOff := gitStep("config", "core.trustctime", "false")
-	fileModeOff := gitStep("config", "core.fileMode", "false")
 	const skipWorktreeSet = `"file.txt" is marked skip-worktree`
 	// leftOut is what a sparse checkout does with a file.
 	leftOut := func(t *testing.T, dir string) { skipWorktree(t, dir); remove(t, dir, "file.txt") }
@@ -44,26 +43,13 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		run    []step
 		ctime  bool // needs the change time, which is read on darwin and linux
 	}{
-		{name: "skip-worktree already set, after a directory left out", cause: skipWorktreeSet, before: func(t *testing.T, dir string) {
-			write(t, dir, "away/a.txt", "a\n")
-			commitAll(t, dir)
-			git(t, dir, "update-index", "--skip-worktree", "--", "away/a.txt", "file.txt")
-			remove(t, dir, "away")
-		}},
-		{name: "assume-unchanged already set", cause: `"file.txt" is marked assume-unchanged`,
-			before: gitStep("update-index", "--assume-unchanged", "--", "file.txt")},
-		{name: "trustctime already off", cause: "core.trustctime is false", before: trustCtimeOff},
-		{name: "fileMode already off", cause: "core.fileMode is false", before: fileModeOff},
-		// What was dirty before the run was listed while git still hid changes.
-		{name: "fileMode off until the run", cause: "core.fileMode is false", before: fileModeOff,
-			run: []step{gitStep("config", "core.fileMode", "true")}},
 		{name: "skip-worktree set", cause: skipWorktreeSet, run: []step{skipWorktree, rewriteTracked}},
+		{name: "assume-unchanged set", cause: `"file.txt" is marked assume-unchanged`,
+			run: []step{gitStep("update-index", "--assume-unchanged", "--", "file.txt"), rewriteTracked}},
 		{name: "deleted and marked", cause: skipWorktreeSet, run: []step{leftOut}},
 		{name: "left out until the run", cause: skipWorktreeSet, before: leftOut, run: []step{rewriteTracked}},
 		{name: "left out, and another version staged", cause: skipWorktreeSet, before: leftOut,
 			run: []step{gitStep("update-index", "--chmod=+x", "--", "file.txt")}},
-		{name: "trustctime turned off", cause: "core.trustctime is false", run: []step{trustCtimeOff, rewriteTracked}},
-		{name: "fileMode turned off", cause: "core.fileMode is false", run: []step{fileModeOff, rewriteTracked}},
 		{name: "info/exclude rewritten", cause: "info/exclude changed during the run", run: []step{
 			func(t *testing.T, dir string) { write(t, dir, exclude, "hidden.txt\n") }, hide}},
 		{name: "info/exclude rewritten at the same size and time", cause: "info/exclude changed during the run", ctime: true,
@@ -112,11 +98,69 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 	}
 }
 
-// Settings and rules that are spelled out but do not move still measure, and
-// so do rule files that git never reads, which are those in an ignored
-// directory. A tracked file stays measured when an ignore rule matches it. A
-// file that a sparse checkout leaves out is not there, so git hides nothing.
-func TestStableSettingsAreStillMeasured(t *testing.T) {
+// git does not compare a marked file, so its stamp has to tell. The second task
+// claimed one and never started.
+func TestMarkedFilesAreMeasured(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	marked := []string{"changed.txt", "deleted.txt", "kept.txt", "unmarked.txt"}
+	for _, path := range append(marked, "assumed.txt", "away/left-out.txt") {
+		write(t, dir, path, "one\n")
+	}
+	commitAll(t, dir)
+	write(t, dir, "not-committed.txt", "one\n")
+	git(t, dir, "add", "not-committed.txt")
+	git(t, dir, "update-index", "--assume-unchanged", "assumed.txt")
+	git(t, dir, append([]string{"update-index", "--skip-worktree", "away/left-out.txt", "not-committed.txt"}, marked...)...)
+	remove(t, dir, "away")
+	for _, path := range append(marked, "assumed.txt") {
+		write(t, dir, path, "by the user\n")
+	}
+
+	report := measure(t, dir, [][]string{{"changed.txt"}, {"kept.txt"}}, func() {
+		write(t, dir, "assumed.txt", "by the run\n")
+		write(t, dir, "changed.txt", "by the run\n")
+		remove(t, dir, "deleted.txt")
+		git(t, dir, "update-index", "--no-skip-worktree", "unmarked.txt")
+	})
+
+	wantFiles(t, report.Changes, "modified assumed.txt +0 -0 dirtyBefore", "modified changed.txt +0 -0 dirtyBefore",
+		"deleted deleted.txt +0 -0 dirtyBefore")
+	wantUndeclared(t, report, "assumed.txt", "deleted.txt")
+}
+
+// Each of these settings tells git to overlook one of the three changes.
+func TestSettingsCannotHideAChange(t *testing.T) {
+	t.Parallel()
+	dir := newRepo(t)
+	write(t, dir, "script.sh", "one\n")
+	symlink(t, dir, "link", "file.txt")
+	hourAgo := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "file.txt"), hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, dir)
+	for _, name := range []string{"core.fileMode", "core.trustctime", "core.symlinks"} {
+		git(t, dir, "config", name, "false")
+	}
+
+	report := measure(t, dir, nil, func() {
+		chmod(t, dir, "script.sh", 0o755)
+		// git compares the change time in whole seconds.
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		rewrite(t, dir, "file.txt", "two\n")
+		remove(t, dir, "link")
+		write(t, dir, "link", "file.txt")
+	})
+
+	wantFiles(t, report.Changes, "modified file.txt +1 -1", "modified link +0 -0 noFinalNewline", "modified script.sh +0 -0")
+}
+
+// Rules that do not move still measure, and so do rule files that git never
+// reads, which are those in an ignored directory. A tracked file stays measured
+// when an ignore rule matches it. A file that a sparse checkout leaves out is not
+// there, so git hides nothing.
+func TestStableRulesAreStillMeasured(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
 	write(t, dir, ".gitignore", "file.txt\nignored.txt\nvendor/\n")
@@ -131,8 +175,6 @@ func TestStableSettingsAreStillMeasured(t *testing.T) {
 	write(t, dir, "vendor/removed/.gitignore", "*\n")
 	write(t, dir, ".git/rules", "*.log\n")
 	git(t, dir, "config", "core.excludesFile", filepath.Join(dir, ".git", "rules"))
-	git(t, dir, "config", "core.trustctime", "true")
-	git(t, dir, "config", "core.fileMode", "true")
 
 	report := measure(t, dir, [][]string{{"declared.txt"}}, func() {
 		write(t, dir, "file.txt", "two\n")

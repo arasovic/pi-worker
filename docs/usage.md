@@ -665,6 +665,8 @@ pi-worker worktrees remove <name> [--yes] [--json]
   git status: files git ignores do not make a checkout dirty and are
   deleted with it — build output, dependencies, or local environment
   files. Copy out anything ignored you want to keep before removing.
+  `git status` does not show a change in a file that the index marks
+  `skip-worktree` or `assume-unchanged` either, so it is deleted too.
 
 - A worktree that is in use is refused as well. That is the one that the
   current directory is in, and one that a run is still running in. A run that
@@ -1043,6 +1045,9 @@ two runs from distinct configuration files do not share a gate.
   with another stamp is listed with `dirtyBefore`. Its counts are
   measured against the last commit, or against an empty file when it is
   untracked.
+  A file that the index marks `skip-worktree` or `assume-unchanged` gets a
+  stamp too, because git does not compare it. When the run changes one, it is
+  listed with `dirtyBefore` and with zero counts.
   Dirtiness never depends on the repository's display preference: the
   status command forces `status.showUntrackedFiles=all`, so a
   repository that hides untracked files from `git status` still records
@@ -1050,12 +1055,10 @@ two runs from distinct configuration files do not share a gate.
 - The measurement trusts the path queries git itself runs, so a
   repository whose trust state could make those queries hide a write is
   never answered with a confident clean: the manifest is omitted with
-  `measurement failed` and a declared-writes check skips when the
-  state was already unsafe before the run started or a trust input
-  moved while it ran. The watched inputs, captured from the repository
+  `measurement failed` and a declared-writes check skips when a trust input
+  moved while the run was at work. The watched inputs, captured from the repository
   before the first worker starts and re-read after the run ends, are
-  the index visibility markers (`skip-worktree`, `assume-unchanged`),
-  the effective `core.trustctime` and `core.fileMode` values, and the
+  the index visibility markers (`skip-worktree`, `assume-unchanged`) and the
   ignore-rule files: the ones beyond the tree — `$GIT_DIR/info/exclude`
   and the effective `core.excludesFile` file — each stamped without
   reading its contents (size, modification time, mode and — on macOS
@@ -1073,10 +1076,9 @@ two runs from distinct configuration files do not share a gate.
   the one in a new virtual environment, is not watched. This
   is a watch on the rule files git's own listings name, not a full
   audit of every ignore source git could read.
-  A marker or unsafe value already present at the start, a marker that
-  appears during the run, a trust value that changes, or an ignore file
-  whose stamp, content identity, or effective value moves all make the
-  measurement unavailable: a wrong "clean" is worse than an admitted
+  A marker that appears during the run, a marked entry that changes, or an
+  ignore file whose stamp, content identity, or effective value moves all make
+  the measurement unavailable: a wrong "clean" is worse than an admitted
   "unavailable".
   A sparse checkout marks every file that it leaves out with
   `skip-worktree`. Such a mark does no harm while there is no file and the
@@ -1087,6 +1089,12 @@ two runs from distinct configuration files do not share a gate.
   Ordinary run activity never trips the watch: staging and committing
   change no trust input, and ignore rules that already existed when the
   run started applied equally to both passes.
+- `core.trustctime=false`, `core.fileMode=false` and `core.symlinks=false` make git
+  overlook some changes. The measurement overrules them.
+- git decides what else is a change. A difference that it removes when it stores
+  the file is none, for example other line endings with `core.autocrlf` or a
+  `text` attribute. On a disk that ignores letter case, a plain `mv` that changes
+  only the case of a name is none either. Use `git mv`.
 - An unborn HEAD, a context already done when the inspection ran, a
   measurement that failed after the workspace was confirmed to be a git
   work tree, and a work tree that could not be confirmed — the
@@ -1095,8 +1103,8 @@ two runs from distinct configuration files do not share a gate.
   and the reason does not claim to — are all omitted with a stated
   reason, and human mode prints `changes: omitted: <reason>` for them.
   A failed measurement also states its cause, as in `changes: omitted:
-  measurement failed: core.fileMode is false, so git may hide changes`,
-  and `--json` mode carries it as `changes.cause`.
+  measurement failed: "local.yml" is marked skip-worktree, so git may hide
+  changes`, and `--json` mode carries it as `changes.cause`.
   The manifest never vanishes from a real run: the CLI always
   configures the git inspector, so a workspace outside a git work tree
   reads `changes: omitted: work tree not confirmed` rather than
