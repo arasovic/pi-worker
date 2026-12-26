@@ -13,7 +13,7 @@ import (
 type findings struct {
 	targets  targetsByPlace   // what earlier installs left
 	affected []AffectedTarget // what an install must not touch
-	external bool             // this skill is there, installed in another way
+	own      []string         // the places with a copy that the user made
 }
 
 // survey looks at the places and changes nothing.
@@ -35,7 +35,7 @@ func (h history) survey(places map[string]bool, canonical string) findings {
 			found.targets[place] = target
 			found.compare(place, target.Files)
 		case holdsSkill(place):
-			found.external = true
+			found.own = append(found.own, place)
 		default:
 			found.block(place, AffectedConflicting)
 		}
