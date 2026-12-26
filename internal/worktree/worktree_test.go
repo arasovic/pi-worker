@@ -64,6 +64,13 @@ func TestPrepareListRemove(t *testing.T) {
 	}
 
 	bravo := mustPrepare(t, below, "bravo")
+	if got := gitRun(t, root, "status", "--porcelain"); got != "?? uncommitted.txt" {
+		t.Errorf("status of the main checkout = %q, want nothing of the worktree", got)
+	}
+	ignore, own := filepath.Join(managedDir(root), ".gitignore"), "# edited\n"
+	if err := os.WriteFile(ignore, []byte(own), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	alpha := mustPrepare(t, below, "alpha")
 
 	want := Prepared{
@@ -83,6 +90,9 @@ func TestPrepareListRemove(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(alpha.Path, "uncommitted.txt")); !os.IsNotExist(err) {
 		t.Errorf("uncommitted file in the new checkout: %v", err)
+	}
+	if got, err := os.ReadFile(ignore); string(got) != own {
+		t.Errorf("ignore file = %q, %v, want it kept", got, err)
 	}
 
 	// Other worktrees, branches and a tag of the same name are not ours.
@@ -145,7 +155,7 @@ func TestPrepareRefusesAndCreatesNothing(t *testing.T) {
 	if got := gitRun(t, root, "for-each-ref") + gitRun(t, root, "worktree", "list", "--porcelain"); got != before {
 		t.Errorf("refs and worktrees = %q, want %q", got, before)
 	}
-	if got, err := os.ReadDir(managedDir(root)); err != nil || len(got) != 1 {
+	if got, err := filepath.Glob(filepath.Join(managedDir(root), "[^.]*")); err != nil || !slices.Equal(got, []string{taken}) {
 		t.Errorf("managed directory = %v, %v, want only the taken path", got, err)
 	}
 }

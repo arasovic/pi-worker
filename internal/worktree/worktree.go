@@ -66,7 +66,8 @@ func managedDir(root string) string {
 // Prepare creates the worktree <root>/.pi-worker/worktrees/<name> on branch
 // run/<name> from the HEAD of cwd, which differs from the main worktree's HEAD
 // when cwd is a linked worktree. An existing path or branch is refused before
-// anything changes. When git fails or ctx ends, what was made is removed again.
+// anything changes. When git fails or ctx ends, the checkout and the branch are
+// removed again.
 func Prepare(ctx context.Context, cwd, name string) (Prepared, error) {
 	return newRepository().prepare(ctx, cwd, name)
 }
@@ -86,6 +87,9 @@ func (r repository) prepare(ctx context.Context, cwd, name string) (Prepared, er
 	prepared.Head, err = r.git(ctx, cwd, "rev-parse", "HEAD")
 	if err != nil {
 		return Prepared{}, endedOr(ctx, "resolve HEAD", &refusal{msg: fmt.Sprintf("resolve HEAD: %v", err)})
+	}
+	if err := ignoreManaged(root); err != nil {
+		return Prepared{}, &refusal{msg: fmt.Sprintf("create worktree %s: %v", prepared.Path, err)}
 	}
 	if err := r.claim(ctx, root, prepared); err != nil {
 		return Prepared{}, err
@@ -119,6 +123,21 @@ func (r repository) requireUnused(ctx context.Context, root string, wanted Prepa
 // exists refuses a name because of what an earlier run left under it.
 func exists(what string) error {
 	return &refusal{msg: what + " already exists; collect it or choose another name"}
+}
+
+// ignoreManaged makes git in the main checkout ignore the managed worktrees.
+// Otherwise each one is a nested repository there, which no run can measure and
+// which "git add -A" takes in. The file is ours, unlike a .gitignore in the root.
+func ignoreManaged(root string) error {
+	dir := managedDir(root)
+	file := filepath.Join(dir, ".gitignore")
+	if _, err := os.Lstat(file); err == nil {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte("*\n"), 0o644)
 }
 
 // endedOr returns the error of an ended ctx, which explains a failed step

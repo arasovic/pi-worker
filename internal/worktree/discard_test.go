@@ -76,8 +76,8 @@ func TestCancelledPrepareLeavesNothing(t *testing.T) {
 			if strings.Contains(err.Error(), "remove the unfinished worktree") {
 				t.Errorf("Prepare = %v, want nothing left to report", err)
 			}
-			if left, _ := os.ReadDir(managedDir(root)); len(left) != 0 {
-				t.Errorf("managed directory = %v, want it empty", left)
+			if left, _ := filepath.Glob(filepath.Join(managedDir(root), "[^.]*")); len(left) != 0 {
+				t.Errorf("managed directory = %v, want no worktree", left)
 			}
 			if entries := mustList(t, root); len(entries) != 0 {
 				t.Errorf("List = %+v, want none", entries)

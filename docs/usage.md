@@ -1152,8 +1152,8 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   is only through the explicit safe `pi-worker worktrees remove` command
   below, which removes only a clean checkout whose branch is merged into the
   caller’s current `HEAD`; there is no force option.
-- A start that fails or is cancelled removes what it had made. The error says
-  so when something stays. Files that it could not delete are in
+- A start that fails or is cancelled removes its checkout and its branch. The
+  error says so when something stays. Files that it could not delete are in
   `<name>.discarded-<number>` beside the checkouts, and a commit that a hook
   made stays on the branch.
 - A start that is killed cannot do that. With version 1.4.0 or older, a start
@@ -1172,9 +1172,14 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
 - The checkout path and branch are printed to stderr at creation time
   (the only trace a killed run leaves) and ride the `--json` result as
   `worktree.path` and `worktree.branch`.
-- A repository that uses this should ignore `/.pi-worker/`: the
-  checkouts live under the repository root, and an unignored one lands
-  in every other run's change manifest.
+- The checkouts live under the repository root. The first start writes
+  `.pi-worker/worktrees/.gitignore` with `*`, so that git in the main checkout
+  ignores them. A `.gitignore` of yours is never changed.
+- While that file is missing, git takes each checkout for a nested repository. A
+  run in the main checkout then has no change manifest and skips its
+  declared-writes check, and `git add -A` stages the checkouts. This happens to a
+  run that is already at work there during the first start, and after
+  `git clean -fdx` has deleted the file. The next start writes it again.
 - The one-run-at-a-time rule under `### Declared writes` is a rule per
   *workspace*: two runs given different `--worktree` names work in
   different checkouts and no longer share one workspace.
