@@ -64,7 +64,7 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 	refused("admission open: load admission state ", err)
 	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
 	refused("admission prepare: load admission state ", err)
-	refused("admission release: load admission state ", lease.Release())
+	lease.Release()
 	refused("admission cleanup: load admission state ", tickets[1].Cancel())
 	_, err = tickets[2].Wait(t.Context())
 	refused("admission wait: load admission state ", err)
@@ -72,30 +72,9 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 		t.Fatalf("state.json = %q, want it unchanged", got)
 	}
 
-	// What failed can be tried again, and after success it does nothing.
+	// The three tickets still leave the queue, which others wait for.
 	writeStateFile(t, root, good)
-	retry := func(when string) {
-		t.Helper()
-		for operation, err := range map[string]error{
-			"Release":           lease.Release(),
-			"Cancel":            tickets[1].Cancel(),
-			"Cancel after Wait": tickets[2].Cancel(),
-		} {
-			if err != nil {
-				t.Errorf("%s %s = %v, want nil", operation, when, err)
-			}
-		}
-	}
-	retry("after the repair")
-	if got := queue(t, root); got != "" {
-		t.Errorf("queue = %q, want it empty", got)
-	}
-	writeStateFile(t, root, damaged)
-	retry("after success")
-
-	g.file.root = path // a file, so there is no lock in it
-	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
-	refused("admission prepare: lock state: ", err)
+	waitForRuns(t, root, "")
 }
 
 func TestUpdateRemovesOnlyTicketsOfGoneOwners(t *testing.T) {

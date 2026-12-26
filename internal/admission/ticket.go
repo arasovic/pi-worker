@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 )
@@ -28,8 +27,7 @@ type QueueTicket struct {
 	mu              sync.Mutex
 	waited          bool
 	cancelRequested bool
-	cancelled       bool   // the ticket is out of the queue, which needs a request
-	releasePending  *Lease // granted after a cancel, and not released yet
+	delivered       bool // Wait returned a lease
 }
 
 // Wait blocks until the ticket is granted. When ctx ends, Cancel is called or a
@@ -78,22 +76,19 @@ func (t *QueueTicket) Wait(ctx context.Context) (*Lease, error) {
 }
 
 // deliver returns a granted lease. When ctx ended or a cancel arrived during the
-// grant, it releases the lease instead. This check decides which of the two won.
+// grant, it gives the slot back instead. This check decides which of the two won.
 func (t *QueueTicket) deliver(ctx context.Context, lease *Lease) (*Lease, error) {
 	t.mu.Lock()
-	done := ctx.Err() != nil
-	if !done && !t.cancelRequested {
-		t.mu.Unlock()
-		return lease, nil
+	cause := ctx.Err()
+	if cause == nil && t.cancelRequested {
+		cause = errQueueTicketCancelled
 	}
-	t.cancelRequested = true
-	t.releasePending = lease
+	t.delivered = cause == nil
 	t.mu.Unlock()
-	cause := errQueueTicketCancelled
-	if done {
-		cause = ctx.Err()
+	if cause != nil {
+		return nil, t.abandon(cause)
 	}
-	return nil, t.abandon(cause)
+	return lease, nil
 }
 
 func (t *QueueTicket) cancelIntended() bool {
@@ -108,42 +103,18 @@ func (t *QueueTicket) abandon(cause error) error {
 	return fmt.Errorf("admission wait: %w", errors.Join(cause, t.Cancel()))
 }
 
-// Cancel takes the ticket out of the queue and releases a lease that Wait could
-// not deliver. It may be called before or during Wait. After success it does
-// nothing, and after an error it may be called again.
+// Cancel takes the ticket out of the queue. It may be called before or during
+// Wait, and more than once. It does nothing after Wait returned a lease, which
+// frees its slot itself. An error only says that the ticket leaves later.
 func (t *QueueTicket) Cancel() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	t.cancelRequested = true
-	if t.releasePending != nil {
-		if err := t.releasePending.Release(); err != nil {
-			return err
-		}
-		t.releasePending = nil
-	}
-	if t.cancelled {
+	if t.delivered {
 		return nil
 	}
-	if err := t.gate.removeQueuedTicket(t.ticketID); err != nil {
-		return err
-	}
-	t.cancelled = true
-	return nil
-}
-
-// removeQueuedTicket removes the ticket if it is still queued. A leased ticket
-// stays, because only its Lease may remove it.
-func (g *Gate) removeQueuedTicket(ticketID string) error {
-	err := g.updateState(func(st *state) (bool, error) {
-		i := st.find(ticketID)
-		if i < 0 || st.Tickets[i].State != ticketQueued {
-			return false, nil
-		}
-		st.Tickets = slices.Delete(st.Tickets, i, i+1)
-		return true, nil
-	})
-	if err != nil {
+	t.cancelRequested = true
+	if err := t.gate.drop(t.ticketID); err != nil {
 		return fmt.Errorf("admission cleanup: %w", err)
 	}
 	return nil

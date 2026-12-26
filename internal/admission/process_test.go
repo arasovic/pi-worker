@@ -47,9 +47,7 @@ func TestHelperSubprocess(t *testing.T) {
 	}
 	fmt.Println("leased")
 	_, _ = io.Copy(io.Discard, os.Stdin)
-	if err := lease.Release(); err != nil {
-		exit(err)
-	}
+	lease.Release()
 	os.Exit(0)
 }
 

@@ -2,9 +2,11 @@ package snapshot
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"testing"
 
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -104,9 +106,26 @@ func TestReplaceLeavesOneWholeSnapshotAfterAFailedStep(t *testing.T) {
 			if got, err := store.Load(old.RunID); err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("Load = %+v, %v\nwant %+v", got, err, want)
 			}
-			if got, want := dirNames(t, runDir), []string{runlog.OwnerLockName, "snapshot.json"}; !reflect.DeepEqual(got, want) {
+			if got, want := dirNames(t, runDir), []string{".snapshot.json.tmp-reserve", runlog.OwnerLockName, "snapshot.json"}; !reflect.DeepEqual(got, want) {
 				t.Fatalf("run directory = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// Only a snapshot that found no room is worth another try without its answers.
+func TestReplaceReportsAFullDiskAsTooLarge(t *testing.T) {
+	store := newStore(t, t.TempDir())
+	snap := newSnapshot(t)
+	createRun(t, store, snap)
+	for cause, want := range map[error]bool{syscall.ENOSPC: true, syscall.EDQUOT: true, syscall.EIO: false} {
+		store.replaceFile = func(path string, _ []byte) error {
+			return fmt.Errorf("write: %w", &os.PathError{Op: "write", Path: path, Err: cause})
+		}
+		err := store.Replace(running(snap))
+		var tooLarge *TooLargeError
+		if err == nil || errors.As(err, &tooLarge) != want {
+			t.Errorf("Replace after %q = %v, want a TooLargeError: %t", cause, err, want)
+		}
 	}
 }

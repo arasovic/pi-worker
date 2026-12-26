@@ -67,6 +67,8 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 		"failed save": {requests: one, want: "admission prepare: disk full", rig: func(g *Gate) {
 			g.save = func(state) error { return errors.New("disk full") }
 		}},
+		// A file is no place for the lock.
+		"failed lock": {requests: one, want: "admission prepare: lock state: ", rig: func(g *Gate) { g.file.root = g.file.path() }},
 	} {
 		root := t.TempDir()
 		nextSequence := max(tc.nextSequence, 2)

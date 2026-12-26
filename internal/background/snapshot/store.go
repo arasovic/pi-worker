@@ -53,13 +53,12 @@ func snapshotPath(root, runID string) string {
 // tens of kilobytes. internal/runlog and internal/admission use the same cap.
 const maxBytes int64 = 32 << 20
 
-// TooLargeError reports a snapshot whose encoded form exceeds the store's cap.
-type TooLargeError struct {
-	Size int64 // encoded bytes, the trailing newline included
-}
+// TooLargeError reports a snapshot that does not fit under maxBytes or on the
+// disk. A smaller one may.
+type TooLargeError struct{ reason string }
 
 func (e *TooLargeError) Error() string {
-	return fmt.Sprintf("snapshot is too large to store (%d bytes exceeds %d bytes)", e.Size, maxBytes)
+	return "snapshot is too large to store (" + e.reason + ")"
 }
 
 // encode returns s as compact JSON followed by one newline.
@@ -70,7 +69,7 @@ func encode(s Snapshot) ([]byte, error) {
 	}
 	data = append(data, '\n')
 	if int64(len(data)) > maxBytes {
-		return nil, &TooLargeError{Size: int64(len(data))}
+		return nil, &TooLargeError{fmt.Sprintf("%d bytes exceeds %d bytes", len(data), maxBytes)}
 	}
 	return data, nil
 }

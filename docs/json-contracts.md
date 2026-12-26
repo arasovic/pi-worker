@@ -372,10 +372,10 @@ before the run finished, or when the run's state cannot be read; exit code
 and stderr carry those.
 
 An oversized result does not leave the run unreadable. When a finished run's
-snapshot would exceed the 32 MiB ceiling the store reads with, pi-worker
-stores a reduced document instead: each worker's `explanation` and
-`partialExplanation` are dropped and every other field stays, including
-each worker's `status` and the run's `changes`, `writes`, `verification`,
+snapshot would exceed the 32 MiB ceiling the store reads with, or does not fit
+on a full disk, pi-worker stores a reduced document instead: each worker's
+`explanation` and `partialExplanation` are dropped and every other field stays,
+including each worker's `status` and the run's `changes`, `writes`, `verification`,
 `git`, `leftoverProcesses`, and `worktree`. The error
 pi-worker reports — the `pi-worker:` line on stderr, or `error` in a `runs`
 snapshot — says the result was too large to store. A run that would

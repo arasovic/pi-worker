@@ -32,7 +32,7 @@ func New(worker pi.Worker, accepted Admission) *Controller {
 // returns after every started worker has returned, also when ctx ends.
 //
 // The Result is empty only when no task ran. When verification cannot run, or
-// only queue cleanup failed, it describes the finished run beside the error.
+// the queue failed a task, it describes the finished run beside the error.
 func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	if err := validate(req); err != nil {
 		return Result{}, err

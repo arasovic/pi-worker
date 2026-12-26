@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -173,7 +174,7 @@ func TestStoreNeverWritesARefusedSnapshot(t *testing.T) {
 		}},
 		{"too large", func(s *Snapshot) { s.Workspace = strings.Repeat("x", int(maxBytes)) }, func(err error) bool {
 			var size *TooLargeError
-			return errors.As(err, &size) && size.Size > maxBytes
+			return errors.As(err, &size)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -227,6 +228,34 @@ func TestCreateHoldsTheOwnerLock(t *testing.T) {
 	lock.Close()
 	if got := runlog.ProbeOwnerLock(runDir); got != runlog.LockFree {
 		t.Fatalf("owner lock after closing the returned file = %v, want free", got)
+	}
+}
+
+// Workers can fill the disk, and the result still has to be stored.
+func TestTheResultGetsTheSpaceThatCreateReserved(t *testing.T) {
+	root := t.TempDir()
+	store := newStore(t, root)
+	snap := newSnapshot(t)
+	var reserved []int64 // at every write
+	write := store.replaceFile
+	store.replaceFile = func(path string, data []byte) error {
+		info, err := os.Stat(filepath.Join(filepath.Dir(path), ".snapshot.json.tmp-reserve"))
+		if errors.Is(err, fs.ErrNotExist) {
+			reserved = append(reserved, 0)
+		} else {
+			reserved = append(reserved, info.Size())
+		}
+		return write(path, data)
+	}
+
+	createRun(t, store, snap)
+	for _, next := range []Snapshot{running(snap), completed(t, snap)} {
+		if err := store.Replace(next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []int64{resultReserve, resultReserve, 0}; !slices.Equal(reserved, want) {
+		t.Errorf("reserved bytes at accepted, running and completed = %v, want %v", reserved, want)
 	}
 }
 

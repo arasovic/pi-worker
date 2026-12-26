@@ -7,8 +7,12 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/arasovic/pi-worker/internal/durable"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
+
+// resultReserve is the disk space a run holds back for its result, in bytes.
+const resultReserve = 1 << 20
 
 // Create stores a new run. The returned owner lock is the caller's: it stays
 // open for as long as the caller owns the run. It is taken before the file is
@@ -45,6 +49,9 @@ func (s *Store) create(runID string, encoded []byte) (*os.File, error) {
 	c, err := s.claimRunDir(runID)
 	if err != nil {
 		return nil, err
+	}
+	if err := durable.Reserve(c.path, resultReserve); err != nil {
+		return nil, fmt.Errorf("reserve space for the result: %w", c.abort(err))
 	}
 	if err := s.replaceFile(c.path, encoded); err != nil {
 		return nil, fmt.Errorf("write snapshot %s: %w", c.path, c.abort(err))
@@ -114,6 +121,7 @@ func (c *creation) abort(cause error) error {
 		}
 	}
 	remove(c.path)
+	durable.FreeReserve(c.path)
 	if c.lock != nil {
 		defer c.lock.Close()
 		remove(filepath.Join(c.dir, runlog.OwnerLockName))

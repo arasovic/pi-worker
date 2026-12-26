@@ -71,12 +71,12 @@ func TestWithoutAnswers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := done.WithoutAnswers(&TooLargeError{Size: 40 << 20})
+			got := done.WithoutAnswers(&TooLargeError{"41943040 bytes"})
 			if err := got.Validate(); err != nil {
 				t.Fatal(err)
 			}
 			if got.State != tc.state || *got.Outcome != tc.outcome || got.Result.Outcome != tc.outcome ||
-				!strings.HasPrefix(got.Error, "result too large to store (41943040 bytes") {
+				!strings.HasPrefix(got.Error, "result too large to store (41943040 bytes);") {
 				t.Errorf("state = %q, outcome = %q, error = %q", got.State, *got.Outcome, got.Error)
 			}
 			for i, w := range got.Workers {

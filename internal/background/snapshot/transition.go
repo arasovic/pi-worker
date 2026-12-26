@@ -174,7 +174,7 @@ func (s Snapshot) Abandoned(cause error, launches map[int]Launch, at time.Time) 
 // internal error. Any earlier problem keeps its status and outcome.
 func (s Snapshot) WithoutAnswers(size *TooLargeError) Snapshot {
 	next := s.clone()
-	next.Error = fmt.Sprintf("result too large to store (%d bytes exceeds %d bytes); worker answer texts were dropped", size.Size, maxBytes)
+	next.Error = "result too large to store (" + size.reason + "); worker answer texts were dropped"
 	if s.Error != "" {
 		next.Error = s.Error + "; " + next.Error
 	}
