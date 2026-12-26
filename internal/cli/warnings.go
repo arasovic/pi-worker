@@ -27,6 +27,9 @@ func (a *app) warnBeforeStart(ctx context.Context, tasks []run.Task) {
 
 func (a *app) warnPiVersion(ctx context.Context) {
 	output, err := a.env.probeVersion(ctx)
+	if ctx.Err() != nil {
+		return // The run does not start, so nothing continues.
+	}
 	if err != nil {
 		fmt.Fprintln(a.stderr, "pi-worker: warning: Pi version could not be verified; continuing")
 		return
