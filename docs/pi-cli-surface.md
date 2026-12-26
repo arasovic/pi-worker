@@ -349,7 +349,7 @@ request now waits until input is attached, no command is running, and the
 session is idle; signal handlers remain registered during shutdown, so one
 SIGTERM or SIGHUP no longer forces an exit and a repeated one does; stdin EOF
 still shuts Pi down. Pi Worker closes stdin, kills the process tree after its
-grace period, and sends no SIGTERM. `pi-worker run --timeout 3s` on 1.5.2
+grace period, and sends Pi no SIGTERM. `pi-worker run --timeout 3s` on 1.5.2
 exited 7 with outcome `timed-out` and no leftover Pi process. `get_state`
 returns the same fields as on 1.0.4. Additive fields are `aborted` on
 `agent_settled` (1.1.0), optional `durationMs` on tool results and assistant
@@ -550,6 +550,9 @@ session directory, or other mutable resources.
 Pi-worker's process cleanup terminates Pi and its descendants. It kills Pi
 through Go's reaped-aware process handle and best-effort sweeps its descendant
 lineage, including ordinary descendants that moved to another process group.
+A descendant gets SIGTERM and is killed if it is still there after one second.
+Pi itself kills a running command with SIGKILL when it gets `abort` or the end of
+stdin, so the sweep comes before both.
 The sweep records Pi's creation-time identity at startup and identity-checks
 the root and each target, which narrows (but does not close) the window in
 which a reused pid could be signalled: a target that exits and whose pid is

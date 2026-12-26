@@ -47,11 +47,12 @@ func (t *childTree) liveDescendants() []ProcessIdentity {
 	return t.inspect(t.root)
 }
 
-// kill kills the child and its descendants. After a concurrent Wait,
-// os.Process.Kill returns ErrProcessDone and signals nothing.
+// kill kills the child, so that it starts nothing more, and then ends its
+// descendants. After a concurrent Wait, os.Process.Kill returns ErrProcessDone
+// and signals nothing.
 func (t *childTree) kill() error {
 	descendants := t.liveDescendants()
 	err := t.child.Kill()
-	killIdentified(descendants)
+	endIdentified(descendants)
 	return err
 }

@@ -36,6 +36,7 @@ func (w *defaultWorker) workingContext(ctx context.Context) (context.Context, co
 // happens here, with one warning saying how the report went.
 func (t *turnLoop) wrapUp(ctx, work context.Context) WorkerResult {
 	started := time.Now()
+	t.endCommands()
 	_ = t.client.Abort(ctx)
 	_ = t.client.WaitSettled(ctx)
 	stopped := time.Since(started).Round(time.Millisecond)

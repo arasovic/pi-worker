@@ -29,6 +29,7 @@ type session struct {
 	script script.Script
 	next   map[string]int // the next of the TriggerSequences of a request type
 	file   string         // the session file, empty without a session directory
+	shell  *os.Process    // what the last shell step started
 	out    io.Writer
 }
 
@@ -80,6 +81,9 @@ func (s *session) answer(req request) error {
 		// Like Pi, the session file appears with the first prompt.
 		appendLine(s.file, request{Type: req.Type})
 	}
+	if req.Type == "abort" && s.shell != nil {
+		_ = s.shell.Kill()
+	}
 	steps, err := s.steps(req.Type)
 	if err != nil {
 		return err
@@ -127,7 +131,7 @@ func (s *session) saveNext() error {
 	return os.Rename(path+".tmp", path)
 }
 
-func (s *session) play(req request, step script.Step) error {
+func (s *session) play(req request, step script.Step) (err error) {
 	switch {
 	case step.Exit:
 		return errExit
@@ -135,6 +139,9 @@ func (s *session) play(req request, step script.Step) error {
 		for _, err := os.Stat(step.WaitFile); err != nil; _, err = os.Stat(step.WaitFile) {
 			time.Sleep(10 * time.Millisecond)
 		}
+	case step.Shell != "":
+		s.shell, err = startShell(step.Shell)
+		return err
 	case step.SleepMS > 0:
 		time.Sleep(time.Duration(step.SleepMS) * time.Millisecond)
 	case step.Response != nil:

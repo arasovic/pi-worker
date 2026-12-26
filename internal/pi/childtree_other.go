@@ -22,4 +22,4 @@ func (t *childTree) liveDescendants() []ProcessIdentity { return nil }
 
 func (t *childTree) kill() error { return t.child.Kill() }
 
-func killIdentified([]ProcessIdentity) {}
+func endIdentified([]ProcessIdentity) {}

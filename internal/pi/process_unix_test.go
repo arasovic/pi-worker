@@ -15,14 +15,14 @@ import (
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
-// processAlive reports whether a process with pid exists.
+// processAlive reports whether a process with pid runs.
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
+	return (err == nil || err == syscall.EPERM) && !isZombie(pid)
 }
 
-// waitProcessGone allows for the short time an orphan stays a zombie until
-// init reaps it.
+// waitProcessGone allows for the short time that a killed process needs to end
+// and to be collected.
 func waitProcessGone(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

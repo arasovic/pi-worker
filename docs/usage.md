@@ -1651,7 +1651,7 @@ not stay on disk.
   The change measurement goes on, and a run cancelled during it also ends
   `cancelled` and skips the check. A `--timeout` stops only the worker or the
   check it is for.
-- macOS/Linux: each child runs in its own process group, but cleanup avoids signalling that reusable numeric group; it kills Pi through Go's process handle and performs a best-effort, creation-time-verified descendant sweep.
+- macOS/Linux: each child runs in its own process group, but cleanup avoids signalling that reusable numeric group; it kills Pi through Go's process handle and performs a best-effort, creation-time-verified descendant sweep. A descendant gets `SIGTERM` first, on which git removes its lock files. It is killed if it is still there after one second.
 - This is recovery, not a sandbox. Deliberately daemonized/reparented processes and processes spawned during the post-snapshot window can escape. A run reports those of them that still carry its marker in root `leftoverProcesses`; see the run JSON contract for what it cannot see.
 - A `trap 'kill 0'` kept in a worker's own shell is at most a secondary layer: it does not run on `SIGKILL`, which a harness timeout can deliver, so it cannot substitute for the bounded command.
 - If Pi exits and is reaped before cleanup can snapshot its lineage, surviving descendants may also escape; Pi Worker does not continuously track descendants.
