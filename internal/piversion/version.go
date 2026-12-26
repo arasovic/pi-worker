@@ -5,7 +5,7 @@ import "strings"
 
 // VerifiedVersion is the only Pi version that pi-worker is verified with.
 // tools/piversion rewrites it from the release pin.
-const VerifiedVersion = "1.10.0"
+const VerifiedVersion = "1.11.0"
 
 // Status says how a version output relates to VerifiedVersion.
 type Status string
