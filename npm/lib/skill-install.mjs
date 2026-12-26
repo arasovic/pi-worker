@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 import { nativePath, nativeTarget } from "./native.mjs";
+import { RELEASED_SKILLS } from "./released-skills.mjs";
 import {
   receiptPathFromNative,
   validateReceipt,
@@ -104,6 +105,20 @@ function treesEqual(left, right) {
 
 function receiptHasIdentity(target) {
   return target.files.some((file) => file.path === IDENTITY_FILE && file.sha256 === IDENTITY_SHA256);
+}
+
+/**
+ * Report whether a failed install of 1.4.0 or older put the skill at targetPath.
+ * Its receipt does not name the skill, so the content has to show it.
+ */
+async function leftByFailedInstall(receipt, targetPath, releasedSkills) {
+  if (receipt?.outcome !== "failed") return false;
+  try {
+    const files = JSON.stringify(treeFiles(await hashSkillTree(targetPath)));
+    return releasedSkills.has(createHash("sha256").update(files).digest("hex"));
+  } catch {
+    return false;
+  }
 }
 
 function temporaryReceipt(version) {
@@ -626,6 +641,7 @@ export async function installSkill(options = {}) {
   const inspectIdentity = options.inspectSkillIdentity ?? inspectSkillIdentity;
   const load = options.loadRules ?? loadRules;
   const resolveTargets = options.resolveAllTargets ?? resolveAllTargets;
+  const releasedSkills = options.releasedSkills ?? RELEASED_SKILLS;
   const spawn = options.spawn ?? childProcessSpawn;
 
   let binary = options.binary;
@@ -729,16 +745,18 @@ export async function installSkill(options = {}) {
   }
 
   const canonical = path.join(home, ".agents", "skills", SKILL_NAME);
+  // An "owned" target is one that this install may replace.
+  const stateOf = async (targetPath, expectedKind) => (
+    await leftByFailedInstall(priorReceipt, targetPath, releasedSkills)
+      ? "owned"
+      : classify({ target: { path: targetPath, expectedKind }, bundledTree, receipt: priorReceipt })
+  );
   const states = [];
   const initialStates = new Map();
   try {
     for (const target of targets) {
       const expectedKind = await expectedTargetKind(target, canonical);
-      let state = await classify({
-        target: { path: target, expectedKind },
-        bundledTree,
-        receipt: priorReceipt,
-      });
+      let state = await stateOf(target, expectedKind);
       if (state !== "owned" && !receiptTracksPath(priorReceipt, target)) {
         try {
           const identity = await inspectIdentity(target);
@@ -829,11 +847,7 @@ export async function installSkill(options = {}) {
   try {
     for (const target of targets) {
       const expectedKind = initialStates.get(target)?.expectedKind;
-      const state = await classify({
-        target: { path: target, expectedKind },
-        bundledTree,
-        receipt: priorReceipt,
-      });
+      const state = await stateOf(target, expectedKind);
       rechecked.push({ path: target, state, expectedKind });
     }
   } catch {
@@ -873,7 +887,9 @@ export async function installSkill(options = {}) {
     if (requiredTargets.some((target) => !preflightKeys.has(pathKey(target)))) {
       throw new Error("detected target is outside the conservative inventory");
     }
-    agentIds = detectedGlobalAgentIds.length === 0 ? ["universal"] : detectedGlobalAgentIds;
+    // For a single directory the skills CLI writes a plain copy there and no
+    // canonical skill. "universal" adds the canonical directory.
+    agentIds = ["universal", ...detectedGlobalAgentIds];
   } catch {
     // Agent detection and required-target/rule checks are package-only here:
     // preflight already found no target conflict, and no child has run.

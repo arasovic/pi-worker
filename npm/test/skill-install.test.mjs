@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawn as childProcessSpawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -184,25 +185,67 @@ test("a blocked prior receipt with unmanaged affected targets from another skill
   assert.equal(result.outcome, "installed", JSON.stringify(result));
 });
 
-test("installs through the actual pinned skills CLI for a detected universal agent target", async (t) => {
-  const f = fixture(t);
-  mkdirSync(join(f.home, ".config", "amp"), { recursive: true });
-
-  const result = await installSkill({
+// Install the real skill with the pinned skills CLI.
+function installWithActualCLI(f, extra = {}) {
+  return installSkill({
     packageRoot,
     binary: "/native/pi-worker",
     home: f.home,
     cwd: f.root,
     env: { HOME: f.home, PATH: process.env.PATH ?? "" },
     receiptPathFromNative: async () => f.receipt,
+    ...extra,
   });
+}
 
-  assert.equal(result.outcome, "installed");
-  const receipt = JSON.parse(readFileSync(f.receipt, "utf8"));
-  assert.equal(receipt.outcome, "installed");
-  assert.deepEqual(receipt.targets.map(({ path, kind }) => ({ path, kind })), [
-    { path: join(f.home, ".agents", "skills", "pi-worker"), kind: "canonical" },
-  ]);
+for (const [agent, directory, links] of [
+  ["that uses the canonical directory", ".config/amp", []],
+  ["with a directory of its own", ".claude", [".claude/skills"]],
+]) {
+  test(`installs through the actual pinned skills CLI for a single agent ${agent}`, async (t) => {
+    const f = fixture(t);
+    mkdirSync(join(f.home, directory), { recursive: true });
+
+    const result = await installWithActualCLI(f);
+
+    assert.equal(result.outcome, "installed");
+    const receipt = JSON.parse(readFileSync(f.receipt, "utf8"));
+    assert.equal(receipt.outcome, "installed");
+    assert.deepEqual(receipt.targets.map(({ path, kind }) => ({ path, kind })), [
+      { path: join(f.home, ".agents", "skills", "pi-worker"), kind: "canonical" },
+      ...links.map((link) => ({ path: join(f.home, link), kind: "symlink" })),
+    ]);
+  });
+}
+
+test("replaces an unrecorded skill of a failed install only when it is as released", async (t) => {
+  const f = fixture(t);
+  const copy = join(f.home, ".claude", "skills", "pi-worker");
+  cpSync(f.skill, copy, { recursive: true });
+  const { files } = await hashSkillTree(copy);
+  const releasedSkills = new Set([createHash("sha256").update(JSON.stringify(files)).digest("hex")]);
+
+  assert.equal((await installWithActualCLI(f, { releasedSkills })).outcome, "skipped", "no install failed");
+
+  await writeReceipt(f.receipt, {
+    schemaVersion: 1,
+    installerVersion: "1.4.0",
+    skillsVersion: PINNED_SKILLS_VERSION,
+    outcome: "failed",
+    targets: [],
+    affectedTargets: [],
+    recovery: [SAFE_RETRY],
+  });
+  const skill = join(copy, "SKILL.md");
+  const released = readFileSync(skill, "utf8");
+
+  writeFileSync(skill, `${released}changed`);
+  assert.equal((await installWithActualCLI(f, { releasedSkills })).outcome, "skipped", "the skill was changed");
+  assert.equal(readFileSync(skill, "utf8"), `${released}changed`);
+
+  writeFileSync(skill, released);
+  assert.equal((await installWithActualCLI(f, { releasedSkills })).outcome, "installed");
+  assert.equal(lstatSync(copy).isSymbolicLink(), true);
 });
 
 test("passes only detected global-capable agent ids in generated order", async (t) => {
@@ -256,7 +299,7 @@ test("passes only detected global-capable agent ids in generated order", async (
   }));
 
   assert.equal(result.outcome, "installed");
-  assert.deepEqual(child.calls[0].args.slice(-3), ["--agent", "first", "second"]);
+  assert.deepEqual(child.calls[0].args.slice(-4), ["--agent", "universal", "first", "second"]);
   const receiptTargets = JSON.parse(readFileSync(f.receipt, "utf8")).targets.map(({ path }) => path);
   assert.ok(receiptTargets.includes(firstCopy));
   assert.ok(receiptTargets.includes(secondCopy));
@@ -293,7 +336,7 @@ test("fails when a detected global-capable agent target is absent despite a zero
   }));
 
   assert.equal(result.outcome, "failed");
-  assert.deepEqual(child.calls[0].args.slice(-2), ["--agent", "detected"]);
+  assert.deepEqual(child.calls[0].args.slice(-3), ["--agent", "universal", "detected"]);
   assert.equal(JSON.parse(readFileSync(f.receipt, "utf8")).outcome, "failed");
 });
 
