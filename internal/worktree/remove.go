@@ -3,7 +3,8 @@ package worktree
 import (
 	"context"
 	"fmt"
-	"time"
+
+	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // Remove removes the checkout and branch expected describes, only if they are
@@ -71,7 +72,7 @@ func (r repository) removeCheckout(ctx context.Context, dir string, entry Entry,
 	if deleteErr == nil {
 		return nil
 	}
-	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	restoreCtx, cancel := gitexec.UninterruptedContext(ctx, finishWait)
 	defer cancel()
 	if _, err := r.git(restoreCtx, dir, "worktree", "add", entry.Path, entry.Branch); err != nil {
 		return fmt.Errorf("delete branch %q: %w; restore checkout %q from branch %q failed: %v", entry.Branch, deleteErr, entry.Path, entry.Branch, err)

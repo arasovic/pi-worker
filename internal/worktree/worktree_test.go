@@ -110,11 +110,19 @@ func TestPrepareRefusesAndCreatesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitRun(t, root, "branch", "run/taken-branch")
+	// Two checkouts that a user has moved.
+	moved := filepath.Join(physicalTempDir(t), "moved")
+	gitRun(t, root, "worktree", "add", "-q", "-b", "run/moved-branch", moved+"-1")
+	gitRun(t, root, "update-ref", "-d", "refs/heads/run/moved-branch")
+	gitRun(t, root, "worktree", "add", "-q", "-b", "feature", filepath.Join(managedDir(root), "moved-path"))
+	if err := os.Rename(filepath.Join(managedDir(root), "moved-path"), moved+"-2"); err != nil {
+		t.Fatal(err)
+	}
 	unborn := t.TempDir()
 	gitRun(t, unborn, "init", "-q")
-	refs := gitRun(t, root, "for-each-ref")
+	before := gitRun(t, root, "for-each-ref") + gitRun(t, root, "worktree", "list", "--porcelain")
 	repo := gitWith(func(_ context.Context, command string) error {
-		if strings.HasPrefix(command, "worktree add -b run/blocked ") {
+		if strings.HasPrefix(command, "worktree add ") && strings.HasSuffix(command, " run/blocked") {
 			return errors.New("blocked by git")
 		}
 		return nil
@@ -126,14 +134,16 @@ func TestPrepareRefusesAndCreatesNothing(t *testing.T) {
 		"outside a repository": {t.TempDir(), "new", "--worktree requires the current directory to be inside a git work tree"},
 		"no commit yet":        {unborn, "new", "resolve HEAD: git rev-parse HEAD: "},
 		"git refuses to add":   {root, "blocked", "create worktree " + filepath.Join(managedDir(root), "blocked") + ": blocked by git"},
+		"moved, same branch":   {root, "moved-branch", "create worktree "},
+		"moved, same path":     {root, "moved-path", "create worktree "},
 	} {
 		got, err := repo.prepare(t.Context(), tc.cwd, tc.name)
 		if got != (Prepared{}) || !IsRefusal(err) || !strings.HasPrefix(err.Error(), tc.want) {
 			t.Errorf("%s: Prepare = %+v, %v, want the refusal %q", name, got, err, tc.want)
 		}
 	}
-	if got := gitRun(t, root, "for-each-ref"); got != refs {
-		t.Errorf("refs = %q, want %q", got, refs)
+	if got := gitRun(t, root, "for-each-ref") + gitRun(t, root, "worktree", "list", "--porcelain"); got != before {
+		t.Errorf("refs and worktrees = %q, want %q", got, before)
 	}
 	if got, err := os.ReadDir(managedDir(root)); err != nil || len(got) != 1 {
 		t.Errorf("managed directory = %v, %v, want only the taken path", got, err)
@@ -156,7 +166,7 @@ func TestPrepareReportsAnEndedContextAsSuch(t *testing.T) {
 	defer cancel()
 	refused("expired", newRepository(), expired, context.DeadlineExceeded)
 
-	for _, step := range []string{"rev-parse --git-dir", "rev-parse --verify", "rev-parse HEAD", "worktree add"} {
+	for _, step := range []string{"rev-parse --git-dir", "rev-parse --verify", "rev-parse HEAD", "branch", "worktree add"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		refused("cancelled at "+step, gitWith(func(_ context.Context, command string) error {

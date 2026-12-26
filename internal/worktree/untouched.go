@@ -27,26 +27,26 @@ func (r repository) removeUntouched(ctx context.Context, cwd string, expected Pr
 		return err
 	}
 
-	fresh, err := r.find(ctx, cwd, expected.Name)
+	// A listing would also check the other worktrees. An old one may be broken,
+	// and another start may be making or removing its own right now.
+	dirty, err := r.checkoutHasChanges(ctx, expected.Path)
 	if err != nil {
 		return err
 	}
-	if !samePath(fresh.Path, expected.Path) || fresh.Branch != expected.Branch {
-		return errChanged(expected.Name)
-	}
-	if fresh.Dirty {
+	if dirty {
 		return fmt.Errorf("refuse to remove worktree %q: checkout is dirty", expected.Name)
 	}
-	if err := r.requireHead(ctx, "checkout", expected, fresh.Path, "rev-parse", "HEAD"); err != nil {
+	if err := r.requireHead(ctx, "checkout", expected, expected.Path, "rev-parse", "HEAD"); err != nil {
 		return err
 	}
-	ref := "refs/heads/" + fresh.Branch
+	ref := "refs/heads/" + expected.Branch
 	if err := r.requireHead(ctx, "branch", expected, root, "rev-parse", "--verify", "--quiet", ref); err != nil {
 		return err
 	}
 	// update-ref compares and deletes in one step, so a branch another process
 	// moves in the meantime survives.
-	return r.removeCheckout(ctx, root, fresh, "update-ref", "-d", ref, expected.Head)
+	checkout := Entry{Name: expected.Name, Path: expected.Path, Branch: expected.Branch}
+	return r.removeCheckout(ctx, root, checkout, "update-ref", "-d", ref, expected.Head)
 }
 
 // checkPrepared requires expected to be what Prepare would have made in root.
