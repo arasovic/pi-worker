@@ -37,7 +37,7 @@
     "THIRD_PARTY_NOTICES"
   ],
   "dependencies": {
-    "skills": "1.7.0"
+    "skills": "1.12.2"
   },
   "scripts": {
     "postinstall": "node npm/bin/pi-worker.mjs skill install || exit 0",
