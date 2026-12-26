@@ -120,6 +120,7 @@ func TestStartAbandonsARunItDoesNotSeeAccepted(t *testing.T) {
 		{name: "cancelled while sending", mode: "never answers", prompt: strings.Repeat("π", 1<<20),
 			cancel: true, is: context.Canceled},
 		{name: "cancelled while waiting", mode: "never answers", cancel: true, is: context.Canceled},
+		{name: "cancelled as the child ends", mode: "exit at once", cancel: true, is: context.Canceled},
 		{name: "rejected", mode: "accept", occupied: true, failCloses: true,
 			want: []string{"supervisor rejected the start request", "already exists", "close request writer"}},
 		{name: "rejected at length", mode: "long rejection", want: []string{"supervisor rejected the start request"}},
@@ -227,8 +228,8 @@ func TestAwaitReplyPrefersAReadyReply(t *testing.T) {
 	done := make(chan received, 1)
 	for i := range 64 {
 		done <- received{frame: []byte("reply")}
-		if frame, cancelled, err := awaitReply(ctx, done); cancelled || err != nil || string(frame) != "reply" {
-			t.Fatalf("round %d: awaitReply = %q, %v, %v, want the reply", i, frame, cancelled, err)
+		if frame, err := awaitReply(ctx, done); err != nil || string(frame) != "reply" {
+			t.Fatalf("round %d: awaitReply = %q, %v, want the reply", i, frame, err)
 		}
 	}
 }
