@@ -43,7 +43,7 @@ func (r repository) removeUntouched(ctx context.Context, cwd string, expected Pr
 		return err
 	}
 	checkout := Entry{Name: expected.Name, Path: expected.Path, Branch: expected.Branch}
-	return r.removeCheckout(ctx, root, checkout, func() error {
+	return r.removeCheckout(ctx, root, checkout, func(ctx context.Context) error {
 		// update-ref compares and deletes in one step, so a branch another process
 		// moves in the meantime survives.
 		_, err := r.git(ctx, root, "update-ref", "-d", ref, expected.Head)

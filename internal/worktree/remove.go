@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
 )
@@ -27,7 +28,7 @@ func (r repository) remove(ctx context.Context, cwd string, expected Entry) erro
 	if fresh != expected {
 		return errChanged(expected.Name)
 	}
-	return r.removeCheckout(ctx, cwd, fresh, func() error { return r.deleteMerged(ctx, cwd, fresh.Branch) })
+	return r.removeCheckout(ctx, cwd, fresh, func(ctx context.Context) error { return r.deleteMerged(ctx, cwd, fresh.Branch) })
 }
 
 // deleteMerged deletes branch only if it is merged into the HEAD of dir. git
@@ -84,30 +85,46 @@ func errChanged(name string) error {
 	return fmt.Errorf("worktree %q changed: retry", name)
 }
 
+// removalWait ends only a git that hangs. A large checkout on a slow disk takes
+// minutes to delete.
+const removalWait = time.Hour
+
 // removeCheckout removes the checkout, then its branch with deleteBranch. When
-// the branch cannot be deleted it tries once to put the checkout back.
-func (r repository) removeCheckout(ctx context.Context, dir string, entry Entry, deleteBranch func() error) error {
-	if err := r.deleteCheckout(ctx, dir, entry.Path); err != nil {
+// the branch cannot be deleted it tries once to put the checkout back. A Ctrl-C
+// does not stop it. A half deleted checkout looks like one with changes, and the
+// next removal would refuse it.
+func (r repository) removeCheckout(ctx context.Context, dir string, entry Entry, deleteBranch func(context.Context) error) error {
+	ctx, cancel := gitexec.UninterruptedContext(ctx, removalWait)
+	defer cancel()
+	if err := r.deleteCheckout(ctx, dir, entry.Path); err != nil && !filesLeft(err, entry.Path) {
 		return fmt.Errorf("remove worktree %q: %w", entry.Path, err)
 	}
-	deleteErr := deleteBranch()
-	if deleteErr == nil {
-		return nil
+	left := removeDir(entry.Path)
+	if deleteErr := deleteBranch(ctx); deleteErr != nil {
+		if _, err := r.git(ctx, dir, "worktree", "add", entry.Path, entry.Branch); err != nil {
+			return fmt.Errorf("delete branch %q: %w; restore checkout %q from branch %q failed: %v", entry.Branch, deleteErr, entry.Path, entry.Branch, err)
+		}
+		return fmt.Errorf("delete branch %q: %w; checkout %q restored from branch %q", entry.Branch, deleteErr, entry.Path, entry.Branch)
 	}
-	restoreCtx, cancel := gitexec.UninterruptedContext(ctx, finishWait)
-	defer cancel()
-	if _, err := r.git(restoreCtx, dir, "worktree", "add", entry.Path, entry.Branch); err != nil {
-		return fmt.Errorf("delete branch %q: %w; restore checkout %q from branch %q failed: %v", entry.Branch, deleteErr, entry.Path, entry.Branch, err)
+	if left != nil {
+		return fmt.Errorf("worktree %q is removed, but not all of its files: %w", entry.Name, left)
 	}
-	return fmt.Errorf("delete branch %q: %w; checkout %q restored from branch %q", entry.Branch, deleteErr, entry.Path, entry.Branch)
+	return nil
+}
+
+// filesLeft reports whether git has removed the worktree in path but could not
+// delete all of its files, which it does not name. A git that refuses exits 128.
+func filesLeft(err error, path string) bool {
+	var failed *gitexec.Error
+	return errors.As(err, &failed) && failed.ExitCode == 255 && statIfExists(path) != nil
 }
 
 // deleteCheckout deletes a clean checkout. git refuses one that has submodules.
 // It wants --force for them and then checks nothing, so that is done here.
 func (r repository) deleteCheckout(ctx context.Context, dir, path string) error {
 	_, refusal := r.git(ctx, dir, "worktree", "remove", path)
-	if refusal == nil {
-		return nil
+	if refusal == nil || filesLeft(refusal, path) {
+		return refusal
 	}
 	if dirty, err := r.checkoutHasChanges(ctx, path); err != nil || dirty {
 		return refusal

@@ -72,8 +72,8 @@ func (r repository) list(ctx context.Context, cwd string) ([]Entry, error) {
 		}
 		entries = append(entries, entry)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err // which is no problem of a worktree
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx) // which is no problem of a worktree
 	}
 	slices.SortFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
 	return entries, nil

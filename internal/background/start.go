@@ -20,8 +20,8 @@ const (
 	// defaultStartWait bounds the wait for the supervisor to accept a run.
 	// Running out of it never touches a run that was accepted.
 	defaultStartWait = 2 * time.Minute
-	// worktreeCleanupWait bounds the removal of the worktree of a start that
-	// was not accepted.
+	// worktreeCleanupWait bounds the checks before the worktree of a start that
+	// was not accepted is removed.
 	worktreeCleanupWait = 30 * time.Second
 )
 
