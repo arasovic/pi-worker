@@ -161,16 +161,26 @@ func (a *app) openHistory() (*history.History, int) {
 	return history.New(records, legacy), exitOK
 }
 
-// listRuns prints the inventory. It writes nothing: no watermark moves and no
-// interrupted-run warning is printed.
-func (a *app) listRuns(_ context.Context, opts runsOptions) int {
+// listedRuns returns the runs on this machine, newest first, or the exit code
+// with the reason reported.
+func (a *app) listedRuns() ([]runlog.Run, int) {
 	runsOnDisk, code := a.openHistory()
 	if code != exitOK {
-		return code
+		return nil, code
 	}
 	runs, err := runsOnDisk.List()
 	if err != nil {
-		return a.fail("%v", err)
+		return nil, a.fail("%v", err)
+	}
+	return runs, exitOK
+}
+
+// listRuns prints the inventory. It writes nothing: no watermark moves and no
+// interrupted-run warning is printed.
+func (a *app) listRuns(_ context.Context, opts runsOptions) int {
+	runs, code := a.listedRuns()
+	if code != exitOK {
+		return code
 	}
 	if opts.format == jsonOutput {
 		return a.printJSON("runs", struct {

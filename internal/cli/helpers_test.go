@@ -322,16 +322,22 @@ func writeFile(t *testing.T, path, content string) {
 // deadPID is above any pid the system hands out.
 const deadPID = 1 << 30
 
-// writeRecord writes a flat run record of one task. An empty outcome leaves it
-// unfinished, so pid decides whether it is running or interrupted.
+// writeRecord writes a flat run record of one task in the workspace /ws. An
+// empty outcome leaves it unfinished, so pid decides whether it is running or
+// interrupted.
 func writeRecord(t *testing.T, dir, runID string, pid int, outcome string) string {
+	t.Helper()
+	return writeRecordOf(t, dir, "/ws", runID, pid, outcome)
+}
+
+func writeRecordOf(t *testing.T, dir, workspace, runID string, pid int, outcome string) string {
 	t.Helper()
 	startedAt, err := runlog.ParseRunID(runID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := startedAt.Format(time.RFC3339)
-	record := fmt.Sprintf(`{"schemaVersion":1,"event":"start","runId":%q,"startedAt":%q,"workspace":"/ws","pid":%d,"tasks":[{"model":"acme/m-1"}]}`+"\n", runID, at, pid)
+	record := fmt.Sprintf(`{"schemaVersion":1,"event":"start","runId":%q,"startedAt":%q,"workspace":%q,"pid":%d,"tasks":[{"model":"acme/m-1"}]}`+"\n", runID, at, workspace, pid)
 	if outcome != "" {
 		record += fmt.Sprintf(`{"schemaVersion":1,"event":"finish","runId":%q,"finishedAt":%q,"result":{"schemaVersion":1,"outcome":%q}}`+"\n", runID, at, outcome)
 	}

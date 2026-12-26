@@ -666,6 +666,12 @@ pi-worker worktrees remove <name> [--yes] [--json]
   deleted with it — build output, dependencies, or local environment
   files. Copy out anything ignored you want to keep before removing.
 
+- A worktree that is in use is refused as well. That is the one that the
+  current directory is in, and one that a run is still running in. A run that
+  waits in the queue counts too. `worktrees list` shows the worktree of a run
+  that has just begun as clean and merged. `runs wait <id>` returns when the run
+  is over, also after `runs cancel <id>`, which does not wait.
+
 - Confirmation: human mode shows the selected row as a table on stderr
   and asks `remove worktree "<name>" on branch "<branch>" at
   "<path>"? [y/N] ` on stderr. Only `y` or `yes` (case-insensitive,
@@ -698,7 +704,7 @@ pi-worker worktrees remove <name> [--yes] [--json]
   `worktrees remove --json` emits no success document on either failure
   path.
 
-- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, broken or unfinished, dirty, not merged, or missing `--yes` when required), `9` for inventory or mutation failures and for the post-confirmation retry case.
+- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, broken or unfinished, in use, dirty, not merged, or missing `--yes` when required), `9` for inventory or mutation failures, for run records that cannot be read, and for the post-confirmation retry case.
 
 ## Exact run command
 
