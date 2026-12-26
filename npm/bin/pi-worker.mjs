@@ -24,15 +24,7 @@ try {
   const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
   const target = nativeTarget();
   const binary = nativePath(packageRoot, target.platform, target.arch);
-  const args = process.argv.slice(2);
-  const json = args[2] === "--json";
-
-  if (args[0] === "skill" && args[1] === "install" && args.length === (json ? 3 : 2)) {
-    const { runSkillInstall } = await import("../lib/skill-install-command.mjs");
-    process.exitCode = await runSkillInstall({ binary, json });
-  } else {
-    process.exitCode = await runNative(binary, args);
-  }
+  process.exitCode = await runNative(binary, process.argv.slice(2));
 } catch (error) {
   if (error instanceof UnsupportedPlatformError) {
     process.stderr.write(`${unsupportedPlatformDiagnostic(error)}\n`);

@@ -12,16 +12,12 @@ import (
 // SchemaVersion is the version of the receipt and of the documents about it.
 const SchemaVersion = 1
 
-// PinnedSkillsVersion is the version of the skills tool that the installer
-// runs. It must equal dependencies.skills in package.json.
+// PinnedSkillsVersion is the version of the skills tool that agents.json was
+// taken from. It must equal dependencies.skills in package.json.
 const PinnedSkillsVersion = "1.7.0"
 
 // SafeRecoveryCommand is the command that installs the skill again.
 const SafeRecoveryCommand = "pi-worker skill install"
-
-// npmRecoveryCommand is what receipts named up to 1.4.0. It needs the install
-// script of the package, which npm 12 does not run.
-const npmRecoveryCommand = "npm install -g --foreground-scripts pi-worker"
 
 // maxReceiptBytes bounds the receipt and the skill file.
 const maxReceiptBytes int64 = 1 << 20
@@ -47,7 +43,7 @@ const (
 // AffectedState is why the installer left a path alone.
 type AffectedState string
 
-// The affected states the installer records.
+// The affected states. Only versions up to 1.4.0 recorded AffectedUnmanaged.
 const (
 	AffectedUnmanaged   AffectedState = "unmanaged"
 	AffectedDrifted     AffectedState = "drifted"
@@ -87,8 +83,7 @@ type AffectedTarget struct {
 	Recovery []string      `json:"recovery"`
 }
 
-// Load reads and validates the receipt at path. It replaces the recovery command
-// of an older installer with SafeRecoveryCommand.
+// Load reads and validates the receipt at path.
 func Load(path string) (Receipt, error) {
 	data, err := readStableRegularFile(path, maxReceiptBytes)
 	if err != nil {
@@ -103,11 +98,6 @@ func Load(path string) (Receipt, error) {
 	}
 	if err := validateReceipt(receipt); err != nil {
 		return Receipt{}, fmt.Errorf("validate receipt %s: %w", path, err)
-	}
-	for i, command := range receipt.Recovery {
-		if command == npmRecoveryCommand {
-			receipt.Recovery[i] = SafeRecoveryCommand
-		}
 	}
 	return receipt, nil
 }

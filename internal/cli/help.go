@@ -271,8 +271,8 @@ status        read-only: checks the installer's receipt against the files
               installed them; install updates them
 receipt-path  prints where that receipt is stored
 
-Exit: 0 verified; 2 bad arguments; 3 missing, drifted, stale or incomplete,
-or install without the npm package; 8 cancelled; 9 the receipt cannot be read.
+Exit: 0 verified; 2 bad arguments; 3 missing, drifted, stale or incomplete;
+8 cancelled; 9 the receipt cannot be read.
 `
 
 	versionHelp = `pi-worker version - print which build this is

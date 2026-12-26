@@ -22,12 +22,17 @@ var agentsJSON []byte
 // agent is one coding agent.
 type agent struct {
 	// UsesUniversalTarget is set for an agent that reads ~/.agents/skills. Its
-	// Rule does not count.
+	// other fields do not count.
 	UsesUniversalTarget bool          `json:"usesUniversalTarget"`
 	Rule                directoryRule `json:"rule"`
+	// The agent is on this machine when one of these paths exists.
+	Detector struct {
+		Paths []directoryRule `json:"paths"`
+	} `json:"detector"`
 }
 
-// directoryRule says which directory holds the skills of an agent.
+// directoryRule says which directory holds the skills of an agent, or shows that
+// the agent is there.
 type directoryRule struct {
 	Kind       string   `json:"kind"`
 	Path       string   `json:"path"`
@@ -37,7 +42,7 @@ type directoryRule struct {
 	Suffix     string   `json:"suffix"`
 }
 
-// directory returns the directory, or "" for an agent that has none outside a
+// directory returns the directory, or "" for a rule that names none outside a
 // project.
 func (r directoryRule) directory(home string) (string, error) {
 	switch r.Kind {
@@ -50,53 +55,69 @@ func (r directoryRule) directory(home string) (string, error) {
 		return filepath.Join(base, r.Suffix), nil
 	case "first-existing-home-relative":
 		base := r.Fallback
-		if i := slices.IndexFunc(r.Candidates, func(name string) bool {
-			_, err := os.Stat(filepath.Join(home, name))
-			return err == nil
-		}); i >= 0 {
+		if i := slices.IndexFunc(r.Candidates, func(name string) bool { return exists(filepath.Join(home, name)) }); i >= 0 {
 			base = r.Candidates[i]
 		}
 		return filepath.Join(home, base, r.Suffix), nil
-	case "no-global-target":
+	case "absolute":
+		return r.Path, nil
+	case "no-global-target", "cwd-relative":
 		return "", nil
 	}
 	return "", fmt.Errorf("unknown rule %q", r.Kind)
 }
 
-// skillPlaces returns every path at which a coding agent can find this skill in
-// all projects, sorted.
-func skillPlaces() ([]string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// place returns where the agent looks for this skill, or "" when that is only in
+// projects, and whether the agent is on this machine.
+func (a agent) place(home string) (path string, present bool, err error) {
+	directory, err := a.Rule.directory(home)
+	if err != nil || directory == "" {
+		return "", false, err
 	}
+	for _, rule := range a.Detector.Paths {
+		sign, err := rule.directory(home)
+		if err != nil {
+			return "", false, err
+		}
+		present = present || sign != "" && exists(sign)
+	}
+	path, err = filepath.Abs(filepath.Join(directory, skillName))
+	return path, present, err
+}
+
+// canonicalPlace returns where the skill itself goes. Many agents look there, and
+// the others get a link to it.
+func canonicalPlace(home string) string {
+	return filepath.Join(home, ".agents", "skills", skillName)
+}
+
+// skillPlaces returns every path at which a coding agent looks for this skill in
+// all projects. The value says whether the skill belongs there, which is so for
+// the canonical place and for the agents on this machine.
+func skillPlaces(home string) (map[string]bool, error) {
 	var list struct {
 		Agents []agent `json:"agents"`
 	}
 	if err := json.Unmarshal(agentsJSON, &list); err != nil {
 		return nil, fmt.Errorf("decode the list of coding agents: %w", err)
 	}
-	directories := []string{filepath.Join(home, ".agents", "skills")}
+	places := map[string]bool{canonicalPlace(home): true}
 	for _, agent := range list.Agents {
 		if agent.UsesUniversalTarget {
 			continue
 		}
-		directory, err := agent.Rule.directory(home)
+		path, present, err := agent.place(home)
 		if err != nil {
 			return nil, fmt.Errorf("read the list of coding agents: %w", err)
 		}
-		if directory != "" {
-			directories = append(directories, directory)
+		if path != "" {
+			places[path] = places[path] || present
 		}
 	}
-	places := make([]string, 0, len(directories))
-	for _, directory := range directories {
-		place, err := filepath.Abs(filepath.Join(directory, skillName))
-		if err != nil {
-			return nil, err
-		}
-		places = append(places, place)
-	}
-	slices.Sort(places)
-	return slices.Compact(places), nil
+	return places, nil
 }

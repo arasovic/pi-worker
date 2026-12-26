@@ -1,6 +1,7 @@
 package skillinstall
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -66,7 +67,7 @@ func TestInspectStatus(t *testing.T) {
 				writeFile(t, filepath.Join(skill.Path, "tool.txt"), "changed")
 				return newReceipt(OutcomeInstalled, skill)
 			},
-			status: StatusDrifted,
+			status: StatusDrifted, recovery: []string{reinstall},
 		},
 		{
 			name: "blocked", program: newer, installer: older,
@@ -75,7 +76,7 @@ func TestInspectStatus(t *testing.T) {
 				receipt.AffectedTargets = []AffectedTarget{affectedAt(skill.Path, AffectedUnmanaged)}
 				return receipt
 			},
-			status: StatusBlocked, verified: []string{"pi-worker"},
+			status: StatusBlocked, verified: []string{"pi-worker"}, recovery: []string{reinstall},
 		},
 		{
 			name: "skipped", program: newer, installer: older,
@@ -85,7 +86,7 @@ func TestInspectStatus(t *testing.T) {
 		{
 			name: "failed", program: newer, installer: older,
 			receipt: func(*testing.T, string, Target) Receipt { return newReceipt(OutcomeFailed) },
-			status:  StatusFailed,
+			status:  StatusFailed, recovery: []string{reinstall},
 		},
 		{
 			name: "installed receipt for a foreign skill", program: newer, installer: older,
@@ -93,14 +94,14 @@ func TestInspectStatus(t *testing.T) {
 				foreign := installTarget(t, filepath.Join(root, "foreign"), targetKindCanonical, map[string]string{"foreign.txt": "foreign"})
 				return newReceipt(OutcomeInstalled, foreign)
 			},
-			status: StatusFailed,
+			status: StatusFailed, recovery: []string{reinstall},
 		},
 		{
 			name: "installed receipt with two canonical targets", program: newer, installer: older,
 			receipt: func(t *testing.T, root string, skill Target) Receipt {
 				return newReceipt(OutcomeInstalled, skill, installSkill(t, filepath.Join(root, "second")))
 			},
-			status: StatusFailed,
+			status: StatusFailed, recovery: []string{reinstall},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -160,10 +161,25 @@ func TestInspectDamagedReceiptIsAnError(t *testing.T) {
 	}
 }
 
+// An interrupted install leaves the receipt that it did not get to use. The
+// skill can still be the older one.
+func TestInspectUnfinishedInstall(t *testing.T) {
+	skill := installSkill(t, filepath.Join(t.TempDir(), "pi-worker"))
+	path := writeReceipt(t, newReceipt(OutcomeInstalled, skill))
+	writeFile(t, filepath.Join(skill.Path, "tool.txt"), "older")
+	if err := os.Rename(path, nextReceiptPath(path)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := inspectReceipt(path)
+	if err != nil || got.Status != StatusFailed || !slices.Equal(got.Recovery, []string{reinstall}) {
+		t.Fatalf("inspectReceipt() = %+v, %v, want a failed install and its recovery", got, err)
+	}
+}
+
 func TestInspectListsTrackedAndAffectedTargets(t *testing.T) {
 	root := t.TempDir()
 	skill := installSkill(t, filepath.Join(root, "pi-worker"))
-	links := Target{Path: filepath.Join(root, "links"), Kind: targetKindSymlink, Files: []FileHash{{Path: "pi-worker", SHA256: hashString(skill.Path)}}}
+	links := Target{Path: filepath.Join(root, "links"), Kind: targetKindSymlink, Files: []FileHash{{Path: "pi-worker", SHA256: hashOf([]byte(skill.Path))}}}
 	receipt := newReceipt(OutcomeBlocked, skill, links)
 	affected := []AffectedTarget{
 		affectedAt(filepath.Join(root, "a"), AffectedDrifted),

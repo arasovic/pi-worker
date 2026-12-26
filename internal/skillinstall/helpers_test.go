@@ -1,8 +1,6 @@
 package skillinstall
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"os"
@@ -16,15 +14,13 @@ import (
 
 const skillText = "---\nname: pi-worker\n---\n"
 
-// The expected commands are spelled out, because a user runs them as printed.
-// Receipts written up to 1.4.0 name oldReinstall.
-const (
-	reinstall    = "pi-worker skill install"
-	oldReinstall = "npm install -g --foreground-scripts pi-worker"
-)
+// reinstall is spelled out, because a user runs it as printed.
+const reinstall = "pi-worker skill install"
 
-func globalRemove() []string {
-	return []string{"npx --yes skills@" + PinnedSkillsVersion + " remove pi-worker -g -y", reinstall}
+// No test installs into the home directory of the user.
+func TestMain(m *testing.M) {
+	os.Setenv("HOME", "/nonexistent")
+	os.Exit(m.Run())
 }
 
 // installTarget writes files below dir and returns the target that records them.
@@ -33,7 +29,7 @@ func installTarget(t *testing.T, dir, kind string, files map[string]string) Targ
 	target := Target{Path: dir, Kind: kind}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), files[name])
-		target.Files = append(target.Files, FileHash{Path: name, SHA256: hashString(files[name])})
+		target.Files = append(target.Files, FileHash{Path: name, SHA256: hashOf([]byte(files[name]))})
 	}
 	return target
 }
@@ -61,9 +57,9 @@ func newReceipt(outcome Outcome, targets ...Target) Receipt {
 	}
 }
 
-// affectedAt is an entry that tells the user to back the path up.
+// affectedAt is an entry with its advice.
 func affectedAt(path string, state AffectedState) AffectedTarget {
-	return AffectedTarget{Path: path, State: state, Recovery: []string{"Inspect and back up " + path + " before retrying."}}
+	return AffectedTarget{Path: path, State: state, Recovery: []string{"Move " + path + " to another directory, or delete it if you do not need it."}}
 }
 
 func marshal(t *testing.T, value any) string {
@@ -156,11 +152,6 @@ func makePipe(t *testing.T, path string) {
 	if output, err := exec.Command("mkfifo", path).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v: %s", err, output)
 	}
-}
-
-func hashString(content string) string {
-	sum := sha256.Sum256([]byte(content))
-	return hex.EncodeToString(sum[:])
 }
 
 func withBuildVersion(t *testing.T, version string) {

@@ -61,6 +61,9 @@ func runTests(m *testing.M) int {
 		fmt.Fprintf(os.Stderr, "build fakepi: %v\n%s", err, out)
 		return 1
 	}
+	// "skill install" would change the home directory of the user.
+	os.Setenv("HOME", "/nonexistent")
+	os.Unsetenv("XDG_CONFIG_HOME")
 	testMachine = systemEnvironment()
 	testMachine.probeVersion = func(context.Context) (string, error) { return piversion.VerifiedVersion, nil }
 	// A fresh records directory per command line, because run ids from one

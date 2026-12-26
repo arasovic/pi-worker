@@ -101,7 +101,6 @@ test("README is the concise public entry point with the approved contract", () =
   assert.match(usage, /source build/i);
   assert.match(usage, /`\.\/bin\/pi-worker`/);
   assert.match(usage, /human version output is `pi-worker dev`/i);
-  assert.match(usage, /unsupported npm platform[\s\S]*skip before[\s\S]*receipt/i);
   assert.ok(
     usage.includes("go install github.com/arasovic/pi-worker/cmd/pi-worker@latest"),
     "docs/usage.md installs the module at @latest",

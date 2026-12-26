@@ -145,7 +145,10 @@ Required root fields:
 `status` is `verified`, `missing`, `blocked`, `drifted`, `skipped`, `failed`, or
 `stale`. `verifiedTargets`, `trackedTargets`, and `recovery` are string
 arrays. Each affected target has exactly `path`, `state`, and `recovery`;
-`state` is `unmanaged`, `drifted`, or `conflicting`.
+`state` is `unmanaged`, `drifted`, or `conflicting`. Only installs by 1.4.0 and
+older versions recorded `unmanaged`. The root `recovery` is empty when `status`
+is `verified` or `skipped`, and has the command `pi-worker skill install`
+otherwise. The `recovery` of an affected target says what to do before that.
 
 The optional root fields `installerVersion` and `programVersion`, when present,
 are strings. `installerVersion` is the version recorded when the install ran;
@@ -952,6 +955,10 @@ Outcome is `installed`, `blocked`, `skipped`, or `failed`. Every target has
 status. All three root collections and every affected target's recovery array
 are non-null.
 
-Both the npm writer and native reader validate the exact receipt field set,
-enum values, path forms, hashes, array invariants, and schema version. The
-native reader additionally rejects trailing JSON.
+The reader validates the exact receipt field set, enum values, path forms,
+hashes, array invariants, and schema version, and rejects trailing JSON.
+
+Before an install changes anything, it writes the receipt of the complete
+install to `skill-install.json.next` beside the receipt. Its last step moves that
+file over the receipt. While the file is there, the install is running or was
+interrupted, and `skill status` reports `failed`.

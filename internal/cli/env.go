@@ -56,6 +56,7 @@ type environment struct {
 	doctorDependencies func(*pi.DebugSink) doctor.Dependencies
 	receiptPath        func() (string, error)
 	inspectReceipt     func(path string) (skillinstall.Inspection, error)
+	installSkill       func(ctx context.Context, receiptPath string) (skillinstall.Outcome, error)
 }
 
 func systemEnvironment() environment {
@@ -78,6 +79,7 @@ func systemEnvironment() environment {
 		doctorDependencies: doctor.DefaultDependencies,
 		receiptPath:        skillinstall.UserReceiptPath,
 		inspectReceipt:     skillinstall.Inspect,
+		installSkill:       skillinstall.Install,
 	}
 }
 

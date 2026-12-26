@@ -142,20 +142,12 @@ const expectedFiles = [
   "README.md",
   "SECURITY.md",
   "THIRD_PARTY_NOTICES",
-  "internal/skillinstall/agents.json",
   "npm/bin/pi-worker.mjs",
   "npm/lib/native.mjs",
-  "npm/lib/released-skills.mjs",
-  "npm/lib/skill-install-command.mjs",
-  "npm/lib/skill-install.mjs",
-  "npm/lib/skill-receipt.mjs",
-  "npm/lib/skill-rules.mjs",
-  "npm/lib/skill-tree.mjs",
   "npm/native/darwin-arm64/pi-worker",
   "npm/native/darwin-x64/pi-worker",
   "npm/native/linux-arm64/pi-worker",
   "npm/native/linux-x64/pi-worker",
-  "npm/scripts/postinstall.mjs",
   "package.json",
   "skills/pi-worker/PI_WORKER_IDENTITY",
   "skills/pi-worker/SKILL.md",
@@ -473,7 +465,7 @@ test("manifest exposes one non-duplicated local verification pipeline", () => {
   assert.match(manifest.scripts["check:copies"], /dupl@v[\d.]+ -plumbing -t 75 cmd internal tools\)/);
   assert.equal(manifest.scripts["check:livepiprobe"], "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...");
   assert.equal(manifest.scripts["check:gotest"], "GIT_INDEX_FILE=/nonexistent/index go test -race -count=1 ./...");
-  assert.match(manifest.scripts.test, /^GIT_INDEX_FILE=\/nonexistent\/index node --test .* npm\/test\/\*\.test\.mjs$/);
+  assert.equal(manifest.scripts.test, "GIT_INDEX_FILE=/nonexistent/index node --test npm/test/*.test.mjs");
   assert.equal(manifest.scripts.verify, "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:rules && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest");
 });
 

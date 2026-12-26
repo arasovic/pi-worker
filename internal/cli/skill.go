@@ -30,7 +30,7 @@ func (a *app) parseSkill(args []string) (action, error) {
 		}
 		switch opts.command {
 		case "install":
-			return a.skillInstall()
+			return a.skillInstall(ctx, opts.format)
 		case "receipt-path":
 			return a.skillReceiptPath(ctx, opts.format)
 		}
@@ -92,11 +92,31 @@ func (a *app) receiptPath(ctx context.Context) (string, int) {
 	return path, exitOK
 }
 
-// skillInstall answers when this binary was not started by the npm package. The
-// launcher of the package has the skill and does the install itself.
-func (a *app) skillInstall() int {
-	fmt.Fprintln(a.stderr, "pi-worker: the skill comes with the npm package; install it with: npx --yes pi-worker skill install")
-	return exitNotReady
+// skillInstall installs the skill and then reports as "skill status" does. Only
+// a verified skill exits 0.
+func (a *app) skillInstall(ctx context.Context, format outputFormat) int {
+	path, code := a.receiptPath(ctx)
+	if code != exitOK {
+		return code
+	}
+	outcome, err := a.env.installSkill(ctx, path)
+	switch {
+	case err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		code, _ := a.skillEnded(ctx)
+		return code
+	case err != nil:
+		fmt.Fprintf(a.stderr, "pi-worker: skill installation failed: %v\n", err)
+	case outcome == skillinstall.OutcomeBlocked:
+		fmt.Fprintln(a.stderr, "pi-worker: skill installation is blocked")
+	case outcome == skillinstall.OutcomeSkipped:
+		fmt.Fprintln(a.stderr, "pi-worker: the skill was installed in another way and stays as it is")
+	}
+	// The report of a finished install does not depend on a later cancel.
+	code = a.skillStatus(context.WithoutCancel(ctx), format)
+	if err != nil && code == exitOK {
+		return exitNotReady
+	}
+	return code
 }
 
 func (a *app) skillReceiptPath(ctx context.Context, format outputFormat) int {

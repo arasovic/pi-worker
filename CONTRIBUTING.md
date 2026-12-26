@@ -32,11 +32,11 @@ Run checks appropriate to the changed surface:
   a file that cannot exist, so that `git add` and `git commit` fail in a test
   that kept it.
 - Install the pinned npm dependencies in the checkout before `npm test` with
-  `npm ci --ignore-scripts`; never run the postinstall script or the launcher's
-  `skill install` from the checkout, both install the skill into this machine's
-  home directories. `npm test` checks that prerequisite first and stops with a
-  named error instead of letting the skill suite hang on a missing
-  `skills/bin/cli.mjs`.
+  `npm ci --ignore-scripts`.
+- `skill install` changes your home directory, also when you run it from the
+  checkout. To try it, set `HOME` to an empty directory and unset
+  `XDG_CONFIG_HOME`. The tests of `internal/cli` and `internal/skillinstall` run
+  without a usable `HOME` for this reason.
 
 The hygiene command is a narrow accidental-artifact gate, not a general secret scanner. Inspect staged changes before every commit.
 
@@ -132,23 +132,19 @@ on its own branch:
   updates move both together. The companion change updates `ACTION_PINS`
   in `npm/test/hygiene.test.mjs` after reading the action's release
   notes, because these pins guard the publication path.
-- `skills`: the pin is declared twice — `PINNED_SKILLS_VERSION` in
-  `npm/lib/skill-rules.mjs` (JavaScript) and `PinnedSkillsVersion` in
-  `internal/skillinstall/receipt.go` (Go) — and a Dependabot bump of the npm
-  dependency lands red until both move together. The companion commit updates
-  the two constants, writes the measured
+- `skills`: this package knows where each coding agent looks for skills, and
+  `internal/skillinstall/agents.json` is taken from it. The pin is declared
+  twice more, as `PINNED_SKILLS_VERSION` in
+  `npm/scripts/extract-skills-rules.mjs` and as `PinnedSkillsVersion` in
+  `internal/skillinstall/receipt.go`. A Dependabot bump lands red until all move
+  together. The companion commit updates the two constants, writes the measured
   `EXPECTED_AGENT_COUNT`, `EXPECTED_GLOBAL_TARGET_COUNT`, and
-  `EXPECTED_NO_GLOBAL_TARGET_COUNT` in `npm/lib/skill-rules.mjs`, updates the
-  `skills@…` prose in `README.md` and `docs/usage.md`, and regenerates the
-  bundle with `node npm/scripts/extract-skills-rules.mjs --write
+  `EXPECTED_NO_GLOBAL_TARGET_COUNT` in `npm/scripts/extract-skills-rules.mjs`,
+  and regenerates the list with `node npm/scripts/extract-skills-rules.mjs --write
   internal/skillinstall/agents.json`. The counts are not to be guessed: the
   generator prints the measured values in its
   `rule count mismatch (agents=…, global=…, no-global=…)` error, and those are
-  what gets written. If the `engines.node` derivation assertion in
-  `npm/test/hygiene.test.mjs` goes red, the package's Node floor has moved with
-  the dependency: read the new floor from the installed `skills` package and
-  write the same number in `package.json`, `README.md`, `docs/usage.md`,
-  `docs/releasing.md`, and the literal in `npm/test/readme.test.mjs`.
+  what gets written.
 - Linters: `check:lint`, `check:deadcode` and `check:copies` name their
   versions in `package.json`, where Dependabot does not look. Raise them by
   hand, and fix what the new version reports in the same pull request.
