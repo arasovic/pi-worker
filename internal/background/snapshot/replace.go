@@ -1,10 +1,8 @@
 package snapshot
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
-	"syscall"
 
 	"github.com/arasovic/pi-worker/internal/durable"
 )
@@ -39,7 +37,7 @@ func (s *Store) replace(snap Snapshot, encoded []byte) error {
 		durable.FreeReserve(path)
 	}
 	err := s.replaceFile(path, encoded)
-	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
+	if durable.IsDiskFull(err) {
 		err = &TooLargeError{err.Error()}
 	}
 	if err != nil {
