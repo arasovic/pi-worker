@@ -120,7 +120,7 @@ func snapshotTreeRules(ctx context.Context, root string) (map[string]ruleStamp, 
 	if err != nil {
 		return nil, err
 	}
-	others, err := gitexec.Run(ctx, root, "--no-literal-pathspecs", "--no-optional-locks", "status",
+	others, err := gitexec.Run(ctx, root, "--no-literal-pathspecs", "status",
 		"--porcelain", "-z", "--untracked-files=all", "--ignored=matching", "--", ruleFiles)
 	if err != nil {
 		return nil, err
