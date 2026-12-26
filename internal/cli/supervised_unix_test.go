@@ -188,6 +188,30 @@ func TestRunGoesOnWithoutItsTerminal(t *testing.T) {
 	}
 }
 
+// TestRunIsCancelledWhileStopped sends the waiting `run` what it gets from a
+// "kill %1" after Ctrl-Z.
+func TestRunIsCancelledWhileStopped(t *testing.T) {
+	bin, _ := setupSupervisedBinary(t, heldScript("done", 2*time.Second))
+	cmd := exec.Command(bin, "run", "--model", "acme/m-1", "--task", "go")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start run: %v", err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	waitForPrompt(t)
+
+	pid := cmd.Process.Pid
+	stop := syscall.Kill(pid, syscall.SIGSTOP)
+	_, wait := syscall.Wait4(pid, nil, syscall.WUNTRACED, nil)
+	if err := errors.Join(stop, wait, syscall.Kill(pid, syscall.SIGTERM), syscall.Kill(pid, syscall.SIGCONT)); err != nil {
+		t.Fatalf("terminate the stopped command: %v", err)
+	}
+	_ = cmd.Wait()
+
+	if code := cmd.ProcessState.ExitCode(); code != exitCancelled {
+		t.Errorf("exit %d, want %d", code, exitCancelled)
+	}
+}
+
 // TestRunNeverReportsANormallyExitingSupervisorAsGone repeats the race between
 // the reaping of an exiting supervisor and the read of its terminal state.
 func TestRunNeverReportsANormallyExitingSupervisorAsGone(t *testing.T) {
