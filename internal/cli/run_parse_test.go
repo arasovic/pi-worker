@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,8 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/run"
 )
@@ -90,6 +93,14 @@ func TestRunInputErrors(t *testing.T) {
 	empty, binary := filepath.Join(dir, "empty"), filepath.Join(dir, "binary")
 	writeFile(t, empty, "  \n")
 	writeFile(t, binary, "\xff\xfe")
+	half, huge := filepath.Join(dir, "half"), filepath.Join(dir, "huge")
+	for path, size := range map[string]int64{half: background.MaxInputBytes/2 + 1, huge: background.MaxInputBytes + 1} {
+		writeFile(t, path, "")
+		if err := os.Truncate(path, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const tooLarge = " is too large: the prompts and data files of a run have a limit of 64 MiB together"
 	_, missingErr := os.ReadFile(missing)
 	leading := func(flag string) string {
 		return flag + " must follow the --task or --task-file it declares: with more than one task, a " + flag +
@@ -106,7 +117,9 @@ func TestRunInputErrors(t *testing.T) {
 		{args: []string{"--task-file", binary}, reason: "task 1: task file " + strconv.Quote(binary) + " is not valid UTF-8"},
 		{args: []string{"--background", "--task-file", empty}, reason: "task file " + strconv.Quote(empty) + " is empty"},
 		{args: []string{"--task-file", missing}, reason: "read task file: " + missingErr.Error()},
-		{args: []string{"--task", "a", "--data", missing}, reason: "task 1: read data file " + strconv.Quote(missing) + ": " + missingErr.Error()},
+		{args: []string{"--task-file", huge}, reason: "read task file: " + strconv.Quote(huge) + tooLarge},
+		{args: []string{"--task-file", half, "--data", half}, reason: "task 1: read data file: " + strconv.Quote(half) + tooLarge},
+		{args: []string{"--task", "a", "--data", missing}, reason: "task 1: read data file: " + missingErr.Error()},
 		{args: []string{"--task", "a", "--data", empty + "," + binary}, reason: "task 1: data file " + strconv.Quote(binary) + " is not valid UTF-8"},
 		{args: []string{"--task", "a", "--data", empty + ", " + empty}, reason: "task 1: data file " + strconv.Quote(empty) + " is named more than once"},
 		{args: []string{"--writes", "a", "--task", "one", "--task", "two"}, reason: leading("--writes")},
@@ -125,6 +138,20 @@ func TestRunInputErrors(t *testing.T) {
 		if want := "pi-worker: " + test.reason + "\n" + usageText; code != 2 || stdout != "" || stderr != want {
 			t.Errorf("%q = (%d, %q, %q), want (2, \"\", %q)", args, code, stdout, stderr, want)
 		}
+	}
+}
+
+// An input can be without end, so nothing is read past the limit.
+func TestRunStopsReadingAtTheLimit(t *testing.T) {
+	cli := newTestCLI()
+	cli.useConfigPath(filepath.Join(t.TempDir(), "config.json"))
+	atLimit := strings.NewReader(strings.Repeat("a", background.MaxInputBytes+1))
+	past := iotest.ErrReader(errors.New("read past the limit"))
+
+	code, _, stderr := cli.runReader(t, []string{"run", "--model", "acme/m-1"}, io.MultiReader(atLimit, past))
+
+	if code != 2 || !strings.Contains(stderr, "read prompt from stdin: the prompt is too large") {
+		t.Errorf("run = (%d, %q), want exit 2 for a prompt that is too large", code, stderr)
 	}
 }
 

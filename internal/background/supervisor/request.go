@@ -20,13 +20,13 @@ import (
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
-// requestLimit bounds an encoded Request, and with it the prompts and --data
+// RequestLimit bounds an encoded Request, and with it the prompts and --data
 // files of a run. No later step may refuse their size, because other tasks of
 // the run can already be going by then.
-const requestLimit = 64 << 20
+const RequestLimit = 64 << 20
 
 // ErrRequestTooLarge reports a run whose prompts and --data files encode to more
-// than requestLimit.
+// than RequestLimit.
 var ErrRequestTooLarge = errors.New("start request too large")
 
 // ErrNotUTF8 reports a path or an argument that the JSON of a run cannot carry.

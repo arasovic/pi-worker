@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/run"
 )
 
@@ -45,7 +47,8 @@ func (a *app) readRunRequest(args []string) (runRequest, error) {
 			return runRequest{}, errNoRunModel
 		}
 	}
-	prompts, err := readPrompts(opts.tasks, a.stdin)
+	input := inputReader{room: background.MaxInputBytes}
+	prompts, err := input.readPrompts(opts.tasks, a.stdin)
 	if err != nil {
 		return runRequest{}, err
 	}
@@ -62,7 +65,7 @@ func (a *app) readRunRequest(args []string) (runRequest, error) {
 		}
 	}
 	for i, prompt := range prompts {
-		task, err := opts.newTask(i, prompt, runModel)
+		task, err := opts.newTask(i, prompt, runModel, &input)
 		if err != nil {
 			return runRequest{}, err
 		}
@@ -74,7 +77,7 @@ func (a *app) readRunRequest(args []string) (runRequest, error) {
 
 // newTask builds task i. The task's own model and thinking level win over the
 // run-level ones.
-func (o runOptions) newTask(i int, prompt, runModel string) (run.Task, error) {
+func (o runOptions) newTask(i int, prompt, runModel string, input *inputReader) (run.Task, error) {
 	task := run.Task{Prompt: prompt, Model: runModel}
 	if model, ok := o.model.of(i); ok {
 		task.Model = model
@@ -85,7 +88,7 @@ func (o runOptions) newTask(i int, prompt, runModel string) (run.Task, error) {
 	}
 	task.Writes, _ = o.writes.of(i)
 	data, _ := o.data.of(i)
-	files, err := readDataFiles(data.Paths)
+	files, err := input.readDataFiles(data.Paths)
 	if err != nil {
 		return run.Task{}, fmt.Errorf("task %d: %v", i+1, err)
 	}
@@ -93,17 +96,46 @@ func (o runOptions) newTask(i int, prompt, runModel string) (run.Task, error) {
 	return task, nil
 }
 
+// inputReader reads the prompts and data files of a run. Together they have a
+// limit, and reading stops there. A path can name a huge log, and a pipe can be
+// without end.
+type inputReader struct {
+	room int64 // how many more bytes the run can carry
+}
+
+// read reads r to its end. name stands for r in the refusal.
+func (in *inputReader) read(name string, r io.Reader) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, in.room+1))
+	if err != nil {
+		return nil, err
+	}
+	if in.room -= int64(len(data)); in.room < 0 {
+		return nil, fmt.Errorf("%s is too large: the prompts and data files of a run have a limit of %d MiB together",
+			name, background.MaxInputBytes>>20)
+	}
+	return data, nil
+}
+
+func (in *inputReader) readFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return in.read(strconv.Quote(path), file)
+}
+
 // readPrompts returns one prompt per task: the --task values, the task files in
 // order, or else all of stdin as the only task.
-func readPrompts(tasks []taskArg, stdin io.Reader) ([]string, error) {
+func (in *inputReader) readPrompts(tasks []taskArg, stdin io.Reader) ([]string, error) {
 	if len(tasks) == 0 {
-		return readStdinPrompt(stdin)
+		return in.readStdinPrompt(stdin)
 	}
 	prompts := make([]string, 0, len(tasks))
 	for i, task := range tasks {
 		prompt := task.value
 		if task.fromFile {
-			data, err := os.ReadFile(task.value)
+			data, err := in.readFile(task.value)
 			if err != nil {
 				return nil, fmt.Errorf("read task file: %v", err)
 			}
@@ -123,8 +155,8 @@ func readPrompts(tasks []taskArg, stdin io.Reader) ([]string, error) {
 	return prompts, nil
 }
 
-func readStdinPrompt(stdin io.Reader) ([]string, error) {
-	data, err := io.ReadAll(stdin)
+func (in *inputReader) readStdinPrompt(stdin io.Reader) ([]string, error) {
+	data, err := in.read("the prompt", stdin)
 	if err != nil {
 		return nil, fmt.Errorf("read prompt from stdin: %v", err)
 	}
@@ -144,10 +176,9 @@ func notUTF8Error(task int) error {
 
 // readDataFiles reads the files of one --data declaration, whole and once,
 // before any worker starts, so that tasks naming one path get the same bytes
-// even if a worker rewrites it. Size is not limited: only the caller knows the
-// model and its budget. The paths may be absolute. A repeated path cannot be
-// stored in a run record, and only UTF-8 can become part of a prompt.
-func readDataFiles(paths []string) ([]run.DataFile, error) {
+// even if a worker rewrites it. The paths may be absolute. A repeated path cannot
+// be stored in a run record, and only UTF-8 can become part of a prompt.
+func (in *inputReader) readDataFiles(paths []string) ([]run.DataFile, error) {
 	if paths == nil {
 		return nil, nil
 	}
@@ -158,9 +189,9 @@ func readDataFiles(paths []string) ([]run.DataFile, error) {
 			return nil, fmt.Errorf("data file %q is named more than once", path)
 		}
 		seen[path] = true
-		content, err := os.ReadFile(path)
+		content, err := in.readFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("read data file %q: %v", path, err)
+			return nil, fmt.Errorf("read data file: %v", err)
 		}
 		if !utf8.Valid(content) {
 			return nil, fmt.Errorf("data file %q is not valid UTF-8", path)
