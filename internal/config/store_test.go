@@ -188,7 +188,7 @@ func TestSaveFailures(t *testing.T) {
 			name:  "invalid document",
 			setup: func(t *testing.T, dir string) string { return filepath.Join(dir, "new", "config.json") },
 			cfg:   Config{SchemaVersion: 9, MaxModelWorkers: 3},
-			want:  "unsupported schemaVersion",
+			want:  "config.json: unsupported schemaVersion",
 		},
 		{
 			name: "parent is a file",

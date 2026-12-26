@@ -137,7 +137,7 @@ func (a Acceptance) check() error {
 		return fmt.Errorf("acceptedAt must not be zero")
 	}
 	if err := runlog.ValidateRunID(a.RunID, a.AcceptedAt); err != nil {
-		return fmt.Errorf("validate runId: %w", err)
+		return err
 	}
 	switch {
 	case a.Workspace == "":

@@ -123,7 +123,7 @@ func (a *app) configure(ctx context.Context, opts configOptions) int {
 	// work, the catalog query in particular.
 	cfg, err := config.LoadOrEmpty(path)
 	if err != nil {
-		return a.fail("load config: %v", err)
+		return a.fail("%v", err)
 	}
 	switch opts.set {
 	case setDefaultModel:
@@ -141,7 +141,7 @@ func (a *app) configure(ctx context.Context, opts configOptions) int {
 
 func (a *app) saveMaxModelWorkers(path string, workers int) int {
 	if err := config.Update(path, func(c *config.Config) { c.MaxModelWorkers = workers }); err != nil {
-		return a.fail("save config: %v", err)
+		return a.fail("%v", err)
 	}
 	fmt.Fprintf(a.stdout, "max-model-workers: %d\n", workers)
 	return exitOK
@@ -165,7 +165,7 @@ func (a *app) saveDefaultModel(ctx context.Context, path string, opts configOpti
 		return exitNotReady
 	}
 	if err := config.Update(path, func(c *config.Config) { c.DefaultModel = opts.model }); err != nil {
-		return a.fail("save config: %v", err)
+		return a.fail("%v", err)
 	}
 	fmt.Fprintf(a.stdout, "default-model: %s\n", opts.model)
 	return exitOK

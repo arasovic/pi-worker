@@ -3,6 +3,7 @@ package pi
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -42,7 +43,7 @@ func (c *catalog) List(ctx context.Context, req CatalogRequest) ([]ModelProjecti
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		return nil, &ReadinessError{Message: "unable to start Pi; verify executable availability"}
+		return nil, &ReadinessError{Message: fmt.Sprintf("unable to start Pi: %v", err)}
 	}
 	// A catalog query has no worker id, so it is labelled as worker 1.
 	query := &session{proc: proc, client: newRPCClient(proc.stdin, proc.stdout, nil, req.Debug.Worker(1))}

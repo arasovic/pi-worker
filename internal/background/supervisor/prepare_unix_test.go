@@ -30,17 +30,17 @@ func TestPrepareFailureLeavesNothing(t *testing.T) {
 		want  []string
 		taken bool // the failure comes after the tickets were prepared
 	}{
-		{name: "invalid request", want: []string{"validate request"},
+		{name: "invalid request", want: []string{"(run bogus): validate request: runId: too short"},
 			plant: func(_ *testing.T, req *Request) { req.RunID = "bogus" }},
-		{name: "corrupt admission state", want: []string{"open admission gate"},
+		{name: "corrupt admission state", want: []string{"): admission open: load admission state "},
 			plant: func(t *testing.T, req *Request) { writeState(t, *req, []byte(`{"schemaVersion":`)) }},
-		{name: "ticket sequence overflow", want: []string{"prepare admission tickets", "nextSequence must be positive"},
+		{name: "ticket sequence overflow", want: []string{"): admission prepare: save admission state ", "nextSequence must be positive"},
 			plant: func(t *testing.T, req *Request) {
 				writeState(t, *req, mustMarshalJSON(t, bgtest.AdmissionState{
 					SchemaVersion: 1, NextSequence: math.MaxInt, Tickets: []bgtest.AdmissionTicket{},
 				}))
 			}},
-		{name: "run directory taken", want: []string{"create snapshot", "already exists"}, taken: true,
+		{name: "run directory taken", want: []string{"): create snapshot (", "already exists"}, taken: true,
 			plant: func(t *testing.T, req *Request) {
 				if err := os.WriteFile(filepath.Join(req.BackgroundRoot, req.RunID), []byte("taken"), 0o600); err != nil {
 					t.Fatal(err)

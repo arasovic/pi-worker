@@ -68,7 +68,7 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 	}
 	proc, err := s.start(executable, roleproc.Supervisor)
 	if err != nil {
-		return nil, fmt.Errorf("start supervisor handoff: start role process: %w", err)
+		return nil, fmt.Errorf("start supervisor handoff: %w", err)
 	}
 	h := &handshake{child: proc, pid: proc.PID(), req: req}
 
@@ -86,7 +86,7 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 	}
 	answer, err := decodeReply(frame)
 	if err != nil {
-		return nil, h.abandon(fmt.Errorf("start supervisor handoff: decode reply frame: %w", err))
+		return nil, h.abandon(fmt.Errorf("start supervisor handoff: %w", err))
 	}
 	if !answer.accepted() {
 		// The child rolled back before it answered, so there is no snapshot
@@ -118,7 +118,7 @@ func handoffError(ctx context.Context, err error) error {
 func requestFrame(req Request) ([]byte, error) {
 	payload, err := encodeRequest(req)
 	if err != nil {
-		return nil, fmt.Errorf("start supervisor handoff: encode request: %w", err)
+		return nil, fmt.Errorf("start supervisor handoff: %w", err)
 	}
 	if len(payload) > requestLimit {
 		return nil, fmt.Errorf(

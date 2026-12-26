@@ -195,9 +195,9 @@ func TestReceiveStartRejects(t *testing.T) {
 			return func(Request) (*preparation, error) { return nil, injected }
 		}},
 		{name: "stored and then failed", reason: injected.Error(), exact: true, prepare: preparedThen(unchanged, injected)},
-		{name: "snapshot cannot be sent", reason: "encode accepted reply frame", err: "encode accepted reply frame",
+		{name: "snapshot cannot be sent", reason: "receive supervisor start: encode supervisor start reply: ", err: "receive supervisor start: encode supervisor start reply: ",
 			prepare: preparedThen(func(_ *testing.T, _ Request, prep *preparation) { prep.snapshot.State = snapshot.RunRunning }, nil)},
-		{name: "rollback fails", reason: "remove accepted snapshot", err: injected.Error(), kept: true,
+		{name: "rollback fails", reason: "): remove snapshot (", err: injected.Error(), kept: true,
 			prepare: preparedThen(func(t *testing.T, req Request, _ *preparation) {
 				// The store removes a run directory only when it holds nothing else.
 				extra := filepath.Join(req.BackgroundRoot, req.RunID, "extra")
@@ -242,7 +242,7 @@ func TestReceiveStartRejects(t *testing.T) {
 			}
 			// One rollback was tried, the starter got the whole history, and
 			// the caller can finish once the obstacle is gone.
-			if answer.reason != err.Error() || strings.Count(err.Error(), "remove accepted snapshot") != 1 {
+			if answer.reason != err.Error() || strings.Count(err.Error(), "remove snapshot") != 1 {
 				t.Errorf("reason = %q, error = %q, want the same single attempt", answer.reason, err)
 			}
 			if err := os.Remove(filepath.Join(req.BackgroundRoot, req.RunID, "extra")); err != nil {

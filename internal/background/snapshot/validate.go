@@ -51,7 +51,7 @@ func (s Snapshot) checkVersionAndTimes(p *problems) {
 			p.add("acceptedAt must be in UTC")
 		}
 		if err := runlog.ValidateRunID(s.RunID, s.AcceptedAt); err != nil {
-			p.add("runId: %v", err)
+			p.add("%v", err)
 		}
 	}
 	if s.UpdatedAt.IsZero() {

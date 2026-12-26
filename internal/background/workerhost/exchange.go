@@ -127,7 +127,7 @@ func (c *conversation) handle(in received) (result pi.WorkerResult, done bool) {
 		// The host may still be running Pi, so it gets the bound to clean up.
 		c.distrusted = true
 		_ = c.host.CloseOwnership()
-		c.drain(hostFailure(fmt.Errorf("decode worker host response frame: %w", err)))
+		c.drain(hostFailure(err))
 	case frame.kind == frameResult && !c.distrusted:
 		// The host sends its result after its own cleanup. Killing one that
 		// then lingers changes nothing.

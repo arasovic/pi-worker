@@ -28,19 +28,19 @@ type preparation struct {
 // only when the store failed and the tickets could not be cancelled, so that the
 // caller can retry.
 func prepare(req Request) (*preparation, error) {
-	fail := func(step string, err error) error {
-		return fmt.Errorf("prepare supervisor start (run %s): %s: %w", req.RunID, step, err)
+	fail := func(err error) error {
+		return fmt.Errorf("prepare supervisor start (run %s): %w", req.RunID, err)
 	}
 	if err := validateRequest(req); err != nil {
-		return nil, fail("validate request", err)
+		return nil, fail(fmt.Errorf("validate request: %w", err))
 	}
 	store, err := snapshot.NewStore(req.BackgroundRoot)
 	if err != nil {
-		return nil, fail("construct store", err)
+		return nil, fail(err)
 	}
 	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers)
 	if err != nil {
-		return nil, fail("open admission gate", err)
+		return nil, fail(err)
 	}
 	owner := gate.OwnerIdentity()
 	accepted, err := snapshot.New(snapshot.Acceptance{
@@ -53,7 +53,7 @@ func prepare(req Request) (*preparation, error) {
 		Worktree:         req.Worktree,
 	})
 	if err != nil {
-		return nil, fail("build accepted snapshot", err)
+		return nil, fail(fmt.Errorf("build accepted snapshot: %w", err))
 	}
 	workers := make([]admission.Request, len(req.Tasks))
 	for i := range workers {
@@ -63,11 +63,11 @@ func prepare(req Request) (*preparation, error) {
 	// before the snapshot exists leaves nothing behind.
 	tickets, err := gate.Prepare(workers)
 	if err != nil {
-		return nil, fail("prepare admission tickets", err)
+		return nil, fail(err)
 	}
 	lock, err := store.Create(accepted)
 	if err != nil {
-		err = fail("create snapshot", err)
+		err = fail(err)
 		if cancelErr := cancelTickets(req.RunID, tickets); cancelErr != nil {
 			return &preparation{snapshot: accepted, store: store, tickets: tickets}, errors.Join(err, cancelErr)
 		}
@@ -87,7 +87,7 @@ func (p *preparation) rollback() error {
 	// lock beside a snapshot.
 	if p.stored {
 		if err := p.store.Remove(p.snapshot.RunID); err != nil {
-			errs = append(errs, fmt.Errorf("rollback supervisor preparation (run %s): remove accepted snapshot: %w", p.snapshot.RunID, err))
+			errs = append(errs, fmt.Errorf("rollback supervisor preparation (run %s): %w", p.snapshot.RunID, err))
 		} else {
 			p.stored = false
 			p.releaseOwnerLock()

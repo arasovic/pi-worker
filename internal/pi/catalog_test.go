@@ -63,7 +63,7 @@ func TestCatalogErrors(t *testing.T) {
 		is         error
 	}{
 		{name: "empty catalog", data: `{"models":[]}`, want: "pi not ready: get_available_models returned an empty catalog; verify Pi compatibility and provider login"},
-		{name: "cannot start", executable: missing, want: "pi not ready: unable to start Pi; verify executable availability"},
+		{name: "cannot start", executable: missing, want: "pi not ready: unable to start Pi: fork/exec " + missing + ": no such file or directory"},
 		{name: "malformed", data: `{"models":"not-an-array"}`, want: "protocol error: malformed get_available_models data: "},
 		{name: "null models", data: `{"models":null}`, want: "protocol error: get_available_models data missing models array"},
 		{name: "cancelled", executable: missing, ctx: cancelledContext(), is: context.Canceled},

@@ -85,7 +85,7 @@ func rejectPrepared(w io.Writer, prep *preparation, cause error) (startResult, e
 func confirm(w io.Writer, req Request, prep *preparation) (startResult, error) {
 	payload, err := encodeAccepted(prep.snapshot)
 	if err != nil {
-		result, cause := unprepare(prep, fmt.Errorf("receive supervisor start: encode accepted reply frame: %w", err))
+		result, cause := unprepare(prep, fmt.Errorf("receive supervisor start: %w", err))
 		return result, joinErrors(cause, reject(w, cause))
 	}
 	counter := &byteCounter{w: w}
@@ -104,7 +104,7 @@ func confirm(w io.Writer, req Request, prep *preparation) (startResult, error) {
 func reject(w io.Writer, cause error) error {
 	payload, err := encodeRejected(rejectionReason(cause))
 	if err != nil {
-		return fmt.Errorf("receive supervisor start: encode rejection frame: %w", err)
+		return fmt.Errorf("receive supervisor start: %w", err)
 	}
 	if err := roleproc.WriteFrame(w, payload); err != nil {
 		return fmt.Errorf("receive supervisor start: write rejection frame: %w", err)
