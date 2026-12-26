@@ -14,6 +14,7 @@ const usageText = `usage: pi-worker version [--json]
        pi-worker config show [--json]
        pi-worker config set default-model <provider/model> [--debug] [--timeout <duration>]
        pi-worker config set max-model-workers <n>
+       pi-worker skill install [--json]
        pi-worker skill status [--json]
        pi-worker skill receipt-path [--json]
        pi-worker runs list [--json]
@@ -102,7 +103,7 @@ func TestCommandArgumentErrors(t *testing.T) {
 		{"config set max-model-workers 7 --debug", "invalid config set syntax"},
 
 		{"skill", "skill requires a subcommand"},
-		{"skill install", `unknown skill command "install"`},
+		{"skill update", `unknown skill command "update"`},
 		{"skill status --json extra", `unexpected argument "extra"`},
 		{"skill receipt-path --bogus", `unknown flag "--bogus"`},
 		{"skill receipt-path --json --json", "flag --json specified more than once"},

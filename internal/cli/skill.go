@@ -28,7 +28,10 @@ func (a *app) parseSkill(args []string) (action, error) {
 		if code, ended := a.skillEnded(ctx); ended {
 			return code
 		}
-		if opts.command == "receipt-path" {
+		switch opts.command {
+		case "install":
+			return a.skillInstall()
+		case "receipt-path":
 			return a.skillReceiptPath(ctx, opts.format)
 		}
 		return a.skillStatus(ctx, opts.format)
@@ -41,7 +44,7 @@ func parseSkillArgs(args []string) (skillOptions, error) {
 		return opts, errors.New("skill requires a subcommand")
 	}
 	switch args[0] {
-	case "status", "receipt-path":
+	case "install", "status", "receipt-path":
 		opts.command = args[0]
 	default:
 		return opts, fmt.Errorf("unknown skill command %q", args[0])
@@ -87,6 +90,13 @@ func (a *app) receiptPath(ctx context.Context) (string, int) {
 		return "", a.fail("skill receipt path must be absolute: %q", path)
 	}
 	return path, exitOK
+}
+
+// skillInstall answers when this binary was not started by the npm package. The
+// launcher of the package has the skill and does the install itself.
+func (a *app) skillInstall() int {
+	fmt.Fprintln(a.stderr, "pi-worker: the skill comes with the npm package; install it with: npx --yes pi-worker skill install")
+	return exitNotReady
 }
 
 func (a *app) skillReceiptPath(ctx context.Context, format outputFormat) int {

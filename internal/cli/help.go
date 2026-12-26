@@ -12,6 +12,7 @@ const usage = `usage: pi-worker version [--json]
        pi-worker config show [--json]
        pi-worker config set default-model <provider/model> [--debug] [--timeout <duration>]
        pi-worker config set max-model-workers <n>
+       pi-worker skill install [--json]
        pi-worker skill status [--json]
        pi-worker skill receipt-path [--json]
        pi-worker runs list [--json]
@@ -252,22 +253,26 @@ cannot be read or written, a read through a dangling config.json link, or
 a write through any config.json link.
 `
 
-	skillHelp = `pi-worker skill - report on the installed agent skill
+	skillHelp = `pi-worker skill - install the agent skill and report on it
 
 Usage:
+  pi-worker skill install [--json]
   pi-worker skill status [--json]
   pi-worker skill receipt-path [--json]
 
-Read-only: it never installs, repairs or removes a skill.
-
-status        checks the installer's receipt against the files on disk and
-              names a recovery command when they disagree. stale means the
-              files are intact but an older release installed them;
-              reinstall to update
+install       installs or updates the skill of this pi-worker for every
+              coding agent it finds, then prints what status prints. It
+              needs no network and replaces only a skill that pi-worker
+              installed and nobody changed. npm up to version 11 does the
+              same when it installs pi-worker, npm 12 does not
+status        read-only: checks the installer's receipt against the files
+              on disk and names a recovery command when they disagree.
+              stale means the files are intact but an older release
+              installed them; install updates them
 receipt-path  prints where that receipt is stored
 
-Exit: 0 verified; 2 bad arguments; 3 missing, drifted, stale or incomplete;
-9 the receipt cannot be read.
+Exit: 0 verified; 2 bad arguments; 3 missing, drifted, stale or incomplete,
+or install without the npm package; 8 cancelled; 9 the receipt cannot be read.
 `
 
 	versionHelp = `pi-worker version - print which build this is

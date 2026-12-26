@@ -72,6 +72,7 @@ test("parses a stale document and names both versions and the recovery line", as
   const document = nativeDocument("stale");
   document.installerVersion = "0.5.0";
   document.programVersion = "0.6.0";
+  document.recovery = ["pi-worker skill install"];
   let stdout = "";
   let stderr = "";
   const code = await runSkillStatus({
@@ -92,7 +93,7 @@ test("parses a stale document and names both versions and the recovery line", as
   assert.equal(stderr, "");
   assert.match(stdout, /status: stale/);
   assert.match(stdout, /installed by 0\.5\.0, running 0\.6\.0/);
-  assert.match(stdout, /recovery: npm install -g --foreground-scripts pi-worker/);
+  assert.match(stdout, /running 0\.6\.0; recovery: pi-worker skill install\n/);
 });
 
 test("parses a document without the version fields exactly as before", async () => {

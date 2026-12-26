@@ -22,7 +22,7 @@
 - **You keep your agent.** Claude Code, Codex or Hermes stays the orchestrator.
 - **Small tasks go to cheaper models.** Pi Worker runs up to three [Pi](https://pi.dev/) workers in parallel, each on the exact model you asked for.
 - **Results come back in order.** Every worker returns its status and a final explanation, in request order.
-- **Your agent already knows how.** `npm install` also installs the `pi-worker` skill into Claude Code, Codex, Hermes and 70+ other detected coding agents, so the agent calls `pi-worker` itself.
+- **Your agent already knows how.** `pi-worker skill install` puts the `pi-worker` skill into Claude Code, Codex, Hermes and 70+ other coding agents it finds, so the agent calls `pi-worker` itself.
 
 Already on Pi? This is `pi` with a queue, parallelism and a result contract.
 
@@ -30,15 +30,16 @@ Already on Pi? This is `pi` with a queue, parallelism and a result contract.
 
 Requirements: Node.js 22.20+, a [Pi](https://pi.dev/) CLI with provider authentication, macOS or Linux on arm64 or x64.
 
-1. **Install.** This also installs the skill for every detected coding agent.
+1. **Install.** The second command installs the skill for every coding agent it finds.
 
    ```sh
    npm install -g pi-worker
+   pi-worker skill install
    ```
 
-   If npm warns that `pi-worker` has install scripts not yet covered by `allowScripts`, the warning did not stop it: the install script still ran. Check the skill with `pi-worker skill status`. To stop the warning on later updates, run `npm config set allow-scripts=pi-worker --location=user`; if you already allow other packages, list them too, separated by commas.
+   Run both again to update. A warning of npm about the install script of `pi-worker` needs no action, because the second command does the same work.
 
-   `go install github.com/arasovic/pi-worker/cmd/pi-worker@latest` gives you the binary without the skill.
+   `go install github.com/arasovic/pi-worker/cmd/pi-worker@latest` gives you the binary without the skill. `npx --yes pi-worker skill install` adds it.
 
 2. **Pick a model.** Replace `provider/model` with one exact selector printed by `pi-worker models`.
 

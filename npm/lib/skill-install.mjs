@@ -39,7 +39,7 @@ const SKILL_NAME = "pi-worker";
 const OUTPUT_LIMIT = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 30 * 1000;
 const GLOBAL_REMOVE = `npx --yes skills@${PINNED_SKILLS_VERSION} remove pi-worker -g -y`;
-const GLOBAL_RETRY = "npm install -g --foreground-scripts pi-worker";
+const GLOBAL_RETRY = "pi-worker skill install";
 const MAX_RECEIPT_BYTES = 1024 * 1024;
 const CHILD_GRACE_MS = 100;
 
@@ -325,6 +325,7 @@ function captureChild(spawn, binary, args, options, timeoutMs) {
     let settled = false;
     let stopping = false;
     let stopReason = "process failed";
+    let interrupted = false;
     let timer = null;
     let graceTimer = null;
     let fallbackTimer = null;
@@ -349,7 +350,7 @@ function captureChild(spawn, binary, args, options, timeoutMs) {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve({ ...value, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
+      resolve({ ...value, interrupted, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
     };
     const signalChild = (signal) => {
       try {
@@ -422,7 +423,10 @@ function captureChild(spawn, binary, args, options, timeoutMs) {
       return;
     }
 
-    const onProcessSignal = (signal) => beginStop(`process interrupted by ${signal}`, signal);
+    const onProcessSignal = (signal) => {
+      interrupted = true;
+      beginStop(`process interrupted by ${signal}`, signal);
+    };
     for (const signal of ["SIGINT", "SIGTERM"]) {
       process.on(signal, onProcessSignal);
       processSignalListeners.push({ signal, listener: onProcessSignal });
@@ -651,7 +655,7 @@ export async function installSkill(options = {}) {
       binary = nativePath(packageRoot, selected.platform, selected.arch);
     }
   } catch {
-    return result("skipped", "Unable to prepare the native skill installer.");
+    return result("skipped", "unable to find the native pi-worker binary");
   }
 
   let receiptPath;
@@ -662,13 +666,13 @@ export async function installSkill(options = {}) {
     receiptPath = await resolver(resolverOptions);
     if (!isAbsolute(receiptPath)) throw new Error("invalid receipt path");
   } catch {
-    return result("skipped", "Unable to resolve the skill installation receipt.");
+    return result("skipped", "unable to find the place of the skill receipt");
   }
 
   const priorReceipt = await readPriorReceipt(receiptPath);
 
   const failAfterGuard = async (
-    diagnostic = "Skill installation failed.",
+    diagnostic = "skill installation failed",
     failedTargets = [],
     affectedTargets = [],
   ) => {
@@ -727,21 +731,21 @@ export async function installSkill(options = {}) {
   try {
     rules = load(options.rulesPath ?? path.join(packageRoot, "npm", "generated", "skills-rules.json"));
   } catch {
-    return restorePriorReceiptAfterPackageOnlyFailure("Unable to load the skill target rules.");
+    return restorePriorReceiptAfterPackageOnlyFailure("unable to load the directories of the coding agents");
   }
   // Target resolution is likewise package/rules work performed before target
   // classification; it cannot report a target conflict of its own.
   try {
     targets = targetList({ home, cwd, rules, runtime, resolveTargets });
   } catch {
-    return restorePriorReceiptAfterPackageOnlyFailure("Unable to resolve skill targets.");
+    return restorePriorReceiptAfterPackageOnlyFailure("unable to find the skill directories of the coding agents");
   }
   // Bundled-tree hashing only inspects package content and does not observe an
   // installed target, so this is the third package-only restoration callsite.
   try {
     bundledTree = await hash(bundledSkill);
   } catch {
-    return restorePriorReceiptAfterPackageOnlyFailure("Unable to inspect the bundled skill.");
+    return restorePriorReceiptAfterPackageOnlyFailure("unable to read the skill of the package");
   }
 
   const canonical = path.join(home, ".agents", "skills", SKILL_NAME);
@@ -780,20 +784,20 @@ export async function installSkill(options = {}) {
         state,
         recovery: affectedRecovery(targetPath, state),
       }));
-    return failAfterGuard("Unable to inspect existing skill targets.", [], affected);
+    return failAfterGuard("unable to check the skills that are already there", [], affected);
   }
   const persistBlocked = async (currentStates) => {
     const affected = currentStates.filter(({ state }) => (
       state !== "absent" && state !== "owned" && !state.startsWith("external-")
     ));
-    if (affected.length === 0) return failAfterGuard("Skill installation preflight changed.");
+    if (affected.length === 0) return failAfterGuard("the skill directories changed during the installation");
     const document = blockedReceipt(version, priorReceipt, affected);
     try {
       await persist(writer, receiptPath, document, options.receiptWriteOptions);
     } catch {
-      return failAfterGuard("Unable to record the blocked skill installation.", [], document.affectedTargets);
+      return failAfterGuard("unable to record that the skill installation is blocked", [], document.affectedTargets);
     }
-    return { ...result("blocked", "Skill installation is blocked."), affectedTargets: document.affectedTargets };
+    return { ...result("blocked", "skill installation is blocked"), affectedTargets: document.affectedTargets };
   };
   if (states.some(({ state }) => (
     state !== "absent" && state !== "owned" && !state.startsWith("external-")
@@ -826,9 +830,9 @@ export async function installSkill(options = {}) {
     try {
       await persist(writer, receiptPath, document, options.receiptWriteOptions);
     } catch {
-      return failAfterGuard("Unable to preserve external skill ownership.");
+      return failAfterGuard("unable to record that the skill was installed in another way");
     }
-    return result("skipped", "Recognized external skill preserved.");
+    return result("skipped", "the skill was installed in another way and stays as it is");
   }
 
   let cli;
@@ -838,7 +842,7 @@ export async function installSkill(options = {}) {
   } catch {
     // Package-local CLI resolution has not spawned or inspected the child and
     // says nothing about installed target state.
-    return restorePriorReceiptAfterPackageOnlyFailure("Unable to resolve the package-local skills CLI.");
+    return restorePriorReceiptAfterPackageOnlyFailure("unable to find the skills CLI of the package");
   }
 
   // Recheck both topology expectations and classifications at the last safe
@@ -858,7 +862,7 @@ export async function installSkill(options = {}) {
         state,
         recovery: affectedRecovery(targetPath, state),
       }));
-    return failAfterGuard("Unable to recheck existing skill targets.", [], affected);
+    return failAfterGuard("unable to check the skills that are already there", [], affected);
   }
   const changed = states.length !== rechecked.length || states.some((entry, index) => (
     entry.path !== rechecked[index].path || entry.state !== rechecked[index].state ||
@@ -893,7 +897,7 @@ export async function installSkill(options = {}) {
   } catch {
     // Agent detection and required-target/rule checks are package-only here:
     // preflight already found no target conflict, and no child has run.
-    return restorePriorReceiptAfterPackageOnlyFailure("Unable to inspect the bundled skill.");
+    return restorePriorReceiptAfterPackageOnlyFailure("unable to find the skill directories of the coding agents");
   }
 
   // The prior receipt stays on disk until the first step that can mutate a
@@ -909,12 +913,12 @@ export async function installSkill(options = {}) {
       bundledTree,
     });
   } catch {
-    return result("skipped", "Unable to prepare the skill installation receipt.");
+    return result("skipped", "unable to write the skill receipt");
   }
   try {
     await persist(writer, receiptPath, failedReceipt(version, guardTargets), options.receiptWriteOptions);
   } catch {
-    return result("skipped", "Unable to prepare the skill installation receipt.");
+    return result("skipped", "unable to write the skill receipt");
   }
 
   const childResult = await captureChild(
@@ -979,13 +983,14 @@ export async function installSkill(options = {}) {
   const childFailed = !childResult.ok || hasInvalidFailureProse(childResult);
   if (inspection.postconditionFailed || inspection.missingRequired.length > 0 || ownershipFailed || childFailed) {
     if (!childResult.ok) {
-      return failAfterGuard(
-        `Skill installation failed: ${childResult.reason}.`,
+      const failed = await failAfterGuard(
+        `skill installation failed: ${childResult.reason}`,
         verifiedTargets,
         inspection.affectedTargets,
       );
+      return { ...failed, interrupted: childResult.interrupted };
     }
-    return failAfterGuard("Skill installation failed.", verifiedTargets, inspection.affectedTargets);
+    return failAfterGuard("skill installation failed", verifiedTargets, inspection.affectedTargets);
   }
 
   const document = {
@@ -1000,10 +1005,10 @@ export async function installSkill(options = {}) {
   try {
     await persist(writer, receiptPath, document, options.receiptWriteOptions);
     return {
-      ...result("installed", "Skill installed."),
+      ...result("installed", "skill installed"),
       targetCount: verifiedTargets.length,
     };
   } catch {
-    return failAfterGuard("Unable to record the installed skill.", verifiedTargets);
+    return failAfterGuard("the skill is installed, but the receipt could not be written", verifiedTargets);
   }
 }

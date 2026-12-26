@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -95,6 +98,36 @@ function nativeStatusDocument() {
     affectedTargets: [],
     recovery: [],
     externalInspection: { state: "unavailable", targets: [] },
+  };
+}
+
+// A package with the real installer. Its native binary reports the outcome in
+// the receipt as the status.
+function skillPackage(name) {
+  const packageRoot = fixture(name);
+  for (const path of ["npm/bin", "npm/generated", "npm/lib", "skills"]) {
+    cpSync(new URL(`../../${path}`, import.meta.url), join(packageRoot, path), { recursive: true });
+  }
+  mkdirSync(join(packageRoot, "node_modules"));
+  const home = join(packageRoot, "home");
+  mkdirSync(home);
+  const binary = join(packageRoot, nativeTarget().relativePath);
+  mkdirSync(join(binary, ".."), { recursive: true });
+  const receiptPath = join(home, "receipt.json");
+  writeExecutable(binary, `
+    let answer = { schemaVersion: 1, receiptPath: ${JSON.stringify(receiptPath)} };
+    if (process.argv[3] === "status") {
+      const { outcome } = JSON.parse(require("node:fs").readFileSync(answer.receiptPath, "utf8"));
+      const status = outcome === "installed" ? "verified" : outcome;
+      answer = { ...${JSON.stringify(nativeStatusDocument())}, status };
+      process.exitCode = status === "verified" ? 0 : 3;
+    }
+    process.stdout.write(JSON.stringify(answer));`);
+  return {
+    home,
+    skillsCLI: join(packageRoot, "node_modules", "skills"),
+    args: [join(packageRoot, "npm", "bin", "pi-worker.mjs"), "skill", "install", "--json"],
+    options: { cwd: home, encoding: "utf8", env: { HOME: home, PATH: process.env.PATH } },
   };
 }
 
@@ -385,6 +418,47 @@ describe("launcher process behavior", () => {
       state: "performed",
       targets: [{ path: external, identity: "current" }],
     });
+  });
+
+  test("skill install reports like skill status and says why it did not install", { skip: unsupportedNativeSkip }, () => {
+    const { home, skillsCLI, args, options } = skillPackage("skill-install");
+    symlinkSync(new URL("../../node_modules/skills", import.meta.url), skillsCLI, "dir");
+    const skill = join(home, ".agents", "skills", "pi-worker", "SKILL.md");
+
+    spawnSync(bin, [...args.slice(0, 3), "--help"], options);
+    assert.equal(existsSync(skill), false, "a question for help installs nothing");
+
+    const installed = spawnSync(bin, args, options);
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.equal(JSON.parse(installed.stdout).status, "verified");
+    assert.equal(installed.stderr, "");
+    assert.ok(existsSync(skill));
+
+    writeFileSync(skill, "changed");
+    const refused = spawnSync(bin, args, options);
+    assert.equal(refused.status, 3, refused.stderr);
+    assert.equal(JSON.parse(refused.stdout).status, "blocked");
+    assert.equal(refused.stderr, "pi-worker: skill installation is blocked\n");
+    assert.equal(readFileSync(skill, "utf8"), "changed");
+  });
+
+  test("a cancelled skill install exits 8 without a document", { skip: unsupportedNativeSkip, timeout: 10_000 }, async () => {
+    const { home, skillsCLI, args, options } = skillPackage("skill-install-cancelled");
+    const started = join(home, "started");
+    mkdirSync(join(skillsCLI, "bin"), { recursive: true });
+    writeFileSync(join(skillsCLI, "bin", "cli.mjs"), `
+      import { writeFileSync } from "node:fs";
+      writeFileSync(${JSON.stringify(started)}, "");
+      setTimeout(() => {}, 5_000);`);
+
+    const child = spawn(bin, args, options);
+    const output = { stdout: "", stderr: "" };
+    for (const stream of ["stdout", "stderr"]) child[stream].on("data", (chunk) => { output[stream] += chunk; });
+    await waitForFile(started);
+    child.kill("SIGINT");
+
+    assert.deepEqual(await new Promise((resolve) => child.on("close", (...end) => resolve(end))), [8, null]);
+    assert.deepEqual(output, { stdout: "", stderr: "pi-worker: skill cancelled\n" });
   });
 
   for (const [name, args] of [

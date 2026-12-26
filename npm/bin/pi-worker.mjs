@@ -38,14 +38,15 @@ try {
   const target = nativeTarget();
   const binary = nativePath(packageRoot, target.platform, target.arch);
   const args = process.argv.slice(2);
+  const json = args[2] === "--json";
+  const skillCommand = args[0] === "skill" && args.length === (json ? 3 : 2) ? args[1] : undefined;
 
-  if (
-    args.length >= 2 && args.length <= 3 &&
-    args[0] === "skill" && args[1] === "status" &&
-    (args.length === 2 || args[2] === "--json")
-  ) {
+  if (skillCommand === "status") {
     const { runSkillStatus } = await import("../lib/skill-status.mjs");
-    process.exitCode = await runSkillStatus({ binary, json: args[2] === "--json" });
+    process.exitCode = await runSkillStatus({ binary, json });
+  } else if (skillCommand === "install") {
+    const { runSkillInstall } = await import("../lib/skill-install-command.mjs");
+    process.exitCode = await runSkillInstall({ binary, json });
   } else {
     process.exitCode = await runNative(binary, args);
   }

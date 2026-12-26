@@ -16,9 +16,12 @@ const SchemaVersion = 1
 // runs. It must equal dependencies.skills in package.json.
 const PinnedSkillsVersion = "1.7.0"
 
-// SafeRecoveryCommand is the command that installs pi-worker and its skill
-// again.
-const SafeRecoveryCommand = "npm install -g --foreground-scripts pi-worker"
+// SafeRecoveryCommand is the command that installs the skill again.
+const SafeRecoveryCommand = "pi-worker skill install"
+
+// npmRecoveryCommand is what receipts named up to 1.4.0. It needs the install
+// script of the package, which npm 12 does not run.
+const npmRecoveryCommand = "npm install -g --foreground-scripts pi-worker"
 
 // maxReceiptBytes bounds the receipt and the skill file.
 const maxReceiptBytes int64 = 1 << 20
@@ -84,7 +87,8 @@ type AffectedTarget struct {
 	Recovery []string      `json:"recovery"`
 }
 
-// Load reads and validates the receipt at path.
+// Load reads and validates the receipt at path. It replaces the recovery command
+// of an older installer with SafeRecoveryCommand.
 func Load(path string) (Receipt, error) {
 	data, err := readStableRegularFile(path, maxReceiptBytes)
 	if err != nil {
@@ -99,6 +103,11 @@ func Load(path string) (Receipt, error) {
 	}
 	if err := validateReceipt(receipt); err != nil {
 		return Receipt{}, fmt.Errorf("validate receipt %s: %w", path, err)
+	}
+	for i, command := range receipt.Recovery {
+		if command == npmRecoveryCommand {
+			receipt.Recovery[i] = SafeRecoveryCommand
+		}
 	}
 	return receipt, nil
 }

@@ -47,11 +47,11 @@ func TestSkillStatusHuman(t *testing.T) {
 				},
 			},
 			stdout: "status: stale\n" +
-				"stale: installed by 0.5.0, running 0.6.0; recovery: npm install -g --foreground-scripts pi-worker\n" +
+				"stale: installed by 0.5.0, running 0.6.0; recovery: pi-worker skill install\n" +
 				"receipt-path: /receipt status: verified \n" +
 				"verified-targets:\n- /verified forged\n" +
 				"affected-targets:\n- /affected 1 (drifted)\n  - " + strings.Repeat("x", 1024) + "\n  - " + strings.Repeat("y", 1023) + "…\n" +
-				"recovery:\n- npm install -g --foreground-scripts pi-worker\n" +
+				"recovery:\n- pi-worker skill install\n" +
 				"external-inspection: performed\n" +
 				"external-targets:\n- /external forged (legacy)\n",
 		},
@@ -99,7 +99,7 @@ func TestSkillStatusJSON(t *testing.T) {
 	cli.useReceiptPath(path)
 	code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
 	want = fmt.Sprintf(`{"schemaVersion":1,"receiptPath":%q,"status":"missing","verifiedTargets":[],"trackedTargets":[],"affectedTargets":[],`+
-		`"recovery":["npm install -g --foreground-scripts pi-worker"],"externalInspection":{"state":"unavailable","targets":[]}}`, path) + "\n"
+		`"recovery":["pi-worker skill install"],"externalInspection":{"state":"unavailable","targets":[]}}`, path) + "\n"
 	if code != 3 || stdout != want || stderr != "" {
 		t.Errorf("missing = (%d, %q, %q), want exit 3 and %q", code, stdout, stderr, want)
 	}
@@ -129,6 +129,7 @@ func TestSkillReceiptPathAndFailures(t *testing.T) {
 		{args: "skill status", setup: at(relative, nil), code: 9, stderr: fmt.Sprintf("skill receipt path must be absolute: %q", relative)},
 		{args: "skill receipt-path", setup: at("", errors.New("no home")), code: 9, stderr: "determine skill receipt path: no home"},
 		{args: "skill status --json", setup: func(cli *testCLI) { cli.useInspection(skillinstall.Inspection{}, errors.New("broken")) }, code: 9, stderr: "inspect skill status: broken"},
+		{args: "skill install --json", setup: func(*testCLI) {}, code: 3, stderr: "the skill comes with the npm package; install it with: npx --yes pi-worker skill install"},
 	} {
 		cli := newTestCLI()
 		test.setup(cli)

@@ -17,7 +17,11 @@ import (
 const skillText = "---\nname: pi-worker\n---\n"
 
 // The expected commands are spelled out, because a user runs them as printed.
-const reinstall = "npm install -g --foreground-scripts pi-worker"
+// Receipts written up to 1.4.0 name oldReinstall.
+const (
+	reinstall    = "pi-worker skill install"
+	oldReinstall = "npm install -g --foreground-scripts pi-worker"
+)
 
 func globalRemove() []string {
 	return []string{"npx --yes skills@" + PinnedSkillsVersion + " remove pi-worker -g -y", reinstall}
