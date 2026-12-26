@@ -240,7 +240,7 @@ func TestStartRefusesBeforeSpawning(t *testing.T) {
 	cancel()
 	injected := errors.New("injected start failure")
 	huge := validStartRequest()
-	huge.Tasks[0].Prompt = strings.Repeat("x", requestLimit)
+	huge.Tasks[0].Prompt = strings.Repeat("x", RequestLimit)
 	encoded, err := encodeRequest(huge)
 	if err != nil {
 		t.Fatal(err)

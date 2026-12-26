@@ -78,7 +78,7 @@ func isTerminal(s snapshot.Snapshot) bool { return s.Terminal }
 func TestSupervisorFinishesAnAcceptedRun(t *testing.T) {
 	// Every "<" takes 6 bytes in the request of the worker, which is then above
 	// the limit that the request of the run passed.
-	large := run.DataFile{Path: "large.xml", Content: bytes.Repeat([]byte("<"), requestLimit/5)}
+	large := run.DataFile{Path: "large.xml", Content: bytes.Repeat([]byte("<"), RequestLimit/5)}
 	r := startShipped(t, bgtest.HappyPath("end-to-end answer"), large)
 	snap := r.waitFor(t, isTerminal)
 	worker := snap.Workers[0]

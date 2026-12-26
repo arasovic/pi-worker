@@ -25,6 +25,10 @@ const (
 	worktreeCleanupWait = 30 * time.Second
 )
 
+// MaxInputBytes is the most that the prompts and data files of a run can have
+// together. Start also refuses less when it takes more than that encoded.
+const MaxInputBytes = supervisor.RequestLimit
+
 // StartOptions describes the run to start.
 type StartOptions struct {
 	Tasks     []run.Task

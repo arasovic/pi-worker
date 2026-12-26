@@ -113,17 +113,17 @@ func handoffError(ctx context.Context, err error) error {
 	return fmt.Errorf("start supervisor handoff: %w", err)
 }
 
-// requestFrame encodes req. One above requestLimit is refused here, before any
+// requestFrame encodes req. One above RequestLimit is refused here, before any
 // process exists.
 func requestFrame(req Request) ([]byte, error) {
 	payload, err := encodeRequest(req)
 	if err != nil {
 		return nil, fmt.Errorf("start supervisor handoff: %w", err)
 	}
-	if len(payload) > requestLimit {
+	if len(payload) > RequestLimit {
 		return nil, fmt.Errorf(
 			"%w: the run's prompts and --data files encode to %d bytes, above the limit of %d MiB; shrink the input or split it across runs",
-			ErrRequestTooLarge, len(payload), requestLimit>>20)
+			ErrRequestTooLarge, len(payload), RequestLimit>>20)
 	}
 	return payload, nil
 }

@@ -1463,6 +1463,8 @@ it gets.
   so the data files alone reach the ceiling at roughly 48 MiB. A prompt
   travels as a JSON string, in which a quote or a line break takes 2 bytes
   and `<`, `>` or `&` takes 6. Shrink the input or split it across runs.
+  Reading stops at 64 MiB, so a file that is far too large or a pipe
+  without end is refused before it fills the memory.
 - Every data file is read once, up front, before any worker starts, in
   the same pass that validates the rest of the command line. A missing,
   unreadable, or otherwise failing file is a usage error that exits `2`
