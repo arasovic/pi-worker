@@ -37,7 +37,7 @@ Requirements: Node.js 22.20+, a [Pi](https://pi.dev/) CLI with provider authenti
    pi-worker skill install
    ```
 
-   Run both again to update. A warning of npm about the install script of `pi-worker` needs no action, because the second command does the same work.
+   Run both again to update. A warning of npm about the install script of `pi-worker` needs no action, because the second command does the same work. To uninstall, see [Removal](./docs/usage.md#removal), because npm leaves the skill behind.
 
    Without npm, `go install github.com/arasovic/pi-worker/cmd/pi-worker@latest` takes the place of the first command.
 

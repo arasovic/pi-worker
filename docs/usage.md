@@ -127,6 +127,27 @@ of each other agent that has the skill.
 sudo chown -R "$(id -un)" ~/.agents ~/.claude/skills ~/Library/"Application Support"/pi-worker
 ```
 
+## Removal
+
+`npm uninstall -g pi-worker` deletes only the program, because npm runs no script
+of a package that it removes. Delete the skill and the links to it first.
+Otherwise your coding agents go on calling a command that is gone.
+
+```sh
+find -H ~/.[a-z]* -maxdepth 4 -type l -path '*/skills/pi-worker' -exec rm {} +
+rm -r ~/.agents/skills/pi-worker
+npm uninstall -g pi-worker
+```
+
+The first command deletes the links of all agents that keep their files in your
+home directory. When a variable such as `CLAUDE_CONFIG_DIR` names another place for
+an agent, delete the link there too.
+
+Your default model, the queue and the run records stay in
+`~/Library/Application Support/pi-worker` on macOS and `~/.config/pi-worker` on
+Linux. Worktrees of runs stay in `.pi-worker/worktrees` of their repository. See
+[Managed worktrees](#managed-worktrees) for how to remove them.
+
 ## Supported commands
 
 - `pi-worker version [--json]`
