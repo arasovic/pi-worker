@@ -151,20 +151,13 @@ func parseOthers(out string) []string {
 	return files
 }
 
-// parseIndexMarkers names the first entry that git ls-files -v -z marks as
-// skip-worktree (S) or assume-unchanged (a lower case letter), or returns "".
-// git may then skip comparing that file.
-func parseIndexMarkers(out string) (string, error) {
-	for _, record := range nulSplit(out) {
-		if len(record) < 3 || record[1] != ' ' {
-			return "", fmt.Errorf("malformed ls-files record %q", record)
-		}
-		switch tag, path := record[0], record[2:]; {
-		case tag == 'S', tag == 's':
-			return fmt.Sprintf("%q is marked skip-worktree", path), nil
-		case 'a' <= tag && tag <= 'z':
-			return fmt.Sprintf("%q is marked assume-unchanged", path), nil
-		}
+// parseIndexRecord reads "tag mode object stage TAB path" from git ls-files -v
+// -s. The tag is S for an entry marked skip-worktree, and a lower case letter
+// for one marked assume-unchanged. git may skip comparing the files of both.
+func parseIndexRecord(record string) (tag byte, path string, err error) {
+	info, path, _ := strings.Cut(record, "\t")
+	if len(info) < 2 || info[1] != ' ' || path == "" {
+		return 0, "", fmt.Errorf("malformed ls-files record %q", record)
 	}
-	return "", nil
+	return info[0], path, nil
 }

@@ -1078,6 +1078,12 @@ two runs from distinct configuration files do not share a gate.
   whose stamp, content identity, or effective value moves all make the
   measurement unavailable: a wrong "clean" is worse than an admitted
   "unavailable".
+  A sparse checkout marks every file that it leaves out with
+  `skip-worktree`. Such a mark does no harm while there is no file and the
+  entry in the index stays the same. A file that the run writes there, or that it
+  adds to the sparse checkout, is measured like any other. When the run leaves
+  out more files, or a merge changes one that is left out, the measurement is
+  unavailable.
   Ordinary run activity never trips the watch: staging and committing
   change no trust input, and ignore rules that already existed when the
   run started applied equally to both passes.

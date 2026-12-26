@@ -53,22 +53,14 @@ func TestParseOthers(t *testing.T) {
 	}
 }
 
-func TestParseIndexMarkers(t *testing.T) {
+func TestParseIndexRecord(t *testing.T) {
 	t.Parallel()
-	for out, want := range map[string]string{
-		"H a\x00M b\x00":          "",
-		"H a\x00S b c\x00S d\x00": `"b c" is marked skip-worktree`,
-		"s a\x00":                 `"a" is marked skip-worktree`,
-		"h a\x00":                 `"a" is marked assume-unchanged`,
-		"z a\x00":                 `"a" is marked assume-unchanged`,
-	} {
-		if got, err := parseIndexMarkers(out); err != nil || got != want {
-			t.Errorf("markers %q = %q, %v, want %q", out, got, err, want)
-		}
+	if tag, path, err := parseIndexRecord("S 100644 1f 0\ta\tb c"); tag != 'S' || path != "a\tb c" || err != nil {
+		t.Errorf("record = %q, %q, %v", tag, path, err)
 	}
-	for _, out := range []string{"H\x00", "H \x00", "Hxa\x00"} {
-		if _, err := parseIndexMarkers(out); err == nil {
-			t.Errorf("markers %q: no error", out)
+	for _, record := range []string{"H", "H a", "H 100644 1f 0\t", "Hx 100644 1f 0\ta", "\ta"} {
+		if _, _, err := parseIndexRecord(record); err == nil {
+			t.Errorf("record %q: no error", record)
 		}
 	}
 }
