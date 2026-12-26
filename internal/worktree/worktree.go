@@ -78,7 +78,7 @@ func (r repository) prepare(ctx context.Context, cwd, name string) (Prepared, er
 	}
 	root, err := r.resolveMainRoot(ctx, cwd)
 	if err != nil {
-		return Prepared{}, endedOr(ctx, "resolve repository root", &refusal{msg: "--worktree requires the current directory to be inside a git work tree"})
+		return Prepared{}, endedOr(ctx, "resolve repository root", &refusal{msg: fmt.Sprintf("--worktree requires the current directory to be inside a git work tree: %v", err)})
 	}
 	prepared := Prepared{Name: name, Path: filepath.Join(managedDir(root), name), Branch: BranchFor(name)}
 	if err := r.requireUnused(ctx, root, prepared); err != nil {

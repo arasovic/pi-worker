@@ -73,7 +73,7 @@ func TestRunReportsAReadyMachine(t *testing.T) {
 }
 
 func TestRunReportsEachProblem(t *testing.T) {
-	const notInWorkTree = "Workspace is not inside a confirmed git work tree; a run there would omit its change manifest and skip its declared-writes check"
+	const notInWorkTree = "Workspace is not inside a confirmed git work tree (`git status` says why); a run there would omit its change manifest and skip its declared-writes check"
 	version := func(version string, err error) func(*Dependencies) {
 		return func(d *Dependencies) {
 			d.Version = func(context.Context, string) (string, error) { return version, err }
@@ -160,7 +160,7 @@ func TestRunReportsEachProblem(t *testing.T) {
 			want:     "oooffo",
 			internal: true,
 		},
-		{name: "outside a work tree", edit: inspectGit(nil, nil), want: "ooooow", messages: map[int]string{5: notInWorkTree}},
+		{name: "outside a work tree", edit: inspectGit(nil, &gitchange.NoWorkTreeError{Cause: errSeeded}), want: "ooooow", messages: map[int]string{5: notInWorkTree}},
 		{
 			// An error comes only after the guard confirmed the work tree.
 			name:     "git state cannot be measured",

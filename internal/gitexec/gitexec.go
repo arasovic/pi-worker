@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -34,12 +35,15 @@ const maxSaid = 1 << 10
 // started, such as a hook, can run on and hold it open.
 const waitDelay = time.Second
 
+// lineBreaks also takes the blank lines and the indentation of a hint.
+var lineBreaks = regexp.MustCompile(`\n\s*`)
+
 // Error states the command, how it ended and what git said, on one line.
 func (e *Error) Error() string {
 	text := fmt.Sprintf("git %s: %v", strings.Join(e.Args, " "), e.Err)
 	if said := strings.TrimSpace(e.Stderr); said != "" {
 		said = said[max(0, len(said)-maxSaid):]
-		text += ": " + strings.ReplaceAll(said, "\n", "; ")
+		text += ": " + lineBreaks.ReplaceAllString(said, "; ")
 	}
 	return text
 }

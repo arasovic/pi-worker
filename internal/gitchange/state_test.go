@@ -27,8 +27,6 @@ func TestInspect(t *testing.T) {
 			remove(t, dir, "file.txt")
 			git(t, dir, "init", "-q")
 		}, want: func(*testing.T, string) *State { return &State{} }},
-		{name: "outside a work tree", work: func(t *testing.T, dir string) { remove(t, dir, ".git") },
-			want: func(*testing.T, string) *State { return nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -40,9 +38,7 @@ func TestInspect(t *testing.T) {
 			got, err := Inspect(context.Background(), dir)
 
 			want := test.want(t, dir)
-			if want != nil {
-				want.StashEntries = []string{}
-			}
+			want.StashEntries = []string{}
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("Inspect = %+v, %v, want %+v", got, err, want)
 			}

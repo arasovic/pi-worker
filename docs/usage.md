@@ -227,7 +227,8 @@ pi-worker doctor [--timeout <duration>] [--json] [--debug]
   confirmed git work tree (or its git state could not be fully measured): the
   run still works, but it cannot prove what it changed — its change manifest
   is omitted with the work-tree-unconfirmed reason and its declared-writes
-  check is skipped. A directory outside a work tree is not a broken
+  check is skipped. `git status` in that directory says why the work tree is
+  not confirmed. A directory outside a work tree is not a broken
   environment; it is a reduction in what a run can report.
 - Pi `1.11.0` is verified and reports `ok`. A different valid semantic version
   reports `warning` and leaves the environment ready. Unreadable or malformed
@@ -1137,23 +1138,23 @@ two runs from distinct configuration files do not share a gate.
   only the case of a name is none either. Use `git mv`.
 - An unborn HEAD, a context already done when the inspection ran, a
   measurement that failed after the workspace was confirmed to be a git
-  work tree, and a work tree that could not be confirmed — the
-  directory is not a git work tree, git is missing entirely, or the
-  guard failed for a transient reason, which the code cannot tell apart
-  and the reason does not claim to — are all omitted with a stated
-  reason, and human mode prints `changes: omitted: <reason>` for them.
-  A failed measurement also states its cause, as in `changes: omitted:
+  work tree, and a work tree that could not be confirmed are all omitted
+  with a stated reason, and human mode prints `changes: omitted: <reason>`
+  for them. The last two also state their cause, as in `changes: omitted:
   measurement failed: "local.yml" is marked skip-worktree, so git may hide
   changes`, and `--json` mode carries it as `changes.cause`.
   The manifest never vanishes from a real run: the CLI always
   configures the git inspector, so a workspace outside a git work tree
-  reads `changes: omitted: work tree not confirmed` rather than
-  nothing.
+  reads `changes: omitted: work tree not confirmed` with the words of git
+  rather than nothing.
+- git refuses a repository that belongs to another user, for example one that is
+  mounted into a container. The run works, but its changes are not measured. The
+  cause then holds the `git config` command that allows this repository.
 - Which omitted reason a retry can clear differs: `measurement failed` can
   clear on a retry unless its cause is a standing one, such as a git setting,
   a marked index entry, or a nested repository, which someone has to change
-  first. The transient guard failure behind `work tree not confirmed` can
-  clear on a retry, `context already done` needs a re-run with a live
+  first. `work tree not confirmed` can clear on a retry only when the check ran
+  out of time, `context already done` needs a re-run with a live
   context, and `unborn head` cannot be changed by any retry.
 
 ### Exactly one input mechanism
