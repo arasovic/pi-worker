@@ -142,7 +142,7 @@ func TestPrepareRefusesAndCreatesNothing(t *testing.T) {
 		"existing path":        {root, "taken-path", "worktree " + taken + " already exists; collect it or choose another name"},
 		"existing branch":      {root, "taken-branch", "branch run/taken-branch already exists; collect it or choose another name"},
 		"outside a repository": {t.TempDir(), "new", "--worktree requires the current directory to be inside a git work tree: git rev-parse --git-dir: exit status 128: fatal: not a git repository"},
-		"no commit yet":        {unborn, "new", "resolve HEAD: git rev-parse HEAD: "},
+		"no commit yet":        {unborn, "new", "the current branch has no commit yet"},
 		"git refuses to add":   {root, "blocked", "create worktree " + filepath.Join(managedDir(root), "blocked") + ": blocked by git"},
 		"moved, same branch":   {root, "moved-branch", "create worktree "},
 		"moved, same path":     {root, "moved-path", "create worktree "},
@@ -176,7 +176,7 @@ func TestPrepareReportsAnEndedContextAsSuch(t *testing.T) {
 	defer cancel()
 	refused("expired", newRepository(), expired, context.DeadlineExceeded)
 
-	for _, step := range []string{"rev-parse --git-dir", "rev-parse --verify", "rev-parse HEAD", "branch", "worktree add"} {
+	for _, step := range []string{"rev-parse --git-dir", "rev-parse --verify --quiet refs", "rev-parse --verify --quiet HEAD", "branch", "worktree add"} {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		refused("cancelled at "+step, gitWith(func(_ context.Context, command string) error {

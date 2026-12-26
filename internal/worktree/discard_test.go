@@ -161,7 +161,7 @@ func TestRefusedPrepareKeepsTheWorktreeOfTheOther(t *testing.T) {
 	for name, cwd := range map[string]string{"in-one-checkout": root, "in-two": linked} {
 		var other Prepared
 		repo := gitWith(func(_ context.Context, command string) error {
-			if command == "rev-parse HEAD" {
+			if command == "rev-parse --verify --quiet HEAD" {
 				other = mustPrepare(t, cwd, name)
 			}
 			return nil

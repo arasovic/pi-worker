@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,12 +51,24 @@ func TestEachWorktreeIsJudgedByItself(t *testing.T) {
 	}
 }
 
+// Nothing is merged into a branch that has no commit yet.
+func TestListOnABranchWithoutACommit(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	made := mustPrepare(t, root, "alpha")
+	gitRun(t, root, "checkout", "-q", "--orphan", "blank")
+	want := []Entry{{Name: made.Name, Path: made.Path, Branch: made.Branch}}
+	if got := mustList(t, root); !slices.Equal(got, want) {
+		t.Errorf("List = %+v, want %+v", got, want)
+	}
+}
+
 func TestListFailsWhenAStepFails(t *testing.T) {
 	t.Parallel()
 	root := newRepo(t)
 	mustPrepare(t, root, "alpha")
 	injected := errors.New("injected")
-	for _, step := range []string{"rev-parse --git-dir", "rev-parse HEAD", "worktree list", "for-each-ref"} {
+	for _, step := range []string{"rev-parse --git-dir", "rev-parse --verify --quiet HEAD", "worktree list", "for-each-ref"} {
 		repo := gitWith(func(_ context.Context, command string) error {
 			if strings.HasPrefix(command, step) {
 				return injected

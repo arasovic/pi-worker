@@ -49,6 +49,19 @@ func metHalfRecord(err error) bool {
 	return errors.As(err, &failed) && strings.Contains(failed.Stderr, "/commondir")
 }
 
+// errNoCommit is the error of head in a new repository, or on an orphan branch.
+var errNoCommit = errors.New("the current branch has no commit yet")
+
+// head returns the commit that is checked out in dir.
+func (r repository) head(ctx context.Context, dir string) (string, error) {
+	commit, err := r.git(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD")
+	var failed *gitexec.Error
+	if errors.As(err, &failed) && failed.ExitCode == 1 {
+		return "", errNoCommit
+	}
+	return commit, err
+}
+
 // resolveMainRoot returns the root of the main worktree of the repository dir
 // is in. Managed worktrees always live there. Using the caller's own top level
 // would nest them inside a linked worktree (#191).

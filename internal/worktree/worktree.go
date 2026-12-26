@@ -84,9 +84,9 @@ func (r repository) prepare(ctx context.Context, cwd, name string) (Prepared, er
 	if err := r.requireUnused(ctx, root, prepared); err != nil {
 		return Prepared{}, err
 	}
-	prepared.Head, err = r.git(ctx, cwd, "rev-parse", "HEAD")
+	prepared.Head, err = r.head(ctx, cwd)
 	if err != nil {
-		return Prepared{}, endedOr(ctx, "resolve HEAD", &refusal{msg: fmt.Sprintf("resolve HEAD: %v", err)})
+		return Prepared{}, endedOr(ctx, "resolve HEAD", &refusal{msg: err.Error()})
 	}
 	if err := ignoreManaged(root); err != nil {
 		return Prepared{}, &refusal{msg: fmt.Sprintf("create worktree %s: %v", prepared.Path, err)}
