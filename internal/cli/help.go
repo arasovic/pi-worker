@@ -74,8 +74,8 @@ Flags:
   --worktree <name>      work in a new checkout at
                          <repo>/.pi-worker/worktrees/<name> on branch
                          run/<name>, made from HEAD. It has committed files
-                         only, no node_modules or .env. The run works in
-                         its root, also when you start it in a
+                         only, no node_modules, .env or submodules. The run
+                         works in its root, also when you start it in a
                          subdirectory: --writes and --verify are relative
                          to that root. A separate directory, not a sandbox
   --background           return at once with the run id; follow it with
@@ -181,14 +181,15 @@ list    name, path, branch, dirty (it has uncommitted changes) and merged
         that is broken or still being made is named on stderr instead
 remove  deletes one clean, merged worktree, then its branch. There is no
         force: merge or discard the work first. It refuses the worktree
-        you are in and one that a run is still running in. Files that git
+        you are in, one that a run is still running in, and one with a
+        submodule whose changes or commits are nowhere else. Files that git
         ignores, such as build output, dependencies and local environment
         files, are deleted with it. It asks first; --yes skips only the
         question and is required with --json or without a terminal
 
-Exit: 0 done or declined; 2 bad arguments, not found, broken, in use, dirty
-or not merged; 9 git failed, the run records cannot be read, or the worktree
-changed after you confirmed: retry.
+Exit: 0 done or declined; 2 bad arguments, not found, broken, in use, dirty,
+not merged or work only in a submodule; 9 git failed, the run records cannot
+be read, or the worktree changed after you confirmed: retry.
 `
 
 	modelsHelp = `pi-worker models - list the model selectors Pi reports

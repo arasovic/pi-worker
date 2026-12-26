@@ -674,6 +674,13 @@ pi-worker worktrees remove <name> [--yes] [--json]
   that has just begun as clean and merged. `runs wait <id>` returns when the run
   is over, also after `runs cancel <id>`, which does not wait.
 
+- The repository of a submodule is deleted with the checkout that it is in. So a
+  worktree is also refused when one of its submodules has a change, or a commit
+  that was never pushed and has no tag. Push the commit, or delete the checkout
+  yourself with `git worktree remove --force <path>` and then its branch with
+  `git branch -d run/<name>`. A submodule that the run has removed again is not
+  examined.
+
 - Confirmation: human mode shows the selected row as a table on stderr
   and asks `remove worktree "<name>" on branch "<branch>" at
   "<path>"? [y/N] ` on stderr. Only `y` or `yes` (case-insensitive,
@@ -689,10 +696,11 @@ pi-worker worktrees remove <name> [--yes] [--json]
   entry disappeared, nothing is removed, the command exits `9`, and the
   caller is asked to retry.
 
-- On success the checkout is removed with `git worktree remove` without
-  force, then its exact branch. The branch is deleted only if it is still
-  merged into the caller’s current `HEAD`, also when it has commits that its
-  upstream lacks.
+- On success the checkout is removed with `git worktree remove`, then its
+  exact branch. git wants `--force` for a checkout with submodules. It gets it
+  only after the checkout and its submodules have passed the checks again. The
+  branch is deleted only if it is still merged into the caller’s current `HEAD`,
+  also when it has commits that its upstream lacks.
   Human mode prints `removed worktree "<name>" on branch "<branch>"`
   to stdout. `--json` (which requires `--yes`) emits one
   `schemaVersion: 1` document with `removed: { name, path, branch }`. See
@@ -703,13 +711,13 @@ pi-worker worktrees remove <name> [--yes] [--json]
 - If branch deletion fails after checkout removal, the command makes one
   bounded non-force attempt to restore that exact checkout from the
   still-existing branch and still exits `9` without success output. Files that
-  git ignored in the old checkout do not come back. If restoration also fails,
-  the error reports both failures and the branch remains available for manual
-  recovery.
+  git ignored in the old checkout and its submodules do not come back. If
+  restoration also fails, the error reports both failures and the branch remains
+  available for manual recovery.
   `worktrees remove --json` emits no success document on either failure
   path.
 
-- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, broken or unfinished, in use, dirty, not merged, or missing `--yes` when required), `9` for inventory or mutation failures, for run records that cannot be read, and for the post-confirmation retry case.
+- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, broken or unfinished, in use, dirty, not merged, work in a submodule that is nowhere else, or missing `--yes` when required), `9` for inventory or mutation failures, for run records that cannot be read, and for the post-confirmation retry case.
 
 ## Exact run command
 
@@ -1160,8 +1168,9 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   caller's tree. Uncommitted work in the caller's tree is not carried
   into it.
 - So it has committed files only. Ignored files such as `node_modules` or
-  `.env` are not there. When the task or the `--verify` command needs them, a
-  `post-checkout` hook of the repository or the task itself has to make them.
+  `.env` are not there, and the directory of a submodule is empty. When the task
+  or the `--verify` command needs them, a `post-checkout` hook of the repository
+  or the task itself has to provide them.
 - The run works in the root of that checkout, also when you start it in a
   subdirectory. Its `--writes` paths and a relative `--verify` program are
   relative to that root. `--task-file` and `--data` are read from the

@@ -155,7 +155,7 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 		return exitUsage
 	}
 	selected := entries[i]
-	if code := a.checkRemoval(dir, selected); code != exitOK {
+	if code := a.checkRemoval(ctx, dir, selected); code != exitOK {
 		return code
 	}
 
@@ -188,7 +188,7 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 // checkRemoval returns a non-zero exit code, the reason reported, when entry
 // must stay. The worktree of a run that has just begun looks like a finished
 // one, clean and merged, so the run records have to tell.
-func (a *app) checkRemoval(dir string, entry worktree.Entry) int {
+func (a *app) checkRemoval(ctx context.Context, dir string, entry worktree.Entry) int {
 	runs, code := a.listedRuns()
 	if code != exitOK {
 		return code
@@ -197,6 +197,11 @@ func (a *app) checkRemoval(dir string, entry worktree.Entry) int {
 		if run.Outcome == runlog.OutcomeRunning && entry.Holds(run.Workspace) {
 			entry.Problem = fmt.Sprintf("run %s is still running in it", run.RunID)
 		}
+	}
+	// An error here can be about a submodule that is not even checked out. The
+	// removal finds out whether it matters.
+	if submodule, _ := worktree.SubmoduleAtRisk(ctx, entry.Path); submodule != "" && entry.Problem == "" {
+		entry.Problem = fmt.Sprintf("submodule %q has changes or commits that are nowhere else", submodule)
 	}
 	if err := worktree.ValidateRemove(dir, entry); err != nil {
 		fmt.Fprintf(a.stderr, "pi-worker: %v\n", err)

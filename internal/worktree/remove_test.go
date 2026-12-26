@@ -94,17 +94,80 @@ func TestRemoveDeletesAMergedBranchWhoseUpstreamIsBehind(t *testing.T) {
 	requireGone(t, root, alpha)
 }
 
+func TestRemoveDeletesASubmoduleOnlyWhenNothingGetsLost(t *testing.T) {
+	t.Parallel()
+	root, lib := newRepo(t), newRepo(t)
+	submodule := func(dir string, args ...string) {
+		gitRun(t, dir, append([]string{"-c", "protocol.file.allow=always", "submodule"}, args...)...)
+	}
+	submodule(root, "add", "-q", lib, "lib")
+	// Then git status in the checkout says nothing about a change in lib.
+	gitRun(t, root, "config", "-f", ".gitmodules", "submodule.lib.ignore", "all")
+	gitRun(t, root, "commit", "-q", "-am", "submodule")
+	// From now on a clone of lib has a branch, a tag that is on no branch, and the
+	// commit of the submodule, which is on neither and is fetched by its hash.
+	gitRun(t, lib, "commit", "-q", "--amend", "-m", "tagged")
+	gitRun(t, lib, "tag", "v1")
+	gitRun(t, lib, "commit", "-q", "--amend", "-m", "on main")
+
+	write := func(clone, name string) {
+		if err := os.WriteFile(filepath.Join(clone, name), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, change := range map[string]func(clone string){
+		"as-cloned": nil,
+		"new-file": func(clone string) {
+			gitRun(t, clone, "config", "status.showUntrackedFiles", "no")
+			write(clone, "new.txt")
+		},
+		"own-commit": func(clone string) {
+			gitRun(t, clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "own")
+		},
+		"stash": func(clone string) {
+			write(clone, "file.txt")
+			gitRun(t, clone, "-c", "user.name=t", "-c", "user.email=t@t", "stash")
+		},
+	} {
+		checkout, want := mustPrepare(t, root, name), ""
+		submodule(checkout.Path, "update", "-q", "--init")
+		if change != nil {
+			change(filepath.Join(checkout.Path, "lib"))
+			want = "lib"
+		}
+		if atRisk, err := SubmoduleAtRisk(t.Context(), checkout.Path); err != nil || atRisk != want {
+			t.Errorf("%s: SubmoduleAtRisk = %q, %v, want %q", name, atRisk, err, want)
+		}
+		err := Remove(t.Context(), root, entryOf(checkout, false, true))
+		if (err != nil) != (want != "") {
+			t.Errorf("%s: Remove = %v", name, err)
+		}
+		if err != nil {
+			requirePair(t, root, checkout)
+		} else {
+			requireGone(t, root, checkout)
+		}
+	}
+}
+
 func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		fails        []string
 		commits      string // the step right before which the branch gets a commit
+		writes       string // the step right before which a file comes in
 		want         string // %[1]q is the checkout path
 		checkoutLeft bool
 	}{
 		"checkout cannot be removed": {
 			fails:        []string{"worktree remove"},
 			want:         `remove worktree %[1]q: injected`,
+			checkoutLeft: true,
+		},
+		"file came in": {
+			writes: "worktree remove",
+			want: "remove worktree %[1]q: git worktree remove %[1]s: exit status 128: " +
+				"fatal: '%[1]s' contains modified or untracked files, use --force to delete it",
 			checkoutLeft: true,
 		},
 		"branch got a commit": {
@@ -136,6 +199,9 @@ func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 				}
 				if tc.commits != "" && strings.HasPrefix(command, tc.commits) {
 					gitRun(t, alpha.Path, "commit", "-q", "--allow-empty", "-m", "late")
+				}
+				if tc.writes != "" && strings.HasPrefix(command, tc.writes) {
+					return os.WriteFile(filepath.Join(alpha.Path, "late.txt"), nil, 0o644)
 				}
 				if slices.ContainsFunc(tc.fails, func(step string) bool { return strings.HasPrefix(command, step) }) {
 					cancel()

@@ -87,7 +87,7 @@ func errChanged(name string) error {
 // removeCheckout removes the checkout, then its branch with deleteBranch. When
 // the branch cannot be deleted it tries once to put the checkout back.
 func (r repository) removeCheckout(ctx context.Context, dir string, entry Entry, deleteBranch func() error) error {
-	if _, err := r.git(ctx, dir, "worktree", "remove", entry.Path); err != nil {
+	if err := r.deleteCheckout(ctx, dir, entry.Path); err != nil {
 		return fmt.Errorf("remove worktree %q: %w", entry.Path, err)
 	}
 	deleteErr := deleteBranch()
@@ -100,4 +100,21 @@ func (r repository) removeCheckout(ctx context.Context, dir string, entry Entry,
 		return fmt.Errorf("delete branch %q: %w; restore checkout %q from branch %q failed: %v", entry.Branch, deleteErr, entry.Path, entry.Branch, err)
 	}
 	return fmt.Errorf("delete branch %q: %w; checkout %q restored from branch %q", entry.Branch, deleteErr, entry.Path, entry.Branch)
+}
+
+// deleteCheckout deletes a clean checkout. git refuses one that has submodules.
+// It wants --force for them and then checks nothing, so that is done here.
+func (r repository) deleteCheckout(ctx context.Context, dir, path string) error {
+	_, refusal := r.git(ctx, dir, "worktree", "remove", path)
+	if refusal == nil {
+		return nil
+	}
+	if dirty, err := r.checkoutHasChanges(ctx, path); err != nil || dirty {
+		return refusal
+	}
+	if atRisk, err := r.submoduleAtRisk(ctx, path); err != nil || atRisk != "" {
+		return refusal
+	}
+	_, err := r.git(ctx, dir, "worktree", "remove", "--force", path)
+	return err
 }
