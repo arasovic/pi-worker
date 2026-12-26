@@ -1,7 +1,6 @@
 package run
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"unicode/utf8"
@@ -15,6 +14,10 @@ const (
 	verifyShortBytes = verifyHeadBytes + verifyTailBytes
 )
 
+// maxVerifyLog is the longest output that is kept whole. A check that prints
+// without end, such as a script that repeats its question, would fill the disk.
+const maxVerifyLog = 256 << 20
+
 // verifyOutput collects what a check prints. It holds only the two ends of a
 // long output in memory and streams the whole of it to a temporary log.
 type verifyOutput struct {
@@ -22,8 +25,7 @@ type verifyOutput struct {
 	last  []byte // the last verifyTailBytes
 	total int64
 
-	log    *os.File // nil until the output is long, or when there is no log
-	logErr error    // the first failed write, after which the log is not whole
+	log *os.File // nil until the output is long, and when it cannot be kept whole
 }
 
 // long reports whether the output is longer than what a result carries whole.
@@ -50,19 +52,20 @@ func (o *verifyOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// writeLog gives the log up as soon as it cannot hold the whole output.
 func (o *verifyOutput) writeLog(p []byte) {
-	if o.log != nil && o.logErr == nil {
-		_, o.logErr = o.log.Write(p)
+	if o.log == nil {
+		return
+	}
+	if _, err := o.log.Write(p); err != nil || o.total > maxVerifyLog {
+		o.discardLog()
 	}
 }
 
-// keepLog closes the log and returns its path. It returns "" and removes the
-// file when the log does not hold the whole output.
+// keepLog closes the log and returns its path, or "" when the log does not hold
+// the whole output.
 func (o *verifyOutput) keepLog() string {
-	if o.log == nil {
-		return ""
-	}
-	if o.logErr = errors.Join(o.logErr, o.log.Close()); o.logErr != nil {
+	if o.log == nil || o.log.Close() != nil {
 		return ""
 	}
 	path := o.log.Name()

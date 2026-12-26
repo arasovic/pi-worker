@@ -606,7 +606,7 @@ stopped, and such a check that exited `0` passes.
   excerpt budget
 - `logFile`: present only when a truncated capture was also written in
   full to a `pi-worker-verify-*.log` file in the system temp directory;
-  carries that file's absolute path
+  carries that file's absolute path. An output above 256 MiB has none
 
 The worktree result is additive and optional, so `schemaVersion` stays `1`.
 Root `worktree` is present only for a run started with `--worktree`; it is
