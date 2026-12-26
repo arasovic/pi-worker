@@ -124,7 +124,7 @@ func TestStartAbandonsARunItDoesNotSeeAccepted(t *testing.T) {
 		{name: "rejected", mode: "accept", occupied: true, failCloses: true,
 			want: []string{"supervisor rejected the start request", "already exists", "close request writer"}},
 		{name: "rejected at length", mode: "long rejection", want: []string{"supervisor rejected the start request"}},
-		{name: "reply is not a reply", mode: "malformed reply", tickets: true, want: []string{"decode reply frame"}},
+		{name: "reply is not a reply", mode: "malformed reply", tickets: true, want: []string{"start supervisor handoff: decode supervisor start reply: "}},
 		{name: "reply is cut short", mode: "partial reply", tickets: true, failCloses: true,
 			want: []string{"read reply frame", "unexpected EOF", "close request writer"}},
 		{name: "reply answers another request", mode: "other workspace", tickets: true,
@@ -256,10 +256,10 @@ func TestStartRefusesBeforeSpawning(t *testing.T) {
 		want  []string
 	}{
 		{"cancelled", cancelled, validStartRequest(), false, context.Canceled, nil},
-		{"invalid request", cancelled, invalid, false, nil, []string{"encode supervisor start request"}},
+		{"invalid request", cancelled, invalid, false, nil, []string{"start supervisor handoff: encode supervisor start request: "}},
 		{"request too large", cancelled, huge, false, ErrRequestTooLarge,
 			[]string{fmt.Sprintf("encode to %d bytes", len(encoded)), "above the limit of 64 MiB", "split it across runs"}},
-		{"the process cannot start", context.Background(), validStartRequest(), true, injected, []string{"start role process"}},
+		{"the process cannot start", context.Background(), validStartRequest(), true, injected, []string{"start supervisor handoff: " + injected.Error()}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0

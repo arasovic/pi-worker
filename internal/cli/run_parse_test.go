@@ -161,8 +161,8 @@ func TestRunWithUnreadableConfigurationExits9(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 	for _, test := range []struct{ path, want string }{
-		{invalid, "pi-worker: load config: "},
-		{dangling, "symbolic link"},
+		{invalid, "pi-worker: load config " + invalid + ": "},
+		{dangling, "pi-worker: load config: open " + dangling + ": config path is a symbolic link"},
 		{"", "pi-worker: determine config path: "},
 	} {
 		for _, args := range [][]string{{"run", "--task", "a"}, {"run", "--task", "a", "--model", "acme/m-1"}} {

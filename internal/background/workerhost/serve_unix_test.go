@@ -41,7 +41,7 @@ func TestServeAnswersABadRequestWithoutStartingPi(t *testing.T) {
 		}, "worker host: read request frame: frame payload exceeds limit"},
 		{"not a request", func(_ *testing.T, request *os.File) error {
 			return roleproc.WriteFrame(request, []byte("not a request"))
-		}, "worker host: decode request frame"},
+		}, "worker host: decode worker host request: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logPath := bgtest.UseFakePi(t, bgtest.HappyPath("never"))

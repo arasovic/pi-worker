@@ -185,15 +185,15 @@ func TestQueueFailuresAreReturnedWithTheResult(t *testing.T) {
 		err    string
 	}{
 		{name: "queue file damaged by the first task", req: validRequest("a", "b"), left: QueueBudget, status: contracts.RunPartial,
-			err: "task 1: admission release: load: ...\n" +
-				"task 2: admission wait: load: ...\n" +
-				"admission cleanup: load: ..."},
+			err: "task 1: admission release: ...\n" +
+				"task 2: admission wait: ...\n" +
+				"admission cleanup: ..."},
 		{name: "queue file damaged and budget spent", req: validRequest("a", "b"), left: 0, status: contracts.RunTimedOut,
-			err: "task 1: admission cleanup: load: ...\n" +
-				"task 2: admission cleanup: load: ..."},
+			err: "task 1: admission cleanup: ...\n" +
+				"task 2: admission cleanup: ..."},
 		{name: "queue file damaged and check interrupted", req: validRequest("a"), left: QueueBudget, status: contracts.RunCompleted,
 			err: "verification: context canceled\n" +
-				"task 1: admission release: load: ..."},
+				"task 1: admission release: ..."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()

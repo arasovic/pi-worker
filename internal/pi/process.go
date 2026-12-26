@@ -168,6 +168,11 @@ type startedChild struct {
 // spawn starts the child. On failure it leaves no child and no pipe behind.
 func (p *piProcess) spawn() (_ startedChild, failed error) {
 	var none startedChild
+	// Once isolateChild has set SysProcAttr, Go reports a missing cmd.Dir as a
+	// missing program.
+	if _, err := os.Stat(p.workspace); err != nil {
+		return none, err
+	}
 	argv := p.argv()
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = p.workspace
@@ -200,7 +205,7 @@ func (p *piProcess) spawn() (_ startedChild, failed error) {
 	// The reader only sees EOF once the parent's write end is closed too.
 	_ = childStdout.Close()
 	if err != nil {
-		return none, fmt.Errorf("start %s: %w", p.executable, err)
+		return none, err
 	}
 	tree, err := newChildTree(cmd.Process)
 	if err != nil {

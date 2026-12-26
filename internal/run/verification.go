@@ -3,7 +3,6 @@ package run
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"time"
 )
@@ -27,11 +26,10 @@ func runCheck(ctx context.Context, dir string, argv []string) (Verification, err
 }
 
 // runCheckWithDelay runs argv in dir, without a shell, and collects stdout and
-// stderr in order. A command that cannot start is an error. So is a context that
-// ends before the command does, wrapped so that the caller can tell an
-// interrupted run from a failing check. A long failing output is shortened and
-// written whole to a pi-worker-verify-*.log file, which is left to the OS to
-// clean up.
+// stderr in order. A command that cannot start is an error. When ctx ends before
+// the command does, the error is that of ctx, which tells an interrupted run from
+// a failing check. A long failing output is shortened and written whole to a
+// pi-worker-verify-*.log file, which is left to the OS to clean up.
 func runCheckWithDelay(ctx context.Context, dir string, argv []string, waitDelay time.Duration) (Verification, error) {
 	var output verifyOutput
 	defer output.discardLog()
@@ -44,7 +42,7 @@ func runCheckWithDelay(ctx context.Context, dir string, argv []string, waitDelay
 
 	verification := Verification{Argv: argv}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return verification, fmt.Errorf("verification context: %w", ctxErr)
+		return verification, ctxErr
 	}
 	// ErrWaitDelay means the check exited 0 but left a process holding the output
 	// pipe. The answer of a check is its own exit code, so it passed.

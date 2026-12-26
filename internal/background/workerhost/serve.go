@@ -60,7 +60,7 @@ func (s *server) serve() (err error) {
 	}
 	req, err := decodeRequest(payload)
 	if err != nil {
-		return s.refuse(pi.StatusFailed, fmt.Sprintf("decode request frame: %v", err), err)
+		return s.refuse(pi.StatusFailed, err.Error(), err)
 	}
 	result, err := s.run(ctx, req)
 	if err != nil {

@@ -3,7 +3,6 @@ package background
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"time"
 
@@ -17,7 +16,7 @@ const waitPollInterval = 50 * time.Millisecond
 // and has lost its supervisor comes with a *SupervisorUnavailableError: it was
 // interrupted and will not finish.
 func (m *Manager) Status(runID string) (snapshot.Snapshot, error) {
-	found, err := m.locate("status", runID)
+	found, err := m.locate(runID)
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}
@@ -36,7 +35,7 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	found, err := m.locate("wait", runID)
+	found, err := m.locate(runID)
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}
@@ -55,28 +54,23 @@ func (m *Manager) Wait(ctx context.Context, runID string, timeout time.Duration)
 
 // storedRun is one run where a Manager found it.
 type storedRun struct {
-	operation string // names the caller in errors
-	id        string
-	dir       string
-	store     *snapshot.Store
+	id    string
+	dir   string
+	store *snapshot.Store
 }
 
-func (m *Manager) locate(operation, runID string) (storedRun, error) {
+func (m *Manager) locate(runID string) (storedRun, error) {
 	root := m.rootOf(runID)
 	store, err := snapshot.NewStore(root)
 	if err != nil {
-		return storedRun{}, fmt.Errorf("%s (%s): construct store: %w", operation, runID, err)
+		return storedRun{}, err
 	}
-	return storedRun{operation: operation, id: runID, dir: filepath.Join(root, runID), store: store}, nil
+	return storedRun{id: runID, dir: filepath.Join(root, runID), store: store}, nil
 }
 
 // load returns the zero Snapshot with any error.
 func (r storedRun) load() (snapshot.Snapshot, error) {
-	snap, err := r.store.Load(r.id)
-	if err != nil {
-		return snapshot.Snapshot{}, fmt.Errorf("%s (%s): %w", r.operation, r.id, err)
-	}
-	return snap, nil
+	return r.store.Load(r.id)
 }
 
 // observe loads a run's snapshot and checks that a run not yet terminal still

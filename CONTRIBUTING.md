@@ -77,6 +77,8 @@ No tool checks these. Reviews do.
   rule. A new test function is for a new behaviour.
 - **Pass dependencies in.** A test replaces a parameter or a field. No package
   variable exists for a test to change.
+- **Name a step once in an error.** The function that does the step names it. Its
+  caller adds only what that function cannot know, such as which task it was.
 - **Comment the reason, in a sentence or two.** The code says what it does, and
   the commit message says how it came to be.
 

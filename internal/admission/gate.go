@@ -85,19 +85,19 @@ func (g *Gate) OwnerIdentity() OwnerIdentity { return g.owner }
 func (g *Gate) updateState(update func(*state) (changed bool, err error)) error {
 	unlock, err := lockState(g.file.root)
 	if err != nil {
-		return fmt.Errorf("lock: %w", err)
+		return err
 	}
 	defer unlock()
 
 	st, err := g.file.load()
 	if err != nil {
-		return fmt.Errorf("load: %w", err)
+		return err
 	}
 	reaped := g.reapStale(&st)
 	changed, actionErr := update(&st)
 	if reaped || changed {
 		if err := g.save(st); err != nil {
-			return fmt.Errorf("save: %w", err)
+			return err
 		}
 	}
 	return actionErr

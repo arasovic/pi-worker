@@ -103,11 +103,7 @@ func (a *Adapter) payload(req pi.WorkerRequest, timeout time.Duration) ([]byte, 
 	if a.config.RunDir != "" {
 		wire.transcriptDir = filepath.Join(a.config.RunDir, runlog.WorkerDirName(workerID))
 	}
-	payload, err := encodeRequest(wire)
-	if err != nil {
-		return nil, fmt.Errorf("encode worker host request: %w", err)
-	}
-	return payload, nil
+	return encodeRequest(wire)
 }
 
 // failed is a result the parent writes itself.

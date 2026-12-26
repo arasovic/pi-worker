@@ -169,5 +169,5 @@ func (a *app) reportReadError(runID string, err error) int {
 	if errors.Is(err, fs.ErrNotExist) {
 		return a.unknownRun(runID)
 	}
-	return a.fail("read background run %s: %v", runID, err)
+	return a.fail("%v", err)
 }

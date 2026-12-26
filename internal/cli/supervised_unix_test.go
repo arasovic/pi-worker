@@ -128,7 +128,7 @@ func TestRunReportsAnUnreadableRunAsAFailure(t *testing.T) {
 	}
 
 	code, stdout, stderr := r.finish(t, 10*time.Second)
-	if code != 9 || stdout != "" || !strings.Contains(stderr, "pi-worker: read run "+runID+": ") {
+	if code != 9 || stdout != "" || !strings.Contains(stderr, "pi-worker: load snapshot ("+runID+"): ") {
 		t.Fatalf("run = (%d, %q, %q), want exit 9, no document and the read failure", code, stdout, stderr)
 	}
 }

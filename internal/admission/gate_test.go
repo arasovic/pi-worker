@@ -63,11 +63,11 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 	_, err := Open(root, 1)
 	refused("admission open: load admission state ", err)
 	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
-	refused("admission prepare: load: ", err)
-	refused("admission release: load: ", lease.Release())
-	refused("admission cleanup: load: ", tickets[1].Cancel())
+	refused("admission prepare: load admission state ", err)
+	refused("admission release: load admission state ", lease.Release())
+	refused("admission cleanup: load admission state ", tickets[1].Cancel())
 	_, err = tickets[2].Wait(t.Context())
-	refused("admission wait: load: ", err)
+	refused("admission wait: load admission state ", err)
 	if got := readFile(t, path); got != damaged {
 		t.Fatalf("state.json = %q, want it unchanged", got)
 	}
@@ -92,6 +92,10 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 	}
 	writeStateFile(t, root, damaged)
 	retry("after success")
+
+	g.file.root = path // a file, so there is no lock in it
+	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
+	refused("admission prepare: lock state: ", err)
 }
 
 func TestUpdateRemovesOnlyTicketsOfGoneOwners(t *testing.T) {

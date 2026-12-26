@@ -61,10 +61,10 @@ func TestPrepareRejectsAndLeavesTheQueue(t *testing.T) {
 		"negative workerId":       {requests: []Request{{RunID: "run", WorkerID: -3}}, want: "workerId must be positive, got -3"},
 		"two runs":                {requests: []Request{{RunID: "a", WorkerID: 1}, {RunID: "b", WorkerID: 2}}, want: `request 2: runId "b" must match first runId "a"`},
 		"repeated worker":         {requests: []Request{one[0], one[0]}, want: "request 2: duplicate workerId 1"},
-		"one id twice in a batch": {requests: two, rig: ids("new"), want: `save: duplicate ticket id "new"`},
-		"id of a queued ticket":   {requests: one, rig: ids("held"), want: `save: duplicate ticket id "held"`},
-		"sequences used up":       {requests: two, nextSequence: math.MaxInt - 1, want: "save: nextSequence must be positive"},
-		"failed save": {requests: one, want: "save: disk full", rig: func(g *Gate) {
+		"one id twice in a batch": {requests: two, rig: ids("new"), want: `state.json: duplicate ticket id "new"`},
+		"id of a queued ticket":   {requests: one, rig: ids("held"), want: `state.json: duplicate ticket id "held"`},
+		"sequences used up":       {requests: two, nextSequence: math.MaxInt - 1, want: "state.json: nextSequence must be positive"},
+		"failed save": {requests: one, want: "admission prepare: disk full", rig: func(g *Gate) {
 			g.save = func(state) error { return errors.New("disk full") }
 		}},
 	} {

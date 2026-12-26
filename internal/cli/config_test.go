@@ -166,7 +166,7 @@ func TestConfigRefusesWhatItCannotReadOrWrite(t *testing.T) {
 		{"a broken file", commands, func(t *testing.T, path string) (string, string) {
 			writeFile(t, path, broken)
 			return path, broken
-		}, "pi-worker: load config: ", false},
+		}, "pi-worker: load config <path>: ", false},
 		{"a dangling link", commands, func(t *testing.T, path string) (string, string) {
 			target := filepath.Join(t.TempDir(), "gone")
 			link(t, path, target)
@@ -178,14 +178,15 @@ func TestConfigRefusesWhatItCannotReadOrWrite(t *testing.T) {
 			writeFile(t, target, good)
 			link(t, path, target)
 			return target, good
-		}, "symbolic link", true},
+		}, "pi-worker: save config <path>: ", true},
 	} {
 		for _, command := range test.commands {
 			cli, path, catalog := configCLI(t, "")
 			file, content := test.setup(t, path)
 			before, _ := os.Readlink(path)
 			code, stdout, stderr := cli.run(t, strings.Fields(command), "")
-			if code != 9 || stdout != "" || !strings.Contains(stderr, test.stderr) || !test.mayQuery && len(catalog.asked) != 0 {
+			want := strings.ReplaceAll(test.stderr, "<path>", path)
+			if code != 9 || stdout != "" || !strings.Contains(stderr, want) || !test.mayQuery && len(catalog.asked) != 0 {
 				t.Errorf("%s: %s = (%d, %q, %q) with %d catalog queries", test.name, command, code, stdout, stderr, len(catalog.asked))
 			}
 			requireContent(t, file, content)

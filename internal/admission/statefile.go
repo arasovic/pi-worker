@@ -96,10 +96,10 @@ func checkStateSize(path string, size int64) error {
 // save replaces the state file and syncs its directory. It validates s first and
 // refuses to replace a symbolic link. A failed save keeps the previous state.
 func (f stateFile) save(s state) error {
-	if err := s.validate(); err != nil {
-		return err
-	}
 	path := f.path()
+	if err := s.validate(); err != nil {
+		return fmt.Errorf("save admission state %s: %w", path, err)
+	}
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("save admission state %s: refusing to replace or write through a symbolic link", path)

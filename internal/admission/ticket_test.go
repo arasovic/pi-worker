@@ -163,7 +163,7 @@ func TestCancelRetriesTheReleaseThatWaitCouldNotDo(t *testing.T) {
 
 	lease, err := ticket.Wait(ctx)
 
-	if lease != nil || !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "disk full") {
+	if lease != nil || !errors.Is(err, context.Canceled) || !strings.HasSuffix(err.Error(), "\nadmission release: disk full") {
 		t.Fatalf("Wait = %v, %v, want no lease, the cancel and the failed release", lease, err)
 	}
 	if got := queue(t, root); got != "t1:leased" {

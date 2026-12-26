@@ -258,7 +258,7 @@ func TestRunReportsAVerificationItCouldNotFinish(t *testing.T) {
 
 	result, err := controller.Run(ctx, req)
 
-	if !errors.Is(err, context.Canceled) || !strings.HasPrefix(err.Error(), "verification: ") {
+	if !errors.Is(err, context.Canceled) || err.Error() != "verification: context canceled" {
 		t.Errorf("error = %v, want the cancelled verification", err)
 	}
 	if result.Status != contracts.RunCompleted || result.Verification != nil {

@@ -178,7 +178,7 @@ func TestAdapterReportsAHostWithoutAResult(t *testing.T) {
 		{mode: "exit without a result", status: pi.StatusError,
 			want: []string{"read worker host response: EOF; worker host exited before reporting a terminal result"}},
 		{mode: "bad frame, then a result", status: pi.StatusError,
-			want: []string{"decode worker host response frame", "exited before reporting"}},
+			want: []string{"worker failure: decode worker host response: ", "exited before reporting"}},
 		{mode: "stuck", cancel: true, stays: true, status: pi.StatusCancelled,
 			want: []string{"cancelled", "force-killed", uncertain}},
 		{mode: "deaf", prompt: bigPrompt, cancel: true, stays: true, status: pi.StatusCancelled,

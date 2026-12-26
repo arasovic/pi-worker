@@ -31,7 +31,7 @@ func (a *app) runSettings() (runSettings, error) {
 	}
 	cfg, err := config.LoadOrEmpty(path)
 	if err != nil {
-		return runSettings{}, &configLoadError{err: fmt.Errorf("load config: %w", err)}
+		return runSettings{}, &configLoadError{err: err}
 	}
 	return runSettings{
 		defaultModel:    cfg.DefaultModel,

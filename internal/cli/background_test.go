@@ -174,8 +174,8 @@ func TestRunsCommandsThatCannotAnswer(t *testing.T) {
 		}{
 			{name: "not an id", id: "x", code: 2, stderr: `pi-worker: unknown run "x": no background run is recorded under that identity` + "\n"},
 			{name: "no such run", id: "20260830T101500Z-1", code: 2, stderr: `pi-worker: unknown run "20260830T101500Z-1": no background run is recorded under that identity` + "\n"},
-			{name: "a directory without a snapshot", id: bare, code: 9, stderr: "pi-worker: read background run " + bare + ": "},
-			{name: "a broken configuration", id: bare, config: broken, code: 9, stderr: "pi-worker: load config: "},
+			{name: "a directory without a snapshot", id: bare, code: 9, stderr: "pi-worker: load snapshot (" + bare + "): "},
+			{name: "a broken configuration", id: bare, config: broken, code: 9, stderr: "pi-worker: load config " + broken + ": "},
 			{name: "an unsupported platform", id: bare, unsupported: true, code: 9, stderr: "pi-worker: background runs are not supported on this platform\n"},
 		} {
 			cli := newTestCLI()

@@ -143,25 +143,23 @@ func TestWorkerEndedContextLaunchesNothing(t *testing.T) {
 }
 
 func TestWorkerThatCannotStartPiIsUnavailable(t *testing.T) {
-	run := func(t *testing.T, executable string) WorkerResult {
-		t.Helper()
-		result := New(executable).Run(context.Background(), WorkerRequest{
-			Model:          "acme/m-1",
-			Prompt:         "go",
-			Workspace:      t.TempDir(),
-			OnProcessStart: func(int, int) { t.Error("observer called for a process that never started") },
+	missing := filepath.Join(t.TempDir(), "missing")
+	for _, tt := range []struct{ name, executable, workspace, want string }{
+		{"missing executable", missing, t.TempDir(), "start pi: fork/exec " + missing + ": no such file or directory"},
+		{"missing workspace", fakePiBin, missing, "start pi: stat " + missing + ": no such file or directory"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			result := New(tt.executable).Run(context.Background(), WorkerRequest{
+				Model:          "acme/m-1",
+				Prompt:         "go",
+				Workspace:      tt.workspace,
+				OnProcessStart: func(int, int) { t.Error("observer called for a process that never started") },
+			})
+			if result.Status != StatusUnavailable || result.Error != tt.want {
+				t.Errorf("result = (%q, %q), want unavailable with %q", result.Status, result.Error, tt.want)
+			}
 		})
-		if result.Status != StatusUnavailable {
-			t.Errorf("status = %q, want unavailable", result.Status)
-		}
-		return result
 	}
-	t.Run("missing executable", func(t *testing.T) {
-		result := run(t, filepath.Join(t.TempDir(), "does-not-exist"))
-		if !strings.HasPrefix(result.Error, "start pi: ") {
-			t.Errorf("error = %q, want prefix %q", result.Error, "start pi: ")
-		}
-	})
 	t.Run("missing temporary directory", func(t *testing.T) {
 		workspace := t.TempDir()
 		t.Setenv("TMPDIR", filepath.Join(workspace, "missing"))

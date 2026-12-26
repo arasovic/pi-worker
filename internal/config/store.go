@@ -23,7 +23,7 @@ var errDanglingConfigLink = errors.New("config path is a symbolic link whose tar
 func Load(path string) (Config, error) {
 	f, err := openConfig(path)
 	if err != nil {
-		return Config{}, err
+		return Config{}, fmt.Errorf("load config: %w", err)
 	}
 	defer f.Close()
 	return loadFile(path, f)
@@ -68,7 +68,7 @@ func openConfig(path string) (io.ReadCloser, error) {
 		return nil, lerr
 	}
 	if lerr == nil && info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("read config %s: %w", path, errDanglingConfigLink)
+		return nil, &fs.PathError{Op: "open", Path: path, Err: errDanglingConfigLink}
 	}
 	return nil, err
 }
@@ -163,7 +163,7 @@ func newSaver() saver {
 
 func (s saver) save(path string, cfg Config) error {
 	if err := validate(cfg); err != nil {
-		return err
+		return fmt.Errorf("save config %s: %w", path, err)
 	}
 	// Refuse a link at path, dangling or not, before anything changes: replacing
 	// it would undo the user's arrangement and writing through it would

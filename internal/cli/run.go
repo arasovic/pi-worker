@@ -159,5 +159,5 @@ func (a *app) reportWaitError(runID string, err error) int {
 	if errors.As(err, &unavailable) {
 		return a.fail("run %s: supervisor is no longer there; the run was interrupted and will not finish", runID)
 	}
-	return a.fail("read run %s: %v", runID, err)
+	return a.fail("%v", err)
 }

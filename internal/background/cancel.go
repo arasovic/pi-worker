@@ -15,7 +15,7 @@ func (m *Manager) Cancel(runID string) (snapshot.Snapshot, error) {
 	if !roleproc.Supported {
 		return snapshot.Snapshot{}, fmt.Errorf("cancel (%s): background runs are not supported on this platform", runID)
 	}
-	found, err := m.locate("cancel", runID)
+	found, err := m.locate(runID)
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}

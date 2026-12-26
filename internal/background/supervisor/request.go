@@ -56,7 +56,7 @@ func validateRequest(req Request) error {
 		return fmt.Errorf("acceptedAt must be in UTC, got %s", req.AcceptedAt.Location())
 	}
 	if err := runlog.ValidateRunID(req.RunID, req.AcceptedAt); err != nil {
-		return fmt.Errorf("runId: %w", err)
+		return err
 	}
 	if req.Workspace == "" {
 		return fmt.Errorf("workspace is required")
