@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/arasovic/pi-worker/internal/background"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
@@ -59,6 +61,8 @@ func (a *app) startRun(ctx context.Context, request runRequest) (*startedRun, in
 		fmt.Fprintf(a.stderr, "pi-worker: %v\n", err)
 		return nil, startExitCode(err)
 	}
+	// The run needs no terminal. Closing it from now on ends only this process.
+	signal.Reset(syscall.SIGHUP)
 	if checkout := accepted.Snapshot.Worktree; checkout != nil {
 		fmt.Fprintf(a.stderr, "pi-worker: worktree %s on branch %s\n", checkout.Path, checkout.Branch)
 	}

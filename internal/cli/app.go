@@ -33,7 +33,7 @@ type command struct {
 }
 
 // action does the work of a parsed command and returns the exit code. ctx ends
-// on SIGINT or SIGTERM.
+// on SIGINT, SIGTERM or SIGHUP.
 type action func(ctx context.Context) int
 
 var commands = []command{
