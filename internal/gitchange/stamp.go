@@ -27,9 +27,10 @@ type fileStamp struct {
 }
 
 // snapshotDirtyStamps stamps every path that differs from the commit base or
-// is untracked. The base stays the one the run started from, so a commit made
-// during the run does not drop paths from the set.
-func snapshotDirtyStamps(ctx context.Context, root, base string) (map[string]fileStamp, error) {
+// is untracked, and the marked ones, which can differ without a word from git.
+// The base stays the one the run started from, so a commit made during the run
+// does not drop paths from the set.
+func snapshotDirtyStamps(ctx context.Context, root, base string, marked []rawChange) (map[string]fileStamp, error) {
 	tracked, _, err := diffBase(ctx, root, base)
 	if err != nil {
 		return nil, err
@@ -38,15 +39,16 @@ func snapshotDirtyStamps(ctx context.Context, root, base string) (map[string]fil
 	if err != nil {
 		return nil, err
 	}
-	stamps := make(map[string]fileStamp, len(tracked)+len(untracked))
+	stamps := make(map[string]fileStamp, len(tracked)+len(untracked)+len(marked))
 	for _, path := range untracked {
 		if stamps[path], err = snapshotStamp(root, rawChange{path: path}); err != nil {
 			return nil, err
 		}
 	}
 	// Tracked paths come last, because a file that was removed from the index
-	// and is still there is in both lists.
-	for _, change := range tracked {
+	// and is still there is in both lists. A marked file is in the diff too when
+	// its index entry differs, and only the diff knows what the commit has there.
+	for _, change := range slices.Concat(marked, tracked) {
 		if stamps[change.path], err = snapshotStamp(root, change); err != nil {
 			return nil, err
 		}
@@ -136,7 +138,7 @@ func unchangedSince(root string, dirty map[string]fileStamp, found listing) (map
 	unchanged := make(map[string]bool, len(dirty))
 	for path, was := range dirty {
 		change, differs := found.changes[path]
-		if !differs { // git has there what the commit has
+		if !differs { // git sees there what the commit has
 			change = rawChange{path, was.base, was.base}
 		}
 		is, err := snapshotStamp(root, change)

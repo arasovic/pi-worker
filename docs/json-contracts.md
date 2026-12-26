@@ -663,7 +663,7 @@ carries either a reason it could not be measured or the measurement:
   `totalFiles` is a `0` that means nothing
 - `cause`: present only with `omitted: "measurement failed"`. It names what
   stopped the measurement, for example
-  `core.fileMode is false, so git may hide changes`,
+  `"local.yml" is marked skip-worktree, so git may hide changes`,
   `".gitignore" changed during the run, so git may hide changes`,
   `nested repository "app" cannot be measured`, or a git command with its
   error. It is free text for whoever fixes the cause. Its wording can change
@@ -703,6 +703,8 @@ Each entry in `files` carries:
   that was already there and the run's share cannot be separated out.
   A `dirtyBefore` entry with zero counts can mean the run put the path
   back to its committed content, so that earlier work is gone.
+  A file that was marked `skip-worktree` or `assume-unchanged` before the
+  run counts as dirty too. git does not compare it, so its counts are `0`.
 - `noFinalNewline`: present and `true` only when the file's last byte is
   not a newline; it is descriptive, not a verdict — it makes no claim
   that this is wrong and no claim about who did it. Together with
@@ -721,10 +723,9 @@ does not say which cause it is, because the code does not know. It is
 distinct from `measurement failed`, which covers the other failure
 positions: a guard that passed and a later command that failed, a
 repository that is no longer in its place when the run ends, for example
-because the run removed its `.git`, a git trust state that was already
-unsafe when the run started, and a trust input that changed while the run
-was in flight. `cause` says which one it was. The trust paragraph
-below names each input and why an unsafe or moved one makes the
+because the run removed its `.git`, and a trust input that changed while the
+run was in flight. `cause` says which one it was. The trust paragraph
+below names each input and why a moved one makes the
 manifest unavailable rather than clean.
 
 The manifest is measured against the git state recorded before the first
@@ -757,32 +758,18 @@ The measurement trusts the path queries git itself runs, so a
 repository whose trust state could make those queries hide a write is
 never answered with a confident clean: the manifest is omitted with the
 `measurement failed` reason, and a declared-writes check skips, when
-the state was already unsafe before the run started or a trust input
-moved while the run was in flight. Five families of inputs are
+a trust input moved while the run was in flight. Three families of inputs are
 watched, captured from the repository itself before the first worker
 starts and re-read after the run ends:
 
 - Index visibility markers. A `skip-worktree` or `assume-unchanged`
   entry makes git suppress the worktree comparison for that file, so a
-  rewrite of it is invisible to every diff the measurement runs: an
-  entry already marked before the run hides with no drift to detect,
-  and a marker that appears during the run is drift. A `skip-worktree`
-  entry that has no file, before the run and after it, hides nothing as
-  long as the entry stays the same. A sparse checkout has one for each file
-  that it leaves out.
-- `core.trustctime`. Git trusts the stat cache without comparing
-  content when size and modification time match and ctime is not
-  trusted, so `core.trustctime=false` can make git itself report
-  nothing for a same-size rewrite with a restored modification time.
-  The effective value (false, true, or the true default) is recorded
-  before the run and compared after it: an unsafe pre-existing value
-  and a value that changed during the run are both unavailable.
-- `core.fileMode`. Git suppresses every tracked mode-only difference
-  when it is false, so a chmod the run made on an untouched file would
-  be invisible to every diff the measurement runs. The effective value
-  (false, true, or the true default) is recorded before the run and
-  compared after it: an unsafe pre-existing value and a value that
-  changed during the run are both unavailable.
+  rewrite of it is invisible to every diff the measurement runs. A file that
+  was marked before the run gets a stamp like a dirty one, and the stamp
+  shows whether the run changed it. A marker that appears during the run is
+  drift, and so is a marked entry that changed. An entry that has no file,
+  before the run and after it, hides nothing as long as the entry stays the
+  same. A sparse checkout has one for each file that it leaves out.
 - Ignore-rule inputs beyond the tree. The untracked listing honours
   `$GIT_DIR/info/exclude` and the effective `core.excludesFile` (the
   configured file, or the XDG default when unset), so a rule appended
@@ -815,6 +802,19 @@ wrong "clean" is worse than an admitted "unavailable". Ordinary worker
 activity never trips the watch: staging and committing change no trust
 input, and ignore rules that already existed when the run started
 applied equally to the pre-run and post-run passes.
+
+Three settings make git overlook a change. With `core.trustctime=false` that is
+a rewrite that keeps the size and the modification time, with
+`core.fileMode=false` a chmod, and with `core.symlinks=false` a link that became a
+file with the same text. The measurement overrules them, so it finds these
+changes whatever the user or a worker configured. A file that differs from the
+last commit only in this way before the run is dirty for it.
+
+git decides what else is a change. When it converts a file on the way into the
+repository, as with a `text` attribute, `core.autocrlf` or a content filter, a
+difference that the conversion removes is no change, for example other line
+endings. On a disk that ignores letter case, a plain `mv` that changes only the
+case of a name is no change either. `git mv` is one.
 
 The manifest covers the paths `git` tracks or would track. Ignore rules
 exclude untracked paths only: an ignored path is outside both the manifest

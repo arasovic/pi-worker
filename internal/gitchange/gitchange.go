@@ -35,7 +35,7 @@ type Baseline struct {
 
 	root  string // repository root, empty when no work tree was confirmed
 	trust *trustInputs
-	dirty map[string]fileStamp // paths already dirty before the run
+	dirty map[string]fileStamp // paths already dirty before the run, and marked ones
 }
 
 // taskClaim is what one task declared it writes and what it left there.
@@ -106,7 +106,7 @@ func (b *Baseline) captureFiles(ctx context.Context, dir string, claims [][]stri
 	if b.trust, err = snapshotTrust(ctx, root); err != nil {
 		return err
 	}
-	b.dirty, err = snapshotDirtyStamps(ctx, root, b.before.Head)
+	b.dirty, err = snapshotDirtyStamps(ctx, root, b.before.Head, b.trust.marked)
 	return err
 }
 
@@ -175,7 +175,7 @@ func (b *Baseline) stampNow() (map[string]fileStamp, error) {
 	if err := requireRoot(ctx, b.root); err != nil {
 		return nil, err
 	}
-	return snapshotDirtyStamps(ctx, b.root, b.before.Head)
+	return snapshotDirtyStamps(ctx, b.root, b.before.Head, b.trust.marked)
 }
 
 // Report measures the workspace as it is now. Call it after the last task
