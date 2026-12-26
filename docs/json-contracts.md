@@ -271,8 +271,10 @@ branch deletion fails after checkout removal, the command makes one bounded
 non-force attempt to restore that exact checkout from the still-existing
 branch and still exits `9` without success output. If restoration also fails,
 the error reports both failures and the branch remains available for manual
-recovery. `worktrees remove --json` emits no success document on either failure
-path.
+recovery. When a file of the checkout cannot be deleted, the worktree and its
+branch are gone all the same, the error names the file, and the command exits
+`9`. `worktrees remove --json` emits no success document on any of these failure
+paths.
 
 Refusals (worktree not found, broken or unfinished, in use, checkout dirty,
 branch not merged, work in a submodule that is nowhere else, or missing `--yes`)

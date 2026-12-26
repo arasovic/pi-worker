@@ -150,6 +150,64 @@ func TestRemoveDeletesASubmoduleOnlyWhenNothingGetsLost(t *testing.T) {
 	}
 }
 
+// A checkout that is half deleted looks like one with changes, and no removal
+// takes it any more.
+func TestRemoveGoesOnAfterCtrlC(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha := mustPrepare(t, root, "alpha")
+	ctx, cancel := context.WithCancel(t.Context())
+	repo := gitWith(func(callCtx context.Context, command string) error {
+		if strings.HasPrefix(command, "worktree remove ") {
+			cancel()
+		}
+		if ctx.Err() != nil && gitenv.CtrlCReaches(callCtx, t) {
+			t.Errorf("Ctrl-C reaches git %s", command)
+		}
+		return nil
+	})
+	if err := repo.remove(ctx, root, entryOf(alpha, false, true)); err != nil {
+		t.Errorf("Remove: %v", err)
+	}
+	requireGone(t, root, alpha)
+}
+
+func TestRemoveReportsWhatCannotBeDeleted(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes everything")
+	}
+	root := newRepo(t)
+	alpha, beta := mustPrepare(t, root, "alpha"), mustPrepare(t, root, "beta")
+	for _, dir := range []string{alpha.Path, filepath.Join(root, ".git/worktrees/beta")} {
+		readOnly := filepath.Join(dir, "read-only")
+		if err := errors.Join(os.MkdirAll(filepath.Join(readOnly, "stays"), 0o755), os.Chmod(readOnly, 0o500)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(readOnly, 0o700) })
+	}
+	repo := repository{git: func(ctx context.Context, dir string, args ...string) (string, error) {
+		out, err := runGit(ctx, dir, args...)
+		if slices.Contains(args, "remove") {
+			// Git deletes the files in any order. Without this one, git takes the
+			// directory for a part of the main checkout.
+			os.Remove(filepath.Join(alpha.Path, ".git"))
+		}
+		return out, err
+	}}
+	for checkout, want := range map[Prepared]string{
+		alpha: `worktree "alpha" is removed, but not all of its files: unlinkat ` + filepath.Join(alpha.Path, "read-only", "stays"),
+		beta:  ".git/worktrees/beta': Permission denied",
+	} {
+		if err := repo.remove(t.Context(), root, entryOf(checkout, false, true)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Remove = %v, want %q", err, want)
+		}
+	}
+	if _, branch := pairLeft(root, alpha); branch {
+		t.Error("the branch of a removed worktree is left")
+	}
+}
+
 func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

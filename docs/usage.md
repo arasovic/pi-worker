@@ -708,6 +708,13 @@ pi-worker worktrees remove <name> [--yes] [--json]
   shape. Successful removal still removes the checkout first and then its
   exact branch.
 
+- A Ctrl-C stops the command only until the removal begins. After that the
+  removal runs to its end.
+
+- When a file cannot be deleted, for example one that a container made as root,
+  the worktree and its branch are gone all the same. The error names the file,
+  and the command exits `9`. Delete the rest of the directory yourself.
+
 - If branch deletion fails after checkout removal, the command makes one
   bounded non-force attempt to restore that exact checkout from the
   still-existing branch and still exits `9` without success output. Files that
