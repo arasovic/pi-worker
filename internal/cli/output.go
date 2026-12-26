@@ -74,6 +74,21 @@ func (w textWriter) Write(p []byte) (int, error) {
 	return len(p), err
 }
 
+// checkedWriter remembers the first error. Nothing else looks at the errors of
+// a Fprintln.
+type checkedWriter struct {
+	io.Writer
+	err error
+}
+
+func (w *checkedWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if w.err == nil {
+		w.err = err
+	}
+	return n, err
+}
+
 // orEmpty keeps a JSON array from being null.
 func orEmpty[T any](values []T) []T {
 	if values == nil {
