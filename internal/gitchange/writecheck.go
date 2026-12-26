@@ -1,10 +1,14 @@
 package gitchange
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+
+	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
 // WriteCheck names the changed paths that no task declared it would write. It
@@ -78,4 +82,28 @@ func pathDeclared(declared []string, changed string) bool {
 		path = filepath.ToSlash(filepath.Clean(path))
 		return changed == path || strings.HasPrefix(changed, path+"/")
 	})
+}
+
+// gitSpelling returns declared paths as git lists them. On macOS git composes the
+// accents of a name, and the name on disk can have them apart. "check-attr" is a
+// git command that does so with its arguments and prints them.
+func gitSpelling(ctx context.Context, dir string, paths []string) ([]string, error) {
+	accented := func(path string) bool {
+		return strings.ContainsFunc(path, func(r rune) bool { return r > unicode.MaxASCII })
+	}
+	if !slices.ContainsFunc(paths, accented) {
+		return paths, nil
+	}
+	var spelled []string
+	for some := range slices.Chunk(paths, 200) { // a command line has a limit
+		out, err := gitexec.Run(ctx, dir, append([]string{"check-attr", "-z", "text", "--"}, some...)...)
+		if err != nil {
+			return nil, err
+		}
+		// The attribute and its value come after each path.
+		for fields := range slices.Chunk(strings.Split(strings.TrimSuffix(out, "\x00"), "\x00"), 3) {
+			spelled = append(spelled, fields[0])
+		}
+	}
+	return spelled, nil
 }

@@ -136,6 +136,11 @@ func TestSettledTasks(t *testing.T) {
 				writes("file.txt", "tampered\n"),
 			},
 			want: []string{"file.txt"}},
+		// Mac applications write the accents of a name apart, and git composes them.
+		// The names are more than one git command takes.
+		{name: "a declared name with an accent apart", workspace: "sub",
+			claims: [][]string{append(slices.Repeat([]string{"plain.txt"}, 201), "o\u0308zet.txt"), {}},
+			tasks:  []work{writes("sub/plain.txt", "x\n", "sub/o\u0308zet.txt", "x\n"), idle}},
 		{name: "nothing written", claims: [][]string{{"file.txt"}, {}}, tasks: []work{idle, idle}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

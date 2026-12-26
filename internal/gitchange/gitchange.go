@@ -97,6 +97,9 @@ func (b *Baseline) captureFiles(ctx context.Context, dir string, claims [][]stri
 	// This is git's own spelling, and dir can differ from it in letter case.
 	prefix = strings.TrimSuffix(prefix, "\n")
 	for i, paths := range claims {
+		if paths, err = gitSpelling(ctx, dir, paths); err != nil {
+			return err
+		}
 		for _, path := range paths {
 			b.tasks[i].paths = append(b.tasks[i].paths, filepath.Join(prefix, path))
 		}
