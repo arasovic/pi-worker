@@ -1345,7 +1345,9 @@ it gets.
   declaration differing from the changed path only in case still does not
   cover it. Folding case would make the check miss real violations on a
   case-sensitive filesystem, and a check whose job is to accuse must not
-  accuse less than it should.
+  accuse less than it should. A declared path counts as git spells it, so on
+  macOS a name with an accent covers its file in both Unicode forms
+  (`core.precomposeunicode`).
 - The declaration is optional and is checked twice: before any worker
   starts, a run whose declared sets overlap is rejected up front as a
   usage error (exit `2`), and after the run the declaration is compared
