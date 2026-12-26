@@ -61,15 +61,15 @@ func TestInstallByWhatIsThere(t *testing.T) {
 		writeFile(t, filepath.Join(m.at(claude), skillFile), string(released)+more)
 	}
 	for _, test := range []struct {
-		name    string
-		change  func(t *testing.T, m machine) // after a first install
-		outcome Outcome
-		status  InspectionStatus  // when it is not "verified"
-		kept    bool              // the change stays, else the first install is back
-		added   map[string]string // what the install adds to the change
-		// What the report names when the install is blocked, by the directory of
-		// the agent.
-		affected map[string]AffectedState
+		name     string
+		change   func(t *testing.T, m machine) // after a first install
+		outcome  Outcome
+		status   InspectionStatus  // when it is not "verified"
+		kept     bool              // the change stays, else the first install is back
+		added    map[string]string // what the install adds to the change
+		external []string          // agents with a skill that the receipt does not name
+		affected string            // the agent whose skill blocks the install
+		state    AffectedState
 	}{
 		{name: "file is gone", change: func(t *testing.T, m machine) {
 			removeFile(t, filepath.Join(m.at(canonical), skillFile))
@@ -110,54 +110,51 @@ func TestInstallByWhatIsThere(t *testing.T) {
 			_, previous := beside(m.at(canonical))
 			m.interrupt(t, replaceWithSkill(t, previous))
 		}, outcome: OutcomeInstalled},
-		{name: "own file under a name of the installer", change: func(t *testing.T, m machine) {
-			_, previous := beside(m.at(canonical))
-			writeFile(t, previous, "mine")
-		}, outcome: OutcomeInstalled, kept: true},
 		{name: "interrupted after the swap", change: func(t *testing.T, m machine) {
 			_, previous := beside(m.at(canonical))
 			m.interrupt(t, replaceWithSkill(t, previous))
 		}, outcome: OutcomeInstalled},
+		{name: "own file under a name of the installer", change: func(t *testing.T, m machine) {
+			_, previous := beside(m.at(canonical))
+			writeFile(t, previous, "mine")
+		}, outcome: OutcomeInstalled, kept: true},
 
 		{name: "changed file", change: func(t *testing.T, m machine) {
 			writeFile(t, filepath.Join(m.at(canonical), skillFile), skillText)
-		}, outcome: OutcomeBlocked, status: StatusDrifted, kept: true, affected: map[string]AffectedState{canonical: AffectedDrifted}},
+		}, outcome: OutcomeBlocked, status: StatusDrifted, kept: true, affected: canonical, state: AffectedDrifted},
 		{name: "added file", change: func(t *testing.T, m machine) {
 			writeFile(t, filepath.Join(m.at(canonical), "notes.md"), "mine")
-		}, outcome: OutcomeBlocked, status: StatusDrifted, kept: true, affected: map[string]AffectedState{canonical: AffectedConflicting}},
+		}, outcome: OutcomeBlocked, status: StatusDrifted, kept: true, affected: canonical, state: AffectedConflicting},
 		{name: "another skill of this name", change: func(t *testing.T, m machine) {
 			removeFile(t, m.at(claude))
 			writeFile(t, filepath.Join(m.at(claude), skillFile), skillText)
-		}, outcome: OutcomeBlocked, status: StatusBlocked, kept: true, affected: map[string]AffectedState{claude: AffectedConflicting}},
+		}, outcome: OutcomeBlocked, status: StatusBlocked, kept: true, external: []string{claude}, affected: claude, state: AffectedConflicting},
 		{name: "broken link", change: func(t *testing.T, m machine) {
 			replaceWithLink(t, m.at(claude), "missing")
-		}, outcome: OutcomeBlocked, status: StatusBlocked, kept: true, affected: map[string]AffectedState{claude: AffectedConflicting}},
+		}, outcome: OutcomeBlocked, status: StatusBlocked, kept: true, affected: claude, state: AffectedConflicting},
 
-		{name: "installed in another way for an agent", change: func(t *testing.T, m machine) {
+		{name: "own copy for an agent", change: func(t *testing.T, m machine) {
 			replaceWithSkill(t, m.at(claude))
-		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true},
-		{name: "installed in another way for a new agent", change: func(t *testing.T, m machine) {
-			replaceWithSkill(t, m.at(".augment"))
-		}, outcome: OutcomeSkipped, kept: true},
-		{name: "installed in another way for all agents", change: func(t *testing.T, m machine) {
+		}, outcome: OutcomeInstalled, kept: true, external: []string{claude}},
+		{name: "own copy for all agents", change: func(t *testing.T, m machine) {
 			moveAndLink(t, m.at(canonical))
-		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true},
+		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true, external: []string{canonical}},
 		{name: "unreadable receipt", change: func(t *testing.T, m machine) {
 			writeFile(t, m.receipt, "{")
-		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true},
+		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true, external: []string{canonical, claude}},
 
 		// Up to 1.4.0 a failed install could leave a skill that it did not record.
 		{name: "released skill after a failed install", change: func(t *testing.T, m machine) {
 			writeReleased(t, m, "")
-			m.record(t, OutcomeFailed)
+			m.record(t, OutcomeFailed, m.load(t).Targets...)
 		}, outcome: OutcomeInstalled},
 		{name: "released skill without a failed install", change: func(t *testing.T, m machine) {
 			writeReleased(t, m, "")
-		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true},
+		}, outcome: OutcomeInstalled, kept: true, external: []string{claude}},
 		{name: "changed skill after a failed install", change: func(t *testing.T, m machine) {
 			writeReleased(t, m, "mine")
-			m.record(t, OutcomeFailed)
-		}, outcome: OutcomeSkipped, status: StatusSkipped, kept: true},
+			m.record(t, OutcomeFailed, m.load(t).Targets...)
+		}, outcome: OutcomeInstalled, kept: true, external: []string{claude}},
 
 		{name: "own link to the skill", change: func(t *testing.T, m machine) {
 			replaceWithLink(t, m.at(claude), m.at(canonical))
@@ -201,22 +198,22 @@ func TestInstallByWhatIsThere(t *testing.T) {
 			if want := cmp.Or(test.status, StatusVerified); got.Status != want {
 				t.Errorf("status = %q, want %q", got.Status, want)
 			}
-			if external := got.ExternalInspection.Targets; test.outcome == OutcomeInstalled && len(external) > 0 {
-				t.Errorf("external = %v", external)
+			var external []string
+			for _, target := range got.ExternalInspection.Targets {
+				external = append(external, target.Path)
 			}
-			affected := map[string]AffectedState{}
-			for _, target := range got.AffectedTargets {
-				directory, err := filepath.Rel(m.home, target.Path)
-				if err != nil {
-					t.Fatal(err)
-				}
-				affected[filepath.Dir(filepath.Dir(directory))] = target.State
-				if want := affectedAt(target.Path, target.State); !reflect.DeepEqual(target, want) {
-					t.Errorf("affected = %+v, want %+v", target, want)
-				}
+			for i, agent := range test.external {
+				test.external[i] = m.at(agent)
 			}
-			if !maps.Equal(affected, test.affected) {
-				t.Errorf("affected = %v, want %v", affected, test.affected)
+			if !slices.Equal(external, test.external) {
+				t.Errorf("external = %q, want %q", external, test.external)
+			}
+			affected := []AffectedTarget{}
+			if test.affected != "" {
+				affected = append(affected, affectedAt(m.at(test.affected), test.state))
+			}
+			if !reflect.DeepEqual(got.AffectedTargets, affected) {
+				t.Errorf("affected = %+v, want %+v", got.AffectedTargets, affected)
 			}
 		})
 	}

@@ -86,12 +86,15 @@ The command replaces only what an earlier install left and nobody changed. It
 records one of these outcomes in the receipt, and then prints what
 `pi-worker skill status` prints:
 
-- `installed`: every agent that was found has the skill of this version.
+- `installed`: every agent that was found has the skill of this version. An agent
+  with a copy that you made keeps it, and the report lists that copy as an
+  external target.
 - `blocked`: a place holds a changed skill, or something else with the name
   `pi-worker`. Nothing was installed. The report names each place and what to do
   with it.
-- `skipped`: this skill was installed in another way, for example as a link to a
-  directory of your own. Nothing was installed.
+- `skipped`: `~/.agents/skills/pi-worker` holds this skill, but it was installed
+  in another way, for example as a link to a directory of your own. Nothing was
+  installed.
 - `failed`: a place could not be written, and stderr names it. The next install
   tries again.
 

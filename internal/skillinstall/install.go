@@ -18,10 +18,11 @@ const lockPollInterval = 20 * time.Millisecond
 // look for it, and records the outcome in the receipt at receiptPath. The skill
 // goes to ~/.agents/skills. An agent with a directory of its own gets a link.
 //
-// Install replaces only what earlier installs left and nobody changed. When a
-// place holds something else, it installs nothing and returns OutcomeBlocked or
-// OutcomeSkipped. The error says why an install failed. It is the error of ctx
-// when ctx ended before the first change.
+// Install replaces only what earlier installs left and nobody changed. An agent
+// with an own copy of the skill keeps it. Install changes nothing and returns
+// OutcomeSkipped when the shared skill is such a copy, and OutcomeBlocked when a
+// place holds something else. The error says why an install failed. It is the
+// error of ctx when ctx ended before the first change.
 func Install(ctx context.Context, receiptPath string) (Outcome, error) {
 	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
 		return OutcomeFailed, err
@@ -47,22 +48,22 @@ func Install(ctx context.Context, receiptPath string) (Outcome, error) {
 			_ = settle(place)
 		}
 	}
-	last := readHistory(receiptPath)
-	found := last.survey(places, canonicalPlace(home))
+	canonical := canonicalPlace(home)
+	found := readHistory(receiptPath).survey(places, canonical)
 	if err := ctx.Err(); err != nil {
 		return OutcomeFailed, err
 	}
 
-	switch {
-	case len(found.affected) > 0:
+	if len(found.affected) > 0 {
 		receipt := found.targets.receipt(OutcomeBlocked)
 		receipt.AffectedTargets = found.affected
 		return OutcomeBlocked, commit(receiptPath, receipt)
-	case found.external && inspectTargets(last.receipt.Targets).status(last.receipt.Outcome) == StatusVerified:
-		// The receipt of the last install is still true.
-		return OutcomeSkipped, commit(receiptPath, last.receipt)
-	case found.external:
+	}
+	if slices.Contains(found.own, canonical) {
 		return OutcomeSkipped, commit(receiptPath, found.targets.receipt(OutcomeSkipped))
+	}
+	for _, place := range found.own {
+		delete(places, place)
 	}
 	return install(receiptPath, home, places, found.targets)
 }
