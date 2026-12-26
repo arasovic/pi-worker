@@ -74,6 +74,12 @@ jobs:
         run: go test -race -count=1 ./...
       - name: Build
         run: go build ./...
+      # sudo keeps HOME here, and the user must be able to read what it leaves.
+      - name: Install the skill with sudo
+        run: |
+          go build -o "$RUNNER_TEMP/pi-worker" ./cmd/pi-worker
+          sudo "$RUNNER_TEMP/pi-worker" skill install
+          "$RUNNER_TEMP/pi-worker" skill status
 
   windows-crossbuild:
     runs-on: ubuntu-latest
