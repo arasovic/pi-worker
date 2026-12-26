@@ -862,11 +862,12 @@ identity) is reported through the existing `writes.undeclared` /
 `undeclared-writes`, even though the path was declared by its owner — no
 JSON field or schema version changes. Identity covers
 content/kind/executable state and relevant directory/nested-repository
-shape; contents/hashes are never exposed. Pi-worker never restores or
-overwrites files to repair interference. When it cannot measure the
-workspace after a task or at the end, for example because a task left a
-nested repository, the run keeps its results. The change manifest is then
-omitted with `measurement failed`, and the check skips unless the outputs
+shape; contents/hashes are never exposed. For a task that never started, the
+identity from before the run takes the place of the settled one. Pi-worker
+never restores or overwrites files to repair interference. When it cannot
+measure the workspace after a task or at the end, for example because a task
+left a nested repository, the run keeps its results. The change manifest is
+then omitted with `measurement failed`, and the check skips unless the outputs
 it could still compare prove interference.
 Honest limits (still post-hoc, not a sandbox, not continuous tracing): a
 foreign write fully made and reverted before the owner's settlement
