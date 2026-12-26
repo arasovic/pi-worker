@@ -169,7 +169,7 @@ func (m *Manager) newRequest(opts StartOptions) supervisor.Request {
 // giveBackWorktree removes the worktree of a start that was not accepted. It
 // runs although ctx may be over, which can be why the start failed.
 func (m *Manager) giveBackWorktree(ctx context.Context, cwd string, prepared worktree.Prepared) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), worktreeCleanupWait)
+	ctx, cancel := gitexec.UninterruptedContext(ctx, worktreeCleanupWait)
 	defer cancel()
 	if err := m.removeWorktree(ctx, cwd, prepared); err != nil {
 		return fmt.Errorf("start: remove the worktree %q prepared for a start that was not accepted: %w", prepared.Path, err)

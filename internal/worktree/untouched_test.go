@@ -35,7 +35,7 @@ func TestRemoveUntouchedRefuses(t *testing.T) {
 		"path of another checkout": {change(func(p *Prepared) { p.Path = beta.Path }), "does not match computed"},
 		"other branch":             {change(func(p *Prepared) { p.Branch = "run/other" }), `expected branch "run/other" does not match`},
 		"no head":                  {change(func(p *Prepared) { p.Head = "" }), "expected head is empty"},
-		"gone":                     {ghost, `worktree "ghost" not found: retry`},
+		"gone":                     {ghost, "no such file or directory"},
 		"dirty":                    {dirty, `refuse to remove worktree "dirty": checkout is dirty`},
 		"HEAD moved":               {ahead, `worktree "ahead" changed: retry`},
 	} {
@@ -49,12 +49,25 @@ func TestRemoveUntouchedRefuses(t *testing.T) {
 		t.Errorf("RemoveUntouched with an ended context = %v, want context.Canceled", err)
 	}
 	gitRun(t, root, "worktree", "lock", alpha.Path)
-	if err := RemoveUntouched(t.Context(), root, alpha); err == nil || !strings.Contains(err.Error(), "is locked") {
+	if err := RemoveUntouched(t.Context(), root, alpha); err == nil || !strings.Contains(err.Error(), "locked working tree") {
 		t.Errorf("RemoveUntouched of a locked worktree = %v, want a refusal", err)
 	}
 	for _, kept := range []Prepared{alpha, beta, dirty, ahead} {
 		requirePair(t, root, kept)
 	}
+}
+
+func TestRemoveUntouchedLooksAtNoOtherWorktree(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha := mustPrepare(t, root, "alpha")
+	// A managed branch without its checkout breaks the listing.
+	gitRun(t, root, "branch", "run/broken")
+
+	if err := RemoveUntouched(t.Context(), root, alpha); err != nil {
+		t.Errorf("RemoveUntouched = %v", err)
+	}
+	requireGone(t, root, alpha)
 }
 
 func TestRemoveUntouchedKeepsABranchThatMoves(t *testing.T) {

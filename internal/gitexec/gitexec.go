@@ -70,6 +70,9 @@ func run(ctx context.Context, dir string, unset, args []string) (string, error) 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if isUninterrupted(ctx) {
+		leaveTerminalGroup(cmd)
+	}
 	// A killed git leaves its lock files behind, and the next git command of the
 	// user fails on them.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
@@ -79,6 +82,18 @@ func run(ctx context.Context, dir string, unset, args []string) (string, error) 
 	// still holds its output.
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return stdout.String(), nil
+	}
+	if endedBySignal(err) && ctx.Err() == nil {
+		if isUninterrupted(ctx) {
+			// git had not left the group of the terminal yet, so it has not done
+			// anything.
+			return run(ctx, dir, unset, args)
+		}
+		// A Ctrl-C goes to git too, and git can end before ctx does.
+		select {
+		case <-ctx.Done():
+		case <-time.After(waitDelay):
+		}
 	}
 	if ctx.Err() != nil {
 		// The status of a git that was cut off does not say why, and on Windows
@@ -91,4 +106,9 @@ func run(ctx context.Context, dir string, unset, args []string) (string, error) 
 		exitCode = exitErr.ExitCode()
 	}
 	return stdout.String(), &Error{Args: args, ExitCode: exitCode, Stderr: stderr.String(), Err: err}
+}
+
+func endedBySignal(err error) bool {
+	var exitErr *exec.ExitError
+	return errors.As(err, &exitErr) && exitErr.ExitCode() == -1
 }

@@ -43,8 +43,9 @@ func TestErrorKeepsTheEndOfALongStderr(t *testing.T) {
 	}
 }
 
-// Whether git was cut off or never started, the context says why. While the
-// filter hangs, it holds the pipes of git, and git holds the lock of the index.
+// Whether git was cut off, never started or ended first, the context says why.
+// While the filter hangs, it holds the pipes of git, and git holds the lock of
+// the index.
 func TestAnEndedContextIsTheCause(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := RunAt(context.Background(), dir, "init", "-q"); err != nil {
@@ -54,13 +55,20 @@ func TestAnEndedContextIsTheCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("took too long")
-	for name, limit := range map[string]time.Duration{"before git starts": 0, "while git runs": 500 * time.Millisecond} {
-		ctx, cancel := context.WithTimeoutCause(context.Background(), limit, cause)
+	for name, tc := range map[string]struct {
+		limit  time.Duration
+		filter string
+	}{
+		"before git starts":            {0, "sleep 10"},
+		"while git runs":               {500 * time.Millisecond, "sleep 10"},
+		"after a Ctrl-C has ended git": {500 * time.Millisecond, "kill -INT $PPID"},
+	} {
+		ctx, cancel := context.WithTimeoutCause(context.Background(), tc.limit, cause)
 		defer cancel()
 		started := time.Now()
-		_, err := RunAt(ctx, dir, "-c", "filter.slow.clean=sleep 10", "add", ".")
+		_, err := RunAt(ctx, dir, "-c", "filter.slow.clean="+tc.filter, "add", ".")
 		var gitErr *Error
-		if !errors.As(err, &gitErr) || gitErr.ExitCode != -1 || !errors.Is(err, cause) || err.Error() != "git -c filter.slow.clean=sleep 10 add .: took too long" {
+		if !errors.As(err, &gitErr) || gitErr.ExitCode != -1 || !errors.Is(err, cause) || err.Error() != "git -c filter.slow.clean="+tc.filter+" add .: took too long" {
 			t.Errorf("%s: err = %v, want the cause and exit code -1", name, err)
 		}
 		if took := time.Since(started); took >= 10*time.Second {

@@ -21,6 +21,7 @@ import (
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/background/supervisor"
 	"github.com/arasovic/pi-worker/internal/run"
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 	"github.com/arasovic/pi-worker/internal/worktree"
 	"golang.org/x/sys/unix"
 )
@@ -185,6 +186,28 @@ func TestStartGivesBackTheWorktreeOfARefusedStartOnly(t *testing.T) {
 				t.Errorf("admission tickets = %+v, want none", st.Tickets)
 			}
 		})
+	}
+}
+
+func TestCancelledStartGivesTheWorktreeBack(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	m := newManager(t, t.TempDir(), "")
+	m.handoff = func(context.Context, string, []string, supervisor.Request) (*snapshot.Snapshot, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	m.removeWorktree = func(ctx context.Context, cwd string, prepared worktree.Prepared) error {
+		if gitenv.CtrlCReaches(ctx, t) {
+			t.Error("a second Ctrl-C ends the clean-up")
+		}
+		return worktree.RemoveUntouched(ctx, cwd, prepared)
+	}
+	repo := newRepo(t)
+	if _, err := m.Start(ctx, StartOptions{Workspace: repo, RoleExecutable: "unused", WorktreeName: "managed"}); err != context.Canceled {
+		t.Errorf("Start = %v, want only the cancellation", err)
+	}
+	if entries, err := worktree.List(t.Context(), repo); err != nil || len(entries) != 0 {
+		t.Errorf("List = %+v, %v, want no worktree left", entries, err)
 	}
 }
 

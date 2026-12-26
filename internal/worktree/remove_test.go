@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/arasovic/pi-worker/internal/testutil/gitenv"
 )
 
 func TestRemoveRefusesWhatDiffersFromTheListing(t *testing.T) {
@@ -82,14 +84,12 @@ func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 			root := newRepo(t)
 			alpha := mustPrepare(t, root, "alpha")
 			// The caller gives up at the failing step, so only a context of
-			// its own, with a deadline, lets the restore run.
+			// its own lets the restore run.
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			repo := gitWith(func(callCtx context.Context, command string) error {
-				if strings.HasPrefix(command, "worktree add ") {
-					if _, bounded := callCtx.Deadline(); !bounded {
-						t.Error("the restore has no deadline")
-					}
+				if strings.HasPrefix(command, "worktree add ") && gitenv.CtrlCReaches(callCtx, t) {
+					t.Error("a second Ctrl-C ends the restore")
 				}
 				if slices.ContainsFunc(tc.fails, func(step string) bool { return strings.HasPrefix(command, step) }) {
 					cancel()

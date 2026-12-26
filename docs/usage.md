@@ -21,8 +21,8 @@ final JSON result without debug or raw protocol output.
   other semantic versions remain usable with an explicit warning.
 - Provider authentication is configured in Pi itself. Do not pass credentials/secrets via `pi-worker` argv.
   - Open Pi interactively and use Pi's own authentication flow.
-- Optional: git. `--worktree` needs it, and with git 2.16 or newer a run also
-  reports what it changed.
+- Optional: git. With version 2.16 or newer a run also reports what it changed.
+  `--worktree` needs version 2.17 or newer.
 
 Pi Worker supports macOS and Linux on arm64 and x64 only; those are the
 distributed runtime targets. Windows, FreeBSD, OpenBSD, NetBSD, Solaris, and
@@ -505,8 +505,8 @@ pi-worker runs cancel <id> [--json]
   `7` when the acceptance handshake ran out of time, `8` when the start
   was cancelled, and `9` for any other internal failure. The handshake
   waits at most 2 minutes for the supervisor to accept the run. A
-  `--worktree` checkout prepared for a start that was then refused is
-  removed again.
+  `--worktree` start that was refused or cancelled also removes the checkout
+  and the branch that it had made.
 - `runs status <id>` reads that run's latest durable state exactly once
   and returns. It waits for nothing, so a run in flight is answered
   immediately, and asking again reports whatever has become durable
@@ -1111,11 +1111,27 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   exiting `2` and naming the leftover. A checkout git itself refuses
   to create is refused the same way, with git's own words in the
   message. Outside a git work tree the flag is refused the same way.
-- Runs never automatically remove a leftover checkout or branch: a leftover
-  is reported by the next run that collides with its name. Removal is only
-  through the explicit safe `pi-worker worktrees remove` command below,
-  which removes only a clean checkout whose branch is merged into the
+- A run that has started never automatically removes its checkout or branch:
+  a leftover is reported by the next run that collides with its name. Removal
+  is only through the explicit safe `pi-worker worktrees remove` command
+  below, which removes only a clean checkout whose branch is merged into the
   caller’s current `HEAD`; there is no force option.
+- A start that fails or is cancelled removes what it had made. The error says
+  so when something stays. Files that it could not delete are in
+  `<name>.discarded-<number>` beside the checkouts, and a commit that a hook
+  made stays on the branch.
+- A start that is killed, or whose terminal is closed, cannot do that. Starts
+  that were cancelled with version 1.4.0 or older often left something too.
+  What stays can make both `worktrees` commands fail. If no run with this name
+  has started, remove it with git:
+
+  ```sh
+  git worktree remove --force --force .pi-worker/worktrees/<name>
+  git branch -D run/<name>
+  ```
+
+  The first command fails when git has no record of the checkout. Then delete
+  the directory yourself if it is there.
 - The checkout path and branch are printed to stderr at creation time
   (the only trace a killed run leaves) and ride the `--json` result as
   `worktree.path` and `worktree.branch`.
@@ -1540,7 +1556,8 @@ not stay on disk.
 - A Ctrl-C before the supervisor's acceptance reached the command — while
   the version probe or the checkout runs, or while the acceptance
   handshake is still in flight — cancels the start: exit `8`, no document,
-  no run left behind. A Ctrl-C that lands after a complete acceptance
+  no run left behind. Further Ctrl-Cs do not stop the removal of a
+  `--worktree` checkout. A Ctrl-C that lands after a complete acceptance
   reply reached the command is not a refused start: it cancels the
   accepted run the way `runs cancel` does, which ends `cancelled` with exit
   `8` and stays listed in `runs list`.

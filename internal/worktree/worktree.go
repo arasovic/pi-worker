@@ -66,7 +66,7 @@ func managedDir(root string) string {
 // Prepare creates the worktree <root>/.pi-worker/worktrees/<name> on branch
 // run/<name> from the HEAD of cwd, which differs from the main worktree's HEAD
 // when cwd is a linked worktree. An existing path or branch is refused before
-// anything changes. Nothing is cleaned up after a failure.
+// anything changes. When git fails or ctx ends, what was made is removed again.
 func Prepare(ctx context.Context, cwd, name string) (Prepared, error) {
 	return newRepository().prepare(ctx, cwd, name)
 }
@@ -87,10 +87,17 @@ func (r repository) prepare(ctx context.Context, cwd, name string) (Prepared, er
 	if err != nil {
 		return Prepared{}, endedOr(ctx, "resolve HEAD", &refusal{msg: fmt.Sprintf("resolve HEAD: %v", err)})
 	}
+	if err := r.claim(ctx, root, prepared); err != nil {
+		return Prepared{}, err
+	}
 	// git has the last word, and its refusal is ours too.
-	if _, err := r.git(ctx, root, "worktree", "add", "-b", prepared.Branch, prepared.Path, prepared.Head); err != nil {
+	if _, err := r.git(ctx, root, "worktree", "add", prepared.Path, prepared.Branch); err != nil {
 		step := "create worktree " + prepared.Path
-		return Prepared{}, endedOr(ctx, step, &refusal{msg: fmt.Sprintf("%s: %v", step, err)})
+		err = endedOr(ctx, step, &refusal{msg: fmt.Sprintf("%s: %v", step, err)})
+		if left := r.discard(ctx, root, prepared); left != nil {
+			err = fmt.Errorf("%w; remove the unfinished worktree: %v", err, left)
+		}
+		return Prepared{}, err
 	}
 	return prepared, nil
 }
@@ -98,15 +105,20 @@ func (r repository) prepare(ctx context.Context, cwd, name string) (Prepared, er
 // requireUnused refuses a worktree whose directory or branch exists.
 func (r repository) requireUnused(ctx context.Context, root string, wanted Prepared) error {
 	if _, err := os.Lstat(wanted.Path); err == nil {
-		return &refusal{msg: fmt.Sprintf("worktree %s already exists; collect it or choose another name", wanted.Path)}
+		return exists("worktree " + wanted.Path)
 	} else if !os.IsNotExist(err) {
 		return fmt.Errorf("create worktree %s: %v", wanted.Path, err)
 	}
 	if _, err := r.git(ctx, root, "rev-parse", "--verify", "--quiet", "refs/heads/"+wanted.Branch); err == nil {
-		return &refusal{msg: fmt.Sprintf("branch %s already exists; collect it or choose another name", wanted.Branch)}
+		return exists("branch " + wanted.Branch)
 	}
 	// The command also fails for a branch that does not exist, which is fine.
 	return endedOr(ctx, "create worktree "+wanted.Path, nil)
+}
+
+// exists refuses a name because of what an earlier run left under it.
+func exists(what string) error {
+	return &refusal{msg: what + " already exists; collect it or choose another name"}
 }
 
 // endedOr returns the error of an ended ctx, which explains a failed step
