@@ -219,7 +219,7 @@ func TestInstallForFormerAgent(t *testing.T) {
 		place := m.at(".augment")
 		if former == "copy" {
 			replaceWithReleasedSkill(t, place, "")
-			m.record(t, OutcomeFailed)
+			m.record(t, OutcomeFailed, m.load(t).Targets...)
 		} else {
 			makeDir(t, filepath.Join(m.home, ".augment"))
 			makeDir(t, filepath.Dir(place))

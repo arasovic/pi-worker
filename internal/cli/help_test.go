@@ -120,7 +120,7 @@ func TestRunResultFieldsMatchSkill(t *testing.T) {
 	}
 	helpPara := section(runHelp, "Result (--json):", "\n\n")
 	skillPara := section(string(skill), "Whatever the outcome", "\n\n")
-	for _, field := range strings.Fields("model thinkingLevel status explanation partialExplanation error warning transcript changes writes verification git leftoverProcesses dirtyBefore") {
+	for _, field := range strings.Fields("model thinkingLevel status explanation partialExplanation error warning transcript changes writes skipped verification git leftoverProcesses dirtyBefore") {
 		if !regexp.MustCompile(`\b` + field + `\b`).MatchString(helpPara) {
 			t.Errorf("runHelp Result (--json): paragraph lacks field %q", field)
 		}

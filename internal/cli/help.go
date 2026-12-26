@@ -96,11 +96,13 @@ runs list or that id finds it, and runs wait <id> follows it.
 
 Result (--json): read root outcome first. Report each worker's model,
 thinkingLevel, status, explanation (or partialExplanation when there is
-none), error, warning and transcript (its path only), and root changes,
-writes, verification, git, leftoverProcesses and worktree (its path and
-branch, present only with --worktree). A failed run's changes still lists
-what was written; nothing is rolled back. In changes, dirtyBefore marks a
-path that was already dirty before the run: its counts include that
+none), error, warning and transcript (its path only), and the root fields
+changes, writes, verification, git, leftoverProcesses and worktree (its
+path and branch, present only with --worktree). A failed run's changes
+still lists what was written; nothing is rolled back. A completed run can
+still carry changes.omitted (the changes could not be measured) and
+writes.skipped (--writes was not checked): say so. In changes, dirtyBefore
+marks a path that was already dirty before the run: its counts include that
 earlier work, and an untracked file the run only edited is still listed
 with status added. A dirtyBefore entry with zero counts can mean the run
 put the path back to its committed content, so that earlier work is gone:

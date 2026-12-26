@@ -24,7 +24,7 @@ func TestResultDocument(t *testing.T) {
 		{"plain entry", FileChange{Path: "a", Status: statusModified}, `{"path":"a","status":"modified","added":0,"deleted":0}`},
 		{"clean check", &WriteCheck{}, `{"undeclaredCount":0}`},
 		{"strays", &WriteCheck{Undeclared: []string{"a"}, UndeclaredCount: 2, Truncated: true}, `{"undeclared":["a"],"undeclaredCount":2,"truncated":true}`},
-		{"skipped check", SkippedManifestUnavailable(), `{"skipped":"change manifest unavailable","undeclaredCount":0}`},
+		{"skipped check", SkippedManifestUnavailable(), `{"skipped":"change manifest unavailable"}`},
 		{"git change", StateChange{
 			Before: State{Head: "a", Branch: "main", StashEntries: []string{"hidden"}},
 			After:  State{Dirty: true, Stashes: 1},

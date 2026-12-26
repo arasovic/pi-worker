@@ -8,8 +8,8 @@ description: Use when delegating bounded coding work to Pi workers, such as on c
 Delegate bounded execution only. Keep product, architecture, scope, and
 integration decisions in the parent. Never ask a worker to delegate.
 
-`pi-worker <command> --help` carries each command's flags, result fields, and
-exit codes; read `pi-worker run --help` first.
+`pi-worker <command> --help` carries flags, result fields, and exit codes;
+read `pi-worker run --help` first.
 
 ## Boundaries
 
@@ -19,7 +19,7 @@ exit codes; read `pi-worker run --help` first.
 - Use trusted workspaces. pi-worker does not restrict git: state in each
   task file which git operations are allowed.
 - Parallel writes must be disjoint. Runs sharing a workspace are not locked:
-  serialize them or give each its own worktree.
+  serialize them or give each a worktree.
 - Parent-started side jobs must self-terminate.
 - Do not repeat prompts, credentials, raw debug output, or transcript contents
   in reports; a `transcript` is the whole session, secrets included.
@@ -61,12 +61,11 @@ Read root `outcome`. `completed` (exit 0) is the only success;
 `run --help` gives each outcome's next move.
 Whatever the outcome, read and report each worker's `model`,
 `thinkingLevel`, `status`, `explanation` (else `partialExplanation`),
-`error`, `warning`, `transcript`, plus `changes`
-(`dirtyBefore`: dirty pre-run), `writes`, `verification`, `git`,
-`leftoverProcesses`, and `worktree`. A failed run's `changes` lists its
-writes; nothing is rolled back.
+`error`, `warning`, `transcript`, plus root fields `changes`
+(`dirtyBefore`: dirty pre-run), `writes` (`skipped`: say so),
+`verification`, `git`, `leftoverProcesses`, and `worktree`. A failed
+run's `changes` lists its writes; nothing is rolled back.
 No answer? See the worker's `error`, else stderr or `runs` JSON `error`.
 
-`completed` does not prove the deliverable: read it yourself or use
-`--verify`. Merge or remove a `--worktree` checkout
-(`pi-worker worktrees`).
+`completed` does not prove the deliverable: read it or use `--verify`.
+Merge or remove a `--worktree` checkout (`pi-worker worktrees`).

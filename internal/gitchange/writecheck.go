@@ -1,6 +1,7 @@
 package gitchange
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,9 +14,22 @@ type WriteCheck struct {
 	// something only when it is empty.
 	Skipped    string   `json:"skipped,omitempty"`
 	Undeclared []string `json:"undeclared,omitempty"` // at most maxChangeFiles
-	// UndeclaredCount is never omitted, so a clean check reads as zero.
+	// UndeclaredCount is there in every check that ran, so a clean one reads as
+	// zero.
 	UndeclaredCount int  `json:"undeclaredCount"`
 	Truncated       bool `json:"truncated,omitempty"`
+}
+
+// MarshalJSON leaves the count out of a check that was skipped, because its
+// zero reads like a clean check.
+func (c WriteCheck) MarshalJSON() ([]byte, error) {
+	if c.Skipped != "" {
+		return json.Marshal(struct {
+			Skipped string `json:"skipped"`
+		}{c.Skipped})
+	}
+	type verdict WriteCheck
+	return json.Marshal(verdict(c))
 }
 
 const reasonManifestUnavailable = "change manifest unavailable"
