@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,8 +141,12 @@ func TestWorktreesRemoveDeclined(t *testing.T) {
 }
 
 func TestWorktreesRemoveRefusals(t *testing.T) {
-	dirty, unmerged := probeWorktree, probeWorktree
-	dirty.Dirty, unmerged.Merged = true, false
+	dirty, unmerged, current, inUse := probeWorktree, probeWorktree, probeWorktree, probeWorktree
+	dirty.Dirty, unmerged.Merged, current.Path, inUse.Path = true, false, t.TempDir(), t.TempDir()
+	t.Chdir(current.Path)
+	records := t.TempDir()
+	writeRecordOf(t, records, inUse.Path, newer, os.Getpid(), "")
+	writeRecordOf(t, records, inUse.Path, older, deadPID, "completed")
 	for _, test := range []struct {
 		name   string
 		entry  worktree.Entry
@@ -151,10 +156,13 @@ func TestWorktreesRemoveRefusals(t *testing.T) {
 		{"probe", dirty, `pi-worker: refuse to remove worktree "probe": checkout is dirty`},
 		{"probe", unmerged, `pi-worker: refuse to remove worktree "probe": branch "run/probe" is not merged`},
 		{"probe", unfinishedWorktree, `pi-worker: refuse to remove worktree "probe": git says "locked"`},
+		{"probe", current, `pi-worker: refuse to remove worktree "probe": the current directory is in it`},
+		{"probe", inUse, `pi-worker: refuse to remove worktree "probe": run ` + newer + " is still running in it"},
 	} {
 		// On a terminal, so that a refusal that came late would ask first.
 		cli := newTestCLI()
 		cli.useTerminal(true)
+		cli.useRecordsDir(t, records)
 		cli.useWorktrees(nil, test.entry)
 		code, stdout, stderr := cli.run(t, []string{"worktrees", "remove", test.name}, "y\n")
 		if code != 2 || stdout != "" || stderr != test.stderr+"\n" {

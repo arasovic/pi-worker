@@ -10,6 +10,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/arasovic/pi-worker/internal/runlog"
 	"github.com/arasovic/pi-worker/internal/worktree"
 )
 
@@ -154,9 +155,8 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 		return exitUsage
 	}
 	selected := entries[i]
-	if err := worktree.ValidateRemove(selected); err != nil {
-		fmt.Fprintf(a.stderr, "pi-worker: %v\n", err)
-		return exitUsage
+	if code := a.checkRemoval(dir, selected); code != exitOK {
+		return code
 	}
 
 	if !opts.yes {
@@ -182,6 +182,26 @@ func (a *app) removeWorktree(ctx context.Context, opts worktreesOptions) int {
 		}{worktreesSchemaVersion, removedWorktree{selected.Name, selected.Path, selected.Branch}})
 	}
 	fmt.Fprintf(a.stdout, "removed worktree %q on branch %q\n", selected.Name, selected.Branch)
+	return exitOK
+}
+
+// checkRemoval returns a non-zero exit code, the reason reported, when entry
+// must stay. The worktree of a run that has just begun looks like a finished
+// one, clean and merged, so the run records have to tell.
+func (a *app) checkRemoval(dir string, entry worktree.Entry) int {
+	runs, code := a.listedRuns()
+	if code != exitOK {
+		return code
+	}
+	for _, run := range runs {
+		if run.Outcome == runlog.OutcomeRunning && entry.Holds(run.Workspace) {
+			entry.Problem = fmt.Sprintf("run %s is still running in it", run.RunID)
+		}
+	}
+	if err := worktree.ValidateRemove(dir, entry); err != nil {
+		fmt.Fprintf(a.stderr, "pi-worker: %v\n", err)
+		return exitUsage
+	}
 	return exitOK
 }
 

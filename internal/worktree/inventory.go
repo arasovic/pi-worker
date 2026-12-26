@@ -22,6 +22,24 @@ type Entry struct {
 	Problem string
 }
 
+// Holds reports whether path, which is absolute, is in the checkout.
+func (e Entry) Holds(path string) bool {
+	checkout := statIfExists(e.Path)
+	// The parent of a symlink is not the parent of the directory it leads to.
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	for !sameDir(path, checkout) {
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
+	return true
+}
+
 // List returns the managed worktrees sorted by name. Merged is judged against
 // the HEAD of cwd. Each worktree is judged by itself, so a broken one does not
 // get in the way of the others. Nothing is changed.

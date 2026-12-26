@@ -8,13 +8,14 @@ import (
 )
 
 // Remove removes the checkout and branch expected describes, only if they are
-// clean, merged and unchanged since the caller listed them. It never forces.
+// clean, merged and unchanged since the caller listed them, and cwd is outside
+// of the checkout. It never forces.
 func Remove(ctx context.Context, cwd string, expected Entry) error {
 	return newRepository().remove(ctx, cwd, expected)
 }
 
 func (r repository) remove(ctx context.Context, cwd string, expected Entry) error {
-	if err := ValidateRemove(expected); err != nil {
+	if err := ValidateRemove(cwd, expected); err != nil {
 		return err
 	}
 	fresh, err := r.find(ctx, cwd, expected.Name)
@@ -27,13 +28,18 @@ func (r repository) remove(ctx context.Context, cwd string, expected Entry) erro
 	return r.removeCheckout(ctx, cwd, fresh, "branch", "-d", fresh.Branch)
 }
 
-// ValidateRemove checks what must hold before anything is removed.
-func ValidateRemove(wt Entry) error {
+// ValidateRemove checks what must hold before a command that runs in cwd removes
+// anything.
+func ValidateRemove(cwd string, wt Entry) error {
 	if !ValidName(wt.Name) {
 		return fmt.Errorf("invalid worktree name %q", wt.Name)
 	}
 	if wt.Problem != "" {
 		return fmt.Errorf("refuse to remove worktree %q: %s", wt.Name, wt.Problem)
+	}
+	// In there the branch is the caller's own HEAD, so Merged says nothing.
+	if wt.Holds(cwd) {
+		return fmt.Errorf("refuse to remove worktree %q: the current directory is in it", wt.Name)
 	}
 	if wt.Dirty {
 		return fmt.Errorf("refuse to remove worktree %q: checkout is dirty", wt.Name)

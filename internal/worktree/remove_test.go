@@ -57,6 +57,29 @@ func TestRemoveRefusesWhatDiffersFromTheListing(t *testing.T) {
 	}
 }
 
+// Seen from inside, every branch is merged, because it is the HEAD itself. The
+// removal would also take away the directory that the command runs in.
+func TestRemoveRefusesTheCheckoutThatTheCallerIsIn(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha, beside := mustPrepare(t, root, "alpha"), mustPrepare(t, root, "alpha-2")
+	sub, link := filepath.Join(alpha.Path, "sub"), root+"-link"
+	if err := errors.Join(os.Mkdir(sub, 0o755), os.Symlink(sub, link)); err != nil {
+		t.Fatal(err)
+	}
+	const want = `refuse to remove worktree "alpha": the current directory is in it`
+	for _, dir := range []string{alpha.Path, sub, link} {
+		if err := Remove(t.Context(), dir, entryOf(alpha, false, true)); err == nil || err.Error() != want {
+			t.Errorf("Remove from %s = %v, want %q", dir, err, want)
+		}
+		requirePair(t, root, alpha)
+	}
+	if err := Remove(t.Context(), beside.Path, entryOf(alpha, false, true)); err != nil {
+		t.Errorf("Remove from another worktree: %v", err)
+	}
+	requireGone(t, root, alpha)
+}
+
 func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
