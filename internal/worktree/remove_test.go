@@ -195,16 +195,17 @@ func TestRemoveReportsWhatCannotBeDeleted(t *testing.T) {
 		}
 		return out, err
 	}}
-	for checkout, want := range map[Prepared]string{
-		alpha: `worktree "alpha" is removed, but not all of its files: unlinkat ` + filepath.Join(alpha.Path, "read-only", "stays"),
-		beta:  ".git/worktrees/beta': Permission denied",
-	} {
-		if err := repo.remove(t.Context(), root, entryOf(checkout, false, true)); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Remove = %v, want %q", err, want)
-		}
+	err := repo.remove(t.Context(), root, entryOf(alpha, false, true))
+	want := `worktree "alpha" is removed, but not all of its files: unlinkat ` + filepath.Join(alpha.Path, "read-only", "stays")
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Remove = %v, want %q", err, want)
 	}
 	if _, branch := pairLeft(root, alpha); branch {
 		t.Error("the branch of a removed worktree is left")
+	}
+	err = Remove(t.Context(), root, entryOf(beta, false, true))
+	if want := ".git/worktrees/beta': Permission denied"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Remove = %v, want %q", err, want)
 	}
 }
 
