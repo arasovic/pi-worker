@@ -162,9 +162,9 @@ func setupSupervisedBinary(t *testing.T, s *script.Script) (string, *background.
 	return bin, manager
 }
 
-// TestRunKilledWaiterLeavesTheRunGoing kills the whole process group of the
-// waiting `run`, as closing its terminal would.
-func TestRunKilledWaiterLeavesTheRunGoing(t *testing.T) {
+// TestRunGoesOnWithoutItsTerminal sends the waiting `run` what it gets when its
+// terminal is closed.
+func TestRunGoesOnWithoutItsTerminal(t *testing.T) {
 	bin, manager := setupSupervisedBinary(t, heldScript("done", 2*time.Second))
 	var stderr lockedBuffer
 	cmd := exec.Command(bin, "run", "--model", "acme/m-1", "--task", "go")
@@ -177,8 +177,8 @@ func TestRunKilledWaiterLeavesTheRunGoing(t *testing.T) {
 
 	waitForPrompt(t)
 	runID := runIDFromRunLine(t, stderr.String())
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
-		t.Fatalf("kill the waiting command's group: %v", err)
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP); err != nil {
+		t.Fatalf("hang up the waiting command: %v", err)
 	}
 	_ = cmd.Wait()
 

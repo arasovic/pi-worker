@@ -3,14 +3,15 @@
 package cli
 
 import (
+	"os/signal"
 	"syscall"
 	"testing"
 	"time"
 )
 
-// TestInterruptContextCancelsOnShutdownSignals requires SIGTERM, which
-// harness timeouts send first, to cancel like Ctrl-C. A regression kills the
-// test binary, which receives both signals here.
+// TestInterruptContextCancelsOnShutdownSignals requires SIGTERM, which harness
+// timeouts send first, and SIGHUP, which a closed terminal sends, to cancel like
+// Ctrl-C. A regression kills the test binary, which receives the signals here.
 func TestInterruptContextCancelsOnShutdownSignals(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -18,8 +19,12 @@ func TestInterruptContextCancelsOnShutdownSignals(t *testing.T) {
 	}{
 		{name: "SIGINT", signal: syscall.SIGINT},
 		{name: "SIGTERM", signal: syscall.SIGTERM},
+		{name: "SIGHUP", signal: syscall.SIGHUP},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if signal.Ignored(tc.signal) {
+				t.Skip("these tests were started with the signal ignored")
+			}
 			ctx, stop := interruptContext()
 			defer stop()
 

@@ -1146,8 +1146,8 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   so when something stays. Files that it could not delete are in
   `<name>.discarded-<number>` beside the checkouts, and a commit that a hook
   made stays on the branch.
-- A start that is killed, or whose terminal is closed, cannot do that. Starts
-  that were cancelled with version 1.4.0 or older often left something too.
+- A start that is killed cannot do that. With version 1.4.0 or older, a start
+  that was cancelled or whose terminal was closed often left something too.
   A new run with this name is then refused, and `worktrees list` names an
   unfinished checkout on stderr. If no run with this name has started, remove
   it with git:
@@ -1588,6 +1588,9 @@ not stay on disk.
   reply reached the command is not a refused start: it cancels the
   accepted run the way `runs cancel` does, which ends `cancelled` with exit
   `8` and stays listed in `runs list`.
+- Closing the terminal before the supervisor's acceptance cancels the start,
+  as a Ctrl-C does. After it, only the waiting command ends and the run goes
+  on. A command started with `nohup` does not notice a closed terminal.
 - Inside the run, a cancellation stops the workers and the `--verify` check.
   The change measurement goes on, and a run cancelled during it also ends
   `cancelled` and skips the check. A `--timeout` stops only the worker or the

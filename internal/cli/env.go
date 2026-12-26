@@ -91,11 +91,16 @@ func survivingProcesses(recordsDir string) ([]runlog.RunSurvivors, error) {
 	return runlog.NewReader(recordsDir).Survivors()
 }
 
-// interruptContext ends on SIGINT, the interactive Ctrl-C, and on SIGTERM,
-// which supervisors and harness timeouts send first. Without the second, a
-// run's children and session directories would be left behind.
+// interruptContext ends on SIGINT, the interactive Ctrl-C, on SIGTERM, which
+// supervisors and harness timeouts send first, and on SIGHUP, which a closed
+// terminal sends. Without the others, what a command has begun would be left
+// behind. nohup starts a program with SIGHUP ignored, and it stays ignored.
 func interruptContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(context.Background(), signals...)
 }
 
 // probePiVersion never exposes the child's output or stderr in its error.
