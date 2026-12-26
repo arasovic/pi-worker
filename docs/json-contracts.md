@@ -275,8 +275,9 @@ recovery. `worktrees remove --json` emits no success document on either failure
 path.
 
 Refusals (worktree not found, broken or unfinished, in use, checkout dirty,
-branch not merged, or missing `--yes`) and inventory or removal failures emit no
-success document: refusals exit `2`, resolution or mutation failures exit `9`.
+branch not merged, work in a submodule that is nowhere else, or missing `--yes`)
+and inventory or removal failures emit no success document: refusals exit `2`,
+resolution or mutation failures exit `9`.
 
 ## `run --background --json`, `runs status --json`, `runs wait --json`, `runs cancel --json`
 

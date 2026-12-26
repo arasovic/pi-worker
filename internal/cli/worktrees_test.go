@@ -141,8 +141,11 @@ func TestWorktreesRemoveDeclined(t *testing.T) {
 }
 
 func TestWorktreesRemoveRefusals(t *testing.T) {
-	dirty, unmerged, current, inUse := probeWorktree, probeWorktree, probeWorktree, probeWorktree
+	dirty, unmerged, current, inUse, atRisk := probeWorktree, probeWorktree, probeWorktree, probeWorktree, probeWorktree
 	dirty.Dirty, unmerged.Merged, current.Path, inUse.Path = true, false, t.TempDir(), t.TempDir()
+	atRisk.Path = newGitWorkspace(t)
+	gitRun(t, atRisk.Path, "-c", "protocol.file.allow=always", "submodule", "add", "-q", newGitWorkspace(t), "lib")
+	gitRun(t, filepath.Join(atRisk.Path, "lib"), "rm", "-q", "file.txt")
 	t.Chdir(current.Path)
 	records := t.TempDir()
 	writeRecordOf(t, records, inUse.Path, newer, os.Getpid(), "")
@@ -157,6 +160,7 @@ func TestWorktreesRemoveRefusals(t *testing.T) {
 		{"probe", unmerged, `pi-worker: refuse to remove worktree "probe": branch "run/probe" is not merged`},
 		{"probe", unfinishedWorktree, `pi-worker: refuse to remove worktree "probe": git says "locked"`},
 		{"probe", current, `pi-worker: refuse to remove worktree "probe": the current directory is in it`},
+		{"probe", atRisk, `pi-worker: refuse to remove worktree "probe": submodule "lib" has changes or commits that are nowhere else`},
 		{"probe", inUse, `pi-worker: refuse to remove worktree "probe": run ` + newer + " is still running in it"},
 	} {
 		// On a terminal, so that a refusal that came late would ask first.
