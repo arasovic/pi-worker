@@ -147,7 +147,7 @@ func TestSettingsCannotHideAChange(t *testing.T) {
 	report := measure(t, dir, nil, func() {
 		chmod(t, dir, "script.sh", 0o755)
 		// git compares the change time in whole seconds.
-		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		time.Sleep(time.Second)
 		rewrite(t, dir, "file.txt", "two\n")
 		remove(t, dir, "link")
 		write(t, dir, "link", "file.txt")
