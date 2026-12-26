@@ -52,25 +52,20 @@ func (r repository) list(ctx context.Context, cwd string) ([]Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve repository root: %w", err)
 	}
-	head, err := r.git(ctx, cwd, "rev-parse", "HEAD")
-	if err != nil {
-		return nil, fmt.Errorf("resolve caller HEAD: %w", err)
-	}
 	found, err := r.checkouts(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	merged, err := r.git(ctx, root, "for-each-ref", "--merged="+head, "--format=%(refname:lstrip=2)", "refs/heads/"+branchPrefix)
+	merged, err := r.mergedBranches(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
-	mergedBranches := strings.Fields(merged)
 
 	entries := make([]Entry, 0, len(found))
 	for _, c := range found {
 		entry := Entry{Name: c.name, Path: c.path, Branch: BranchFor(c.name), Problem: c.problem()}
 		if entry.Problem == "" {
-			entry.Merged = slices.Contains(mergedBranches, entry.Branch)
+			entry.Merged = slices.Contains(merged, entry.Branch)
 			if entry.Dirty, err = r.checkoutHasChanges(ctx, c.path); err != nil {
 				entry.Problem = err.Error()
 			}
@@ -82,6 +77,16 @@ func (r repository) list(ctx context.Context, cwd string) ([]Entry, error) {
 	}
 	slices.SortFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
 	return entries, nil
+}
+
+// mergedBranches returns the run branches that are merged into the HEAD of dir.
+func (r repository) mergedBranches(ctx context.Context, dir string) ([]string, error) {
+	head, err := r.git(ctx, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, fmt.Errorf("resolve caller HEAD: %w", err)
+	}
+	merged, err := r.git(ctx, dir, "for-each-ref", "--merged="+head, "--format=%(refname:lstrip=2)", "refs/heads/"+branchPrefix)
+	return strings.Fields(merged), err
 }
 
 // listedCheckout is a managed checkout as git lists it.

@@ -42,10 +42,13 @@ func (r repository) removeUntouched(ctx context.Context, cwd string, expected Pr
 	if err := r.requireHead(ctx, "branch", expected, root, "rev-parse", "--verify", "--quiet", ref); err != nil {
 		return err
 	}
-	// update-ref compares and deletes in one step, so a branch another process
-	// moves in the meantime survives.
 	checkout := Entry{Name: expected.Name, Path: expected.Path, Branch: expected.Branch}
-	return r.removeCheckout(ctx, root, checkout, "update-ref", "-d", ref, expected.Head)
+	return r.removeCheckout(ctx, root, checkout, func() error {
+		// update-ref compares and deletes in one step, so a branch another process
+		// moves in the meantime survives.
+		_, err := r.git(ctx, root, "update-ref", "-d", ref, expected.Head)
+		return err
+	})
 }
 
 // checkPrepared requires expected to be what Prepare would have made in root.

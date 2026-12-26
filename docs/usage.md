@@ -690,7 +690,9 @@ pi-worker worktrees remove <name> [--yes] [--json]
   caller is asked to retry.
 
 - On success the checkout is removed with `git worktree remove` without
-  force, then its exact merged branch with `git branch -d` without force.
+  force, then its exact branch. The branch is deleted only if it is still
+  merged into the caller’s current `HEAD`, also when it has commits that its
+  upstream lacks.
   Human mode prints `removed worktree "<name>" on branch "<branch>"`
   to stdout. `--json` (which requires `--yes`) emits one
   `schemaVersion: 1` document with `removed: { name, path, branch }`. See
@@ -700,9 +702,10 @@ pi-worker worktrees remove <name> [--yes] [--json]
 
 - If branch deletion fails after checkout removal, the command makes one
   bounded non-force attempt to restore that exact checkout from the
-  still-existing branch and still exits `9` without success output. If
-  restoration also fails, the error reports both failures; the branch is
-  never force-deleted and remains available for manual recovery.
+  still-existing branch and still exits `9` without success output. Files that
+  git ignored in the old checkout do not come back. If restoration also fails,
+  the error reports both failures and the branch remains available for manual
+  recovery.
   `worktrees remove --json` emits no success document on either failure
   path.
 

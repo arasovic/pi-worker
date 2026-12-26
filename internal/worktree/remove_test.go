@@ -80,10 +80,25 @@ func TestRemoveRefusesTheCheckoutThatTheCallerIsIn(t *testing.T) {
 	requireGone(t, root, alpha)
 }
 
+func TestRemoveDeletesAMergedBranchWhoseUpstreamIsBehind(t *testing.T) {
+	t.Parallel()
+	root := newRepo(t)
+	alpha := mustPrepare(t, root, "alpha")
+	gitRun(t, root, "branch", "behind")
+	gitRun(t, root, "branch", "--set-upstream-to=behind", alpha.Branch)
+	gitRun(t, alpha.Path, "commit", "-q", "--allow-empty", "-m", "ahead")
+	gitRun(t, root, "merge", "-q", alpha.Branch)
+	if err := Remove(t.Context(), root, entryOf(alpha, false, true)); err != nil {
+		t.Errorf("Remove: %v", err)
+	}
+	requireGone(t, root, alpha)
+}
+
 func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		fails        []string
+		commits      string // the step right before which the branch gets a commit
 		want         string // %[1]q is the checkout path
 		checkoutLeft bool
 	}{
@@ -92,13 +107,18 @@ func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 			want:         `remove worktree %[1]q: injected`,
 			checkoutLeft: true,
 		},
+		"branch got a commit": {
+			commits:      "worktree remove",
+			want:         `delete branch "run/alpha": it is not merged any more; checkout %[1]q restored from branch "run/alpha"`,
+			checkoutLeft: true,
+		},
 		"branch cannot be deleted": {
-			fails:        []string{"branch -d"},
+			fails:        []string{"branch -D"},
 			want:         `delete branch "run/alpha": injected; checkout %[1]q restored from branch "run/alpha"`,
 			checkoutLeft: true,
 		},
 		"restore fails too": {
-			fails: []string{"branch -d", "worktree add"},
+			fails: []string{"branch -D", "worktree add"},
 			want:  `delete branch "run/alpha": injected; restore checkout %[1]q from branch "run/alpha" failed: injected`,
 		},
 	} {
@@ -113,6 +133,9 @@ func TestFailedRemoveKeepsOrRestoresTheCheckout(t *testing.T) {
 			repo := gitWith(func(callCtx context.Context, command string) error {
 				if strings.HasPrefix(command, "worktree add ") && gitenv.CtrlCReaches(callCtx, t) {
 					t.Error("a second Ctrl-C ends the restore")
+				}
+				if tc.commits != "" && strings.HasPrefix(command, tc.commits) {
+					gitRun(t, alpha.Path, "commit", "-q", "--allow-empty", "-m", "late")
 				}
 				if slices.ContainsFunc(tc.fails, func(step string) bool { return strings.HasPrefix(command, step) }) {
 					cancel()
