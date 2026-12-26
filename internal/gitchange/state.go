@@ -2,6 +2,7 @@ package gitchange
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/arasovic/pi-worker/internal/gitexec"
@@ -32,13 +33,21 @@ type StateChange struct {
 	Stash  *StashChange `json:"stash,omitempty"`
 }
 
-// Inspect returns the git state of dir. It returns nil and no error when no work
-// tree can be confirmed, for example outside one, without git or after a failed
-// check. An unborn branch leaves Head empty.
+// NoWorkTreeError is the error of Inspect when no work tree can be confirmed, for
+// example outside one, without git or when git refuses the repository.
+type NoWorkTreeError struct{ Cause error }
+
+func (e *NoWorkTreeError) Error() string { return e.Cause.Error() }
+
+// Inspect returns the git state of dir, or a *NoWorkTreeError. An unborn branch
+// leaves Head empty.
 func Inspect(ctx context.Context, dir string) (*State, error) {
 	inside, err := gitexec.Run(ctx, dir, "rev-parse", "--is-inside-work-tree")
-	if err != nil || strings.TrimSpace(inside) != "true" {
-		return nil, nil
+	if err != nil {
+		return nil, &NoWorkTreeError{Cause: err}
+	}
+	if strings.TrimSpace(inside) != "true" {
+		return nil, &NoWorkTreeError{Cause: errors.New("the directory is in .git or in a bare repository")}
 	}
 	state := &State{}
 	if head, err := gitexec.Run(ctx, dir, "rev-parse", "HEAD"); err == nil {

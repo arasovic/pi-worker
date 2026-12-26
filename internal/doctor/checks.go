@@ -6,6 +6,7 @@ import (
 	"io/fs"
 
 	"github.com/arasovic/pi-worker/internal/config"
+	"github.com/arasovic/pi-worker/internal/gitchange"
 	"github.com/arasovic/pi-worker/internal/pi"
 	"github.com/arasovic/pi-worker/internal/piversion"
 )
@@ -129,18 +130,19 @@ func (in *inspection) checkWorkspace(ctx context.Context) error {
 		in.add("workspace", CheckWarning, "Workspace could not be determined; git state was not checked")
 		return nil
 	}
-	state, err := in.deps.InspectGit(ctx, in.workspace)
+	_, err := in.deps.InspectGit(ctx, in.workspace)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return contextFailure(ctxErr)
 	}
+	var noWorkTree *gitchange.NoWorkTreeError
 	switch {
+	case errors.As(err, &noWorkTree):
+		in.add("workspace", CheckWarning, "Workspace is not inside a confirmed git work tree (`git status` says why); a run there would omit its change manifest and skip its declared-writes check")
 	case err != nil:
 		// The guard passed and a later git command failed.
 		in.add("workspace", CheckWarning, "Workspace is inside a confirmed git work tree, but its git state could not be fully measured; a run there would omit its change manifest and skip its declared-writes check")
-	case state != nil:
-		in.add("workspace", CheckOK, "Workspace is inside a confirmed git work tree")
 	default:
-		in.add("workspace", CheckWarning, "Workspace is not inside a confirmed git work tree; a run there would omit its change manifest and skip its declared-writes check")
+		in.add("workspace", CheckOK, "Workspace is inside a confirmed git work tree")
 	}
 	return nil
 }

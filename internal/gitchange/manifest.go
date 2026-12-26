@@ -13,8 +13,8 @@ import (
 // the run started from. Paths that were already dirty and did not move are
 // left out. JSON field names and order are part of the result document.
 type Changes struct {
-	// Omitted says why nothing was measured, and Cause what went wrong when the
-	// measurement failed. The other fields mean something only without them.
+	// Omitted says why nothing was measured, and Cause what went wrong, if
+	// something did. The other fields mean something only without them.
 	Omitted    string       `json:"omitted,omitempty"`
 	Cause      string       `json:"cause,omitempty"`
 	Files      []FileChange `json:"files,omitempty"` // at most maxChangeFiles
@@ -47,8 +47,8 @@ const (
 )
 
 // The reasons a manifest is omitted. "work tree not confirmed" covers a
-// directory outside a repository, a missing git and a failed check, which
-// cannot be told apart.
+// directory outside a repository, a missing git and a failed check. Only the
+// cause tells them apart.
 const (
 	reasonUnbornHead          = "unborn head"
 	reasonContextDone         = "context already done"

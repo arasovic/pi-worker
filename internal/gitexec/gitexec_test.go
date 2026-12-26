@@ -37,8 +37,8 @@ func TestRunFailure(t *testing.T) {
 
 func TestErrorKeepsTheEndOfALongStderr(t *testing.T) {
 	const reason = "fatal: unable to read tree"
-	err := &Error{Args: []string{"diff"}, Stderr: strings.Repeat("warning: a line per file\n", 1000) + reason + "\n", Err: errors.New("exit status 128")}
-	if got := err.Error(); !strings.HasSuffix(got, "; "+reason) || len(got) > maxSaid+100 {
+	err := &Error{Args: []string{"diff"}, Stderr: strings.Repeat("warning: a line per file\n", 1000) + "\n\t" + reason + "\n", Err: errors.New("exit status 128")}
+	if got := err.Error(); !strings.HasSuffix(got, " file; "+reason) || len(got) > maxSaid+100 {
 		t.Errorf("Error() has %d bytes and ends with %q, want at most %d and %q", len(got), got[len(got)-40:], maxSaid+100, reason)
 	}
 }

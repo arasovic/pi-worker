@@ -664,8 +664,8 @@ carries either a reason it could not be measured or the measurement:
   `unborn head`, `context already done`, `measurement failed`, or
   `work tree not confirmed`. `files` and `truncated` are absent then, and
   `totalFiles` is a `0` that means nothing
-- `cause`: present only with `omitted: "measurement failed"`. It names what
-  stopped the measurement, for example
+- `cause`: present only with `measurement failed` and
+  `work tree not confirmed`. It names what stopped the measurement, for example
   `"local.yml" is marked skip-worktree, so git may hide changes`,
   `".gitignore" changed during the run, so git may hide changes`,
   `nested repository "app" cannot be measured`, or a git command with its
@@ -719,10 +719,9 @@ Each entry in `files` carries:
   be examined; the field asserts something only when present
 
 `work tree not confirmed` is the reason the inspector could not confirm a
-work tree: the directory is not a git work tree, git is missing entirely,
-or the guard failed for a transient reason. The code cannot tell the three
-apart, so the reason names only what is known and claims none of them — it
-does not say which cause it is, because the code does not know. It is
+work tree: the directory is not in one, git is missing entirely, git refuses
+the repository, or the check ran out of time. `cause` says which one it was,
+mostly in the words of git. The reason is
 distinct from `measurement failed`, which covers the other failure
 positions: a guard that passed and a later command that failed, a
 repository that is no longer in its place when the run ends, for example

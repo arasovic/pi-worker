@@ -141,7 +141,7 @@ func TestPrepareRefusesAndCreatesNothing(t *testing.T) {
 	for name, tc := range map[string]struct{ cwd, name, want string }{
 		"existing path":        {root, "taken-path", "worktree " + taken + " already exists; collect it or choose another name"},
 		"existing branch":      {root, "taken-branch", "branch run/taken-branch already exists; collect it or choose another name"},
-		"outside a repository": {t.TempDir(), "new", "--worktree requires the current directory to be inside a git work tree"},
+		"outside a repository": {t.TempDir(), "new", "--worktree requires the current directory to be inside a git work tree: git rev-parse --git-dir: exit status 128: fatal: not a git repository"},
 		"no commit yet":        {unborn, "new", "resolve HEAD: git rev-parse HEAD: "},
 		"git refuses to add":   {root, "blocked", "create worktree " + filepath.Join(managedDir(root), "blocked") + ": blocked by git"},
 		"moved, same branch":   {root, "moved-branch", "create worktree "},

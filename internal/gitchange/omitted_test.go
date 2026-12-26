@@ -25,8 +25,10 @@ func TestOmissionReasons(t *testing.T) {
 		reason string
 		cause  string
 	}{
-		{name: "outside a work tree", reason: reasonWorkTreeUnconfirmed,
+		{name: "outside a work tree", reason: reasonWorkTreeUnconfirmed, cause: "fatal: not a git repository",
 			before: func(t *testing.T, dir string) { remove(t, dir, ".git") }},
+		{name: "bare repository", reason: reasonWorkTreeUnconfirmed, cause: "in a bare repository",
+			before: func(t *testing.T, dir string) { git(t, dir, "config", "core.bare", "true") }},
 		{name: "context already done", ctx: ended, reason: reasonContextDone},
 		{name: "workspace removed by the run", reason: reasonMeasurementFail, cause: ": no such file or directory",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".") }},

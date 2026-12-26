@@ -8,6 +8,7 @@ package gitchange
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ type Baseline struct {
 	limit time.Duration // for each pass, see limited
 	tasks []taskClaim   // in task order, nil when the run declared no writes
 
-	before      *State // nil when no work tree was confirmed
+	before      *State // nil when Inspect failed
 	err         error  // why the capture could not finish
 	startedDone bool   // the run's context was already done at capture
 
@@ -69,7 +70,7 @@ func capture(ctx context.Context, dir string, claims [][]string, limit time.Dura
 	b.before, b.err = Inspect(limited, dir)
 	// Read now. Later, a context that died during the run looks the same.
 	b.startedDone = ctx.Err() != nil
-	if b.err == nil && b.before != nil {
+	if b.err == nil {
 		b.err = b.captureFiles(limited, dir, claims)
 	}
 	return b
@@ -114,7 +115,7 @@ func (b *Baseline) captureFiles(ctx context.Context, dir string, claims [][]stri
 // all declared their paths, a file that moves after its task finished was
 // written by a task that did not declare it.
 func (b *Baseline) watching() bool {
-	return len(b.tasks) > 1 && b.err == nil && b.before != nil && b.before.Head != ""
+	return len(b.tasks) > 1 && b.err == nil && b.before.Head != ""
 }
 
 // Settle records what task left behind. Call it before the task gives up its
@@ -210,7 +211,7 @@ func (b *Baseline) stateChange() *StateChange {
 		return nil
 	}
 	after, err := Inspect(ctx, b.root)
-	if err != nil || after == nil {
+	if err != nil {
 		return nil
 	}
 	return diffState(b.before, after)
@@ -218,13 +219,14 @@ func (b *Baseline) stateChange() *StateChange {
 
 // changes returns the manifest, or the reason there is none.
 func (b *Baseline) changes() *Changes {
+	var noWorkTree *NoWorkTreeError
 	switch {
+	case b.startedDone:
+		return &Changes{Omitted: reasonContextDone}
+	case errors.As(b.err, &noWorkTree):
+		return &Changes{Omitted: reasonWorkTreeUnconfirmed, Cause: b.err.Error()}
 	case b.err != nil:
 		return OmittedMeasurementFailed(b.err)
-	case b.before == nil && b.startedDone:
-		return &Changes{Omitted: reasonContextDone}
-	case b.before == nil:
-		return &Changes{Omitted: reasonWorkTreeUnconfirmed}
 	case b.before.Head == "":
 		return &Changes{Omitted: reasonUnbornHead}
 	}
