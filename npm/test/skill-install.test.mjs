@@ -16,7 +16,7 @@ import { classifyTarget, hashSkillTree } from "../lib/skill-tree.mjs";
 
 const realRulesPath = fileURLToPath(new URL("../generated/skills-rules.json", import.meta.url));
 const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
-const SAFE_RETRY = "npm install -g --foreground-scripts pi-worker";
+const SAFE_RETRY = "pi-worker skill install";
 const OWNER_DEATH_GUARD_SNIPPET = `const ownerPid = process.ppid;
 const ownerCheck = setInterval(() => {
   try {
@@ -743,7 +743,7 @@ test("records receipt-tracked drifted Pi Worker targets with exact global recove
   assert.equal(driftedReceipt.affectedTargets.find(({ path }) => path === canonical).state, "drifted");
   assert.deepEqual(driftedReceipt.recovery, [
     `npx --yes skills@${PINNED_SKILLS_VERSION} remove pi-worker -g -y`,
-    "npm install -g --foreground-scripts pi-worker",
+    SAFE_RETRY,
   ]);
 });
 

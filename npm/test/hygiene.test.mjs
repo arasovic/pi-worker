@@ -241,6 +241,7 @@ test("CI keeps read-only reproducible source and snapshot gates", () => {
   assert.ok(packedInstall, "CI installs the packed package with install scripts enabled");
   assert.match(packedInstall[0], /--foreground-scripts/);
   assert.doesNotMatch(packedInstall[0], /--ignore-scripts/);
+  assert.match(ciWorkflow, /npx --yes npm@12\.[^\n]* install -g[\s\S]*pi-worker" skill install$/m, "CI installs the skill after npm 12");
   assert.match(ciWorkflow, /go run \.\/tools\/release/);
   assert.match(ciWorkflow, /npm run stage -- --dist dist/);
   assert.match(ciWorkflow, /npm run check:hygiene/);

@@ -32,10 +32,11 @@ Run checks appropriate to the changed surface:
   a file that cannot exist, so that `git add` and `git commit` fail in a test
   that kept it.
 - Install the pinned npm dependencies in the checkout before `npm test` with
-  `npm ci --ignore-scripts`; never run the postinstall script locally, it
-  installs the skill into this machine's home directories. `npm test` checks
-  that prerequisite first and stops with a named error instead of letting the
-  skill suite hang on a missing `skills/bin/cli.mjs`.
+  `npm ci --ignore-scripts`; never run the postinstall script or the launcher's
+  `skill install` from the checkout, both install the skill into this machine's
+  home directories. `npm test` checks that prerequisite first and stops with a
+  named error instead of letting the skill suite hang on a missing
+  `skills/bin/cli.mjs`.
 
 The hygiene command is a narrow accidental-artifact gate, not a general secret scanner. Inspect staged changes before every commit.
 

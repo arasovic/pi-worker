@@ -129,7 +129,9 @@ any other document.
 
 Required fields are `schemaVersion` and the absolute string `receiptPath`.
 
-## `skill status --json`
+## `skill install --json` and `skill status --json`
+
+Both print the same document. `skill install` prints it after the installation.
 
 Required root fields:
 

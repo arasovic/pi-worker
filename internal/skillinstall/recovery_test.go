@@ -28,6 +28,9 @@ func TestInspectBlockedRecovery(t *testing.T) {
 			change(t, f.project)
 			f.receipt.AffectedTargets = []AffectedTarget{affectedAt(f.project.Path, AffectedDrifted)}
 		}, want: globalRemove()},
+		{name: "commands of an older installer", edit: func(_ *testing.T, f *fixture) {
+			f.receipt.Recovery[1] = oldReinstall
+		}, want: globalRemove()},
 
 		{name: "unmanaged path without a back-up step", edit: func(_ *testing.T, f *fixture) {
 			f.receipt.AffectedTargets[0].Recovery = []string{}
@@ -95,13 +98,13 @@ func TestInspectBlockedRecovery(t *testing.T) {
 
 func TestInspectFailedAndSkippedPassOnOnlyTheReinstall(t *testing.T) {
 	for _, outcome := range []Outcome{OutcomeFailed, OutcomeSkipped} {
-		for _, commands := range [][]string{{reinstall}, {"arbitrary"}, {reinstall, "arbitrary"}} {
+		for _, commands := range [][]string{{reinstall}, {oldReinstall}, {"arbitrary"}, {reinstall, "arbitrary"}} {
 			t.Run(string(outcome)+"/"+strings.Join(commands, "+"), func(t *testing.T) {
 				receipt := newReceipt(outcome)
 				receipt.Recovery = commands
 				want := []string{}
-				if slices.Equal(commands, []string{reinstall}) {
-					want = commands
+				if len(commands) == 1 && commands[0] != "arbitrary" {
+					want = []string{reinstall}
 				}
 				if got := inspect(t, receipt).Recovery; !slices.Equal(got, want) {
 					t.Fatalf("recovery = %q, want %q", got, want)

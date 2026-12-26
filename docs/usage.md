@@ -34,14 +34,16 @@ platform`, and `pi-worker run --background` exits `9` with a start error on
 stderr. Native archives for those runtime targets are
 published on [GitHub Releases](https://github.com/arasovic/pi-worker/releases).
 
-Install the public package normally, or keep installer diagnostics visible:
+Install the public package and then the agent skill. Run both commands again to
+update:
 
 ```sh
 npm install -g pi-worker
-npm install -g --foreground-scripts pi-worker
+pi-worker skill install
 ```
 
-The binary alone can be installed from the public Go module:
+The binary alone can be installed from the public Go module. The skill is not in
+the binary, and `npx --yes pi-worker skill install` adds it:
 
 ```sh
 go install github.com/arasovic/pi-worker/cmd/pi-worker@latest
@@ -73,27 +75,31 @@ commands in this document.
 > `build date=unknown`; the human version output is `pi-worker dev`. Release
 > artifacts inject all three values and print the full 40-hex commit.
 
-## npm postinstall
+## Skill installation
 
-During `npm install`, npm attempts to install the bundled provider-neutral
-`pi-worker` skill for detected agent targets via pinned `skills@1.7.0`. It
-records an `installed`, `blocked`, `skipped`, or `failed` outcome in the durable
-receipt. Existing conflicts may block, skip, or fail without overwriting them.
-On an unsupported npm platform or architecture, setup can skip before the
-native CLI creates a receipt; `pi-worker skill status` is unavailable when the
-launcher itself is unsupported.
+`pi-worker skill install` installs the bundled provider-neutral `pi-worker`
+skill for detected agent targets via pinned `skills@1.7.0`. It needs no network.
+It records an `installed`, `blocked`, `skipped`, or `failed` outcome in the
+durable receipt. Existing conflicts may block, skip, or fail without overwriting
+them. Then it prints what `pi-worker skill status` prints.
 
-Interactive terminals show a compact status block with the package version,
-skill outcome, installed target count, and next command. The outcome word is
-the only colored element. CI, `NO_COLOR`, and non-interactive installs retain
-one plain diagnostic line.
+The npm package also has an install script that does the same install. npm runs
+it up to version 11. npm 12 and current versions of pnpm and Bun run it only when
+the user has allowed it. `pi-worker skill install` does not need the script.
 
-npm shows install-script output only with `--foreground-scripts`; otherwise
-run `pi-worker skill status` to see the outcome. npm versions that check
-`allowScripts` warn that `pi-worker` has install scripts not yet covered by
-it. The warning does not stop the script. To silence it, run
-`npm config set allow-scripts=pi-worker --location=user`, keeping any
-packages you already allow in the comma-separated list.
+npm 11 warns that the install scripts of `pi-worker` are not yet covered by
+`allowScripts`, but runs them. To silence that, and to let npm 12 run them on
+each update, run `npm config set allow-scripts=pi-worker --location=user`,
+keeping any packages you already allow in the comma-separated list.
+
+npm shows the output of the script only with `--foreground-scripts`; otherwise
+run `pi-worker skill status` to see the outcome. In an interactive terminal the
+output is a compact status block with the package version, skill outcome,
+installed target count, and next command. The outcome word is the only colored
+element. CI, `NO_COLOR`, and non-interactive installs retain one plain diagnostic
+line. On an unsupported npm platform or architecture, the script can skip before
+the native CLI creates a receipt; `pi-worker skill status` is unavailable when
+the launcher itself is unsupported.
 
 ## Supported commands
 
@@ -103,6 +109,7 @@ packages you already allow in the comma-separated list.
 - `pi-worker config show [--json]`
 - `pi-worker config set default-model <provider/model> [--debug] [--timeout <duration>]`
 - `pi-worker config set max-model-workers <n>`
+- `pi-worker skill install [--json]`
 - `pi-worker skill status [--json]`
 - `pi-worker skill receipt-path [--json]`
 - `pi-worker runs list [--json]`
@@ -198,17 +205,22 @@ pi-worker doctor [--timeout <duration>] [--json] [--debug]
 ## Skill installation status
 
 ```text
+pi-worker skill install [--json]
 pi-worker skill receipt-path [--json]
 pi-worker skill status [--json]
 ```
 
+- `skill install` installs or updates the skill, as described in
+  [Skill installation](#skill-installation). Then it prints the report of
+  `skill status` and exits with its code. When nothing was installed, stderr
+  says why. Only the npm package has the skill. A standalone binary exits `3`,
+  names `npx --yes pi-worker skill install` on stderr, and prints no report.
 - `skill receipt-path` reports the absolute path where the installer receipt is
   stored.
 - `skill status` reads and verifies that receipt, including managed/affected
   target status and recovery instructions. The npm launcher also probes live
-  global skill targets without adopting or changing them.
-- The command is read-only: it never installs, repairs, removes, or adopts a
-  skill.
+  global skill targets without adopting or changing them. It is read-only: it
+  never installs, repairs, removes, or adopts a skill.
 - `--json` emits one complete `schemaVersion: 1` document with `status`,
   `receiptPath`, `installerVersion` (the version recorded when the install
   ran), `programVersion` (the version of the binary producing the document),
@@ -222,7 +234,7 @@ pi-worker skill status [--json]
   release tag (`v0.7.0`) and the version it records (`0.7.0`) compare as the
   same: the skill on disk is the one the older installer shipped, while the
   program running now ships a newer skill. The document carries both
-  versions, and `recovery` names the safe reinstall command. A source
+  versions, and `recovery` names `pi-worker skill install`. A source
   build reports `programVersion` `dev` and never reports `stale`, because a
   dev build does not name a release it could compare against.
 - `externalInspection.state` is always `performed` or `unavailable`, and
@@ -237,13 +249,14 @@ pi-worker skill status [--json]
   blocked, skipped, or failed install — after backing up and verifying every
   affected path as recognized content — is
   `npx --yes skills@1.7.0 remove pi-worker -g -y` followed by
-  `npm install -g --foreground-scripts pi-worker`. Never use the global
-  remove command on unrecognized content.
+  `pi-worker skill install`. Never use the global remove command on
+  unrecognized content.
 - Exit code `0` means the inspection reports `verified`. Missing receipts,
   missing or drifted targets, blocked, skipped, and failed completions, and
   `stale` reports exit `3`.
 - A missing receipt file reports `status: "missing"` and exits `3` with a complete JSON document.
 - Malformed or unreadable receipts return code `9`.
+- A cancelled command exits `8`.
 - Usage, cancellation, and internal failures emit no `stdout` document.
 
 ## Run records

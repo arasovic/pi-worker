@@ -11,7 +11,6 @@ const OPTIONAL_VERSION_FIELDS = new Set(["installerVersion", "programVersion"]);
 const AFFECTED_STATE_VALUES = new Set(["unmanaged", "drifted", "conflicting"]);
 const EXTERNAL_STATE_VALUES = new Set(["performed", "unavailable"]);
 const EXTERNAL_IDENTITY_VALUES = new Set(["current", "legacy", "unknown", "none"]);
-const SAFE_RECOVERY_COMMAND = "npm install -g --foreground-scripts pi-worker";
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -96,7 +95,7 @@ function renderHuman(document) {
   ];
   if (document.status === "stale") {
     lines.push(`stale: installed by ${humanValue(document.installerVersion ?? "")}, ` +
-      `running ${humanValue(document.programVersion ?? "")}; recovery: ${SAFE_RECOVERY_COMMAND}`);
+      `running ${humanValue(document.programVersion ?? "")}; recovery: ${humanValue(document.recovery.join("; "))}`);
   }
   lines.push(`receipt-path: ${humanValue(document.receiptPath)}`);
   if (document.verifiedTargets.length > 0) {
