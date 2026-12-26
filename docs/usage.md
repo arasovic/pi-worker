@@ -1133,6 +1133,10 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   on branch `run/<name>`, from `HEAD` — the current `HEAD` of the
   caller's tree. Uncommitted work in the caller's tree is not carried
   into it.
+- The run works in the root of that checkout, also when you start it in a
+  subdirectory. Its `--writes` paths and a relative `--verify` program are
+  relative to that root. `--task-file` and `--data` are read from the
+  directory that you start in.
 - The worker starts when the `post-checkout` hook of the repository has
   ended. A program that the hook leaves in the background runs on beside
   the worker. Send its output to a file. Otherwise it can end when it
