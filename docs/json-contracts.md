@@ -953,7 +953,8 @@ Outcome is `installed`, `blocked`, `skipped`, or `failed`. Every target has
 `copy`. Every file has a normalized relative POSIX `path` and 64-digit hex
 `sha256`. Affected targets use the same shape and enum documented for skill
 status. All three root collections and every affected target's recovery array
-are non-null.
+are non-null. `skillsVersion` is `none`. Versions up to 1.4.0 recorded there which
+version of the `skills` package they used.
 
 The reader validates the exact receipt field set, enum values, path forms,
 hashes, array invariants, and schema version, and rejects trailing JSON.

@@ -49,7 +49,7 @@ func newReceipt(outcome Outcome, targets ...Target) Receipt {
 	return Receipt{
 		SchemaVersion:    SchemaVersion,
 		InstallerVersion: "1",
-		SkillsVersion:    PinnedSkillsVersion,
+		SkillsVersion:    "1.7.0",
 		Outcome:          outcome,
 		Targets:          append([]Target{}, targets...),
 		AffectedTargets:  []AffectedTarget{},
@@ -93,8 +93,10 @@ func newHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	for _, name := range []string{"AUTOHAND_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "HERMES_HOME", "VIBE_HOME", "XDG_CONFIG_HOME"} {
-		t.Setenv(name, "")
+	for _, agent := range slices.Concat(agents, formerAgents) {
+		if agent.variable != "" {
+			t.Setenv(agent.variable, "")
+		}
 	}
 	return home
 }

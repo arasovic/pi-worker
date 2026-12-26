@@ -79,6 +79,21 @@ func replaceWithSkill(t *testing.T, place string) Target {
 	return installSkill(t, place)
 }
 
+// replaceWithReleasedSkill puts the skill of 0.1.0 at place, and more at the end
+// of its text.
+func replaceWithReleasedSkill(t *testing.T, place, more string) {
+	t.Helper()
+	released, err := os.ReadFile(filepath.Join("testdata", "SKILL-0.1.0.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(place); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(place, IdentityFile), IdentityContent)
+	writeFile(t, filepath.Join(place, skillFile), string(released)+more)
+}
+
 // listing has the text of each file, the destination of each link and "" for
 // each directory.
 func listing(t *testing.T, tree fs.FS) map[string]string {

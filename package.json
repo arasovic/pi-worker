@@ -36,14 +36,10 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES"
   ],
-  "dependencies": {
-    "skills": "1.7.0"
-  },
   "scripts": {
     "postinstall": "node npm/bin/pi-worker.mjs skill install || exit 0",
     "stage": "node npm/scripts/stage-package.mjs",
     "test": "GIT_INDEX_FILE=/nonexistent/index node --test npm/test/*.test.mjs",
-    "check:rules": "node npm/scripts/extract-skills-rules.mjs --check internal/skillinstall/agents.json",
     "check:notices": "go run ./tools/notices --check THIRD_PARTY_NOTICES",
     "check:piversion": "go run ./tools/piversion --check",
     "check:hygiene": "node npm/scripts/check-hygiene.mjs",
@@ -57,8 +53,7 @@
     "check:livepiprobe": "PI_WORKER_LIVE_REQUIRED=1 go test -tags livepi -count=1 -v ./internal/livepiprobe/...",
     "lint": "npm run check:lint && npm run check:deadcode && npm run check:copies",
     "notices:check": "npm run check:notices",
-    "skills-rules:check": "npm run check:rules",
-    "verify": "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:rules && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest",
-    "prepack": "npm run check:notices && npm run check:rules && npm run check:hygiene && npm run check:piversion"
+    "verify": "npm run check:gofmt && npm run check:govet && npm run check:govet-livepi && npm test && npm run check:notices && npm run check:hygiene && npm run check:piversion && npm run check:gotest",
+    "prepack": "npm run check:notices && npm run check:hygiene && npm run check:piversion"
   }
 }

@@ -2,92 +2,111 @@ package skillinstall
 
 import (
 	"cmp"
-	_ "embed" // for agentsJSON
-	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
 const skillName = "pi-worker"
 
-// agentsJSON lists the coding agents that the skills tool knows, and where each
-// one looks for skills. npm/scripts/extract-skills-rules.mjs writes it.
-//
-//go:embed agents.json
-var agentsJSON []byte
-
-// agent is one coding agent.
+// agent is a coding agent with a directory of its own for skills.
 type agent struct {
-	// UsesUniversalTarget is set for an agent that reads ~/.agents/skills. Its
-	// other fields do not count.
-	UsesUniversalTarget bool          `json:"usesUniversalTarget"`
-	Rule                directoryRule `json:"rule"`
-	// The agent is on this machine when one of these paths exists.
-	Detector struct {
-		Paths []directoryRule `json:"paths"`
-	} `json:"detector"`
+	home     string // the directory of the agent, below the home directory
+	variable string // the environment variable that names another one
+	skills   string // the directory for skills below it, "skills" when empty
+	sign     string // what below it shows that the agent is there, itself when empty
 }
 
-// directoryRule says which directory holds the skills of an agent, or shows that
-// the agent is there.
-type directoryRule struct {
-	Kind       string   `json:"kind"`
-	Path       string   `json:"path"`
-	Variable   string   `json:"variable"`
-	Candidates []string `json:"candidates"`
-	Fallback   string   `json:"fallback"`
-	Suffix     string   `json:"suffix"`
+// agents are the coding agents that do not look in ~/.agents/skills. One with
+// older names or several signs has several entries. The list follows
+// https://github.com/vercel-labs/skills/blob/v1.12.2/docs/agents.md.
+var agents = []agent{
+	{home: ".adal"},
+	{home: ".aider-desk"},
+	{home: ".astrbot", skills: "data/skills"},
+	{home: ".bob"},
+	{home: ".claude", variable: "CLAUDE_CONFIG_DIR"},
+	{home: ".clawdbot"},
+	{home: ".codeartsdoer"},
+	{home: ".codebuddy"},
+	{home: ".codemaker"},
+	{home: ".continue"},
+	{home: ".gemini", skills: "config/skills", sign: "antigravity"},
+	{home: ".gemini", skills: "config/skills", sign: "antigravity-ide"},
+	{home: ".gemini", skills: "config/skills", sign: "config/config.json"},
+	{home: ".gemini", skills: "config/skills", sign: "config/skills"},
+	{home: ".hermes", variable: "HERMES_HOME"},
+	{home: ".inferencesh"},
+	{home: ".kode"},
+	{home: ".lingma"},
+	{home: ".moltbot"},
+	{home: ".moxby"},
+	{home: ".neovate"},
+	{home: ".ona"},
+	{home: ".openclaw", variable: "OPENCLAW_STATE_DIR"},
+	{home: ".snowflake/cortex"},
+	{home: ".terramind"},
+	{home: ".tinycloud"},
+	{home: ".trae"},
+	{home: ".trae-cn"},
 }
 
-// directory returns the directory, or "" for a rule that names none outside a
-// project.
-func (r directoryRule) directory(home string) (string, error) {
-	switch r.Kind {
-	case "home-relative":
-		return filepath.Join(home, r.Path), nil
-	case "config-home-relative":
-		return filepath.Join(cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config")), r.Path), nil
-	case "environment-or-home":
-		base := cmp.Or(strings.TrimSpace(os.Getenv(r.Variable)), filepath.Join(home, r.Fallback))
-		return filepath.Join(base, r.Suffix), nil
-	case "first-existing-home-relative":
-		base := r.Fallback
-		if i := slices.IndexFunc(r.Candidates, func(name string) bool { return exists(filepath.Join(home, name)) }); i >= 0 {
-			base = r.Candidates[i]
-		}
-		return filepath.Join(home, base, r.Suffix), nil
-	case "absolute":
-		return r.Path, nil
-	case "no-global-target", "cwd-relative":
-		return "", nil
+// formerAgents are discontinued or look in ~/.agents/skills now. Versions up to
+// 1.4.0 made a link in their own directories, or a copy, which gets old there.
+var formerAgents = []agent{
+	{home: ".augment"},
+	{home: ".autohand", variable: "AUTOHAND_HOME"},
+	{home: ".codeium/windsurf"},
+	{home: ".codestudio"},
+	{home: ".commandcode"},
+	{home: ".config", variable: "XDG_CONFIG_HOME", skills: "devin/skills"},
+	{home: ".config", variable: "XDG_CONFIG_HOME", skills: "goose/skills"},
+	{home: ".config/crush"},
+	{home: ".config/kimchi/harness"},
+	{home: ".factory"},
+	{home: ".forge"},
+	{home: ".fx"},
+	{home: ".grok", variable: "GROK_HOME"},
+	{home: ".iflow"},
+	{home: ".jazz"},
+	{home: ".junie"},
+	{home: ".kilocode"},
+	{home: ".kiro"},
+	{home: ".mcpjam"},
+	{home: ".minimax"},
+	{home: ".mux"},
+	{home: ".openhands"},
+	{home: ".pi/agent"},
+	{home: ".pochi"},
+	{home: ".posit/assistant"},
+	{home: ".qoder"},
+	{home: ".qoder-cn"},
+	{home: ".qwen"},
+	{home: ".reasonix"},
+	{home: ".roo"},
+	{home: ".rovodev"},
+	{home: ".tabnine/agent"},
+	{home: ".vibe", variable: "VIBE_HOME"},
+	{home: ".zcode"},
+	{home: ".zencoder"},
+}
+
+// directory returns the directory of the agent.
+func (a agent) directory(home string) string {
+	if moved := strings.TrimSpace(os.Getenv(a.variable)); filepath.IsAbs(moved) {
+		return moved
 	}
-	return "", fmt.Errorf("unknown rule %q", r.Kind)
+	return filepath.Join(home, a.home)
+}
+
+// place returns where the agent looks for this skill.
+func (a agent) place(home string) string {
+	return filepath.Join(a.directory(home), cmp.Or(a.skills, "skills"), skillName)
 }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// place returns where the agent looks for this skill, or "" when that is only in
-// projects, and whether the agent is on this machine.
-func (a agent) place(home string) (path string, present bool, err error) {
-	directory, err := a.Rule.directory(home)
-	if err != nil || directory == "" {
-		return "", false, err
-	}
-	for _, rule := range a.Detector.Paths {
-		sign, err := rule.directory(home)
-		if err != nil {
-			return "", false, err
-		}
-		present = present || sign != "" && exists(sign)
-	}
-	path, err = filepath.Abs(filepath.Join(directory, skillName))
-	return path, present, err
 }
 
 // canonicalPlace returns where the skill itself goes. Many agents look there, and
@@ -97,27 +116,18 @@ func canonicalPlace(home string) string {
 }
 
 // skillPlaces returns every path at which a coding agent looks for this skill in
-// all projects. The value says whether the skill belongs there, which is so for
-// the canonical place and for the agents on this machine.
-func skillPlaces(home string) (map[string]bool, error) {
-	var list struct {
-		Agents []agent `json:"agents"`
+// all projects. The value says whether the skill has to be there, which is so for
+// the canonical place and for the agents on this machine that look only there.
+func skillPlaces(home string) map[string]bool {
+	places := map[string]bool{}
+	for _, former := range formerAgents {
+		places[former.place(home)] = false
 	}
-	if err := json.Unmarshal(agentsJSON, &list); err != nil {
-		return nil, fmt.Errorf("decode the list of coding agents: %w", err)
+	for _, agent := range agents {
+		place := agent.place(home)
+		present := exists(filepath.Join(agent.directory(home), agent.sign))
+		places[place] = places[place] || present
 	}
-	places := map[string]bool{canonicalPlace(home): true}
-	for _, agent := range list.Agents {
-		if agent.UsesUniversalTarget {
-			continue
-		}
-		path, present, err := agent.place(home)
-		if err != nil {
-			return nil, fmt.Errorf("read the list of coding agents: %w", err)
-		}
-		if path != "" {
-			places[path] = places[path] || present
-		}
-	}
-	return places, nil
+	places[canonicalPlace(home)] = true
+	return places
 }

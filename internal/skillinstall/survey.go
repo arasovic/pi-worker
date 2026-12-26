@@ -27,8 +27,9 @@ func (h history) survey(places map[string]bool, canonical string) findings {
 		target, recorded := h.at(place, canonical)
 		switch {
 		case leadsTo(place, canonical):
-			// It goes with the canonical place.
-			if destination, err := os.Readlink(place); err == nil && recorded {
+			// It goes with the canonical place. The user may delete a link that no
+			// agent needs, so that one is not recorded.
+			if destination, err := os.Readlink(place); err == nil && recorded && places[place] {
 				found.targets[place] = linkTarget(place, destination)
 			}
 		case recorded && target.Kind != targetKindSymlink && err == nil && info.IsDir():
