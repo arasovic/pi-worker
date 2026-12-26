@@ -117,6 +117,16 @@ keeping any packages you already allow in the comma-separated list.
 npm shows the output of the script only with `--foreground-scripts`. Without it,
 run `pi-worker skill status` to see the outcome.
 
+With `sudo npm install -g` on macOS, the script starts as root in your home
+directory. The install then becomes you, so the skill and the receipt are yours.
+Versions up to 1.4.0 stayed root, and after that your commands end with
+`permission denied`. This gives the files back to you. Add the `skills` directory
+of each other agent that has the skill.
+
+```sh
+sudo chown -R "$(id -un)" ~/.agents ~/.claude/skills ~/Library/"Application Support"/pi-worker
+```
+
 ## Supported commands
 
 - `pi-worker version [--json]`
