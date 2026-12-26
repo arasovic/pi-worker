@@ -206,18 +206,19 @@ func TestRunCtrlCEndsTheWorkerAndStoresACancelledRun(t *testing.T) {
 }
 
 // A run whose time is spent or that is cancelled before it is accepted starts
-// nothing and makes no worktree.
+// nothing, makes no worktree and does not say that it continues.
 func TestRunEndedBeforeAcceptance(t *testing.T) {
 	cli := newTestCLI()
 	newGitWorkspace(t)
 	cli.useFakePi(t, happyScript("done"))
+	cli.env.probeVersion = func(ctx context.Context) (string, error) { return "", ctx.Err() }
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	expired, stop := context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
 	defer stop()
 	for want, ctx := range map[int]context.Context{7: expired, 8: cancelled} {
 		code, stdout, stderr := cli.runContext(t, ctx, []string{"run", "--json", "--model", "acme/m-1", "--task", "go", "--worktree", "probe"}, "")
-		if code != want || stdout != "" || runLinePattern.MatchString(stderr) || fakePiLog(t) != "" {
+		if code != want || stdout != "" || runLinePattern.MatchString(stderr) || strings.Contains(stderr, "continuing") || fakePiLog(t) != "" {
 			t.Errorf("run = (%d, %q, %q), want exit %d, no run and no worker", code, stdout, stderr, want)
 		}
 	}
