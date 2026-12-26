@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os/exec"
 	"time"
+
+	"github.com/arasovic/pi-worker/internal/pi"
 )
 
 // Verification is the outcome of the check command. Output, Truncated and LogFile
@@ -17,8 +19,8 @@ type Verification struct {
 	LogFile   string   `json:"logFile,omitempty"`
 }
 
-// checkWaitDelay bounds how long output is still collected from processes a
-// check left running, after it exits or its context ends.
+// checkWaitDelay bounds how long output is still collected from processes that a
+// check left running.
 const checkWaitDelay = 5 * time.Second
 
 func runCheck(ctx context.Context, dir string, argv []string) (Verification, error) {
@@ -37,6 +39,7 @@ func runCheckWithDelay(ctx context.Context, dir string, argv []string, waitDelay
 	cmd.Dir = dir
 	cmd.Stdout = &output
 	cmd.Stderr = &output
+	cmd.Cancel = func() error { return pi.EndTree(cmd.Process) }
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
 
