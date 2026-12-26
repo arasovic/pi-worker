@@ -52,6 +52,9 @@ func makeTemplate(dir string) error {
 		{"init", "-q", "-b", "main", "--template="},
 		{"config", "user.email", "test@pi-worker"},
 		{"config", "user.name", "pi-worker test"},
+		// Otherwise commit starts git maintenance in the background, and the
+		// copies meet its lock file.
+		{"config", "gc.auto", "0"},
 		{"add", "file.txt"},
 		{"commit", "-q", "-m", "initial"},
 	} {
