@@ -66,7 +66,11 @@ func RunAt(ctx context.Context, dir string, args ...string) (string, error) {
 func run(ctx context.Context, dir string, unset, args []string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = without(cmd.Environ(), unset)
+	// "git status" would hold the lock of the index while it works, to store new
+	// file times there, and other git commands in the workspace fail in that time.
+	// "git diff" does not go by this setting. It takes the lock only when it found
+	// a file with a new time and the same content.
+	cmd.Env = append(without(cmd.Environ(), unset), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

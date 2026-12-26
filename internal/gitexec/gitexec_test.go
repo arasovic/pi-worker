@@ -87,3 +87,25 @@ func TestRunDoesNotWaitForAProgramThatGitLeft(t *testing.T) {
 		t.Errorf("Run = %q, %v after %v, want the output of git", out, err, took)
 	}
 }
+
+func TestStatusDoesNotReplaceTheIndex(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(file, []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var index [3]os.FileInfo
+	for i, args := range [][]string{{"init", "-q"}, {"add", "."}, {"status"}} {
+		if _, err := RunAt(t.Context(), dir, args...); err != nil {
+			t.Fatal(err)
+		}
+		index[i], _ = os.Stat(filepath.Join(dir, ".git", "index"))
+		// The next command finds another time than the last one did.
+		if err := os.Chtimes(file, time.Time{}, time.Unix(int64(i), 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !os.SameFile(index[1], index[2]) {
+		t.Error("git status replaced the index, and it held the lock for that")
+	}
+}
