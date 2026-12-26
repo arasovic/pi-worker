@@ -766,7 +766,10 @@ starts and re-read after the run ends:
   entry makes git suppress the worktree comparison for that file, so a
   rewrite of it is invisible to every diff the measurement runs: an
   entry already marked before the run hides with no drift to detect,
-  and a marker that appears during the run is drift.
+  and a marker that appears during the run is drift. A `skip-worktree`
+  entry that has no file, before the run and after it, hides nothing as
+  long as the entry stays the same. A sparse checkout has one for each file
+  that it leaves out.
 - `core.trustctime`. Git trusts the stat cache without comparing
   content when size and modification time match and ctime is not
   trusted, so `core.trustctime=false` can make git itself report

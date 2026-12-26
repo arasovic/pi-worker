@@ -38,7 +38,7 @@ func TestOmissionReasons(t *testing.T) {
 			}},
 		{name: "first inspection failed", reason: reasonMeasurementFail, before: corruptIndex, cause: "status --porcelain: exit status 128: ",
 			work: func(t *testing.T, dir string) { remove(t, dir, ".git/index") }},
-		{name: "second inspection failed", reason: reasonMeasurementFail, cause: "git ls-files -v -z --: exit status 128: ",
+		{name: "second inspection failed", reason: reasonMeasurementFail, cause: "git ls-files -v -s -z --: exit status 128: ",
 			work: func(t *testing.T, dir string) {
 				write(t, dir, "file.txt", "stashed\n")
 				git(t, dir, "stash", "push", "-q")
