@@ -407,12 +407,13 @@ allowlist are unchanged. One change reaches Pi Worker: since 1.6.0
 message that has no text and did not end with `stop`, and answers with an
 older message's text instead; 1.5.2 skipped only an empty `aborted` message.
 Pi Worker now treats that answer as no final text when the newest assistant
-`message_end` carried no non-blank text (#565, #566), so a turn cut off at the
-output limit without text still takes the continuation path. Additive fields
-are optional `imageOutput` on usage and optional `rank` and `label` on models;
-the `cache_warm` usage entry shape is unchanged. After an abort, tool calls
-that never started now emit start and end events with `Operation aborted`;
-Pi Worker aborts only during wrap-up. `RETRYABLE_PROVIDER_ERROR_PATTERN` gained
+`message_end` had a `content` array without non-blank text (#565, #566), so a
+turn cut off at the output limit without text still takes the continuation
+path. Additive fields are optional `imageOutput` on usage and optional `rank`
+and `label` on models; the `cache_warm` usage entry shape is unchanged. After an
+abort, tool calls that never started now emit start and end events with
+`Operation aborted`; Pi Worker aborts only during wrap-up, and
+`activity.toolCalls` counts them. `RETRYABLE_PROVIDER_ERROR_PATTERN` gained
 status 525, `connection closed`, Node socket error codes,
 `MALFORMED_RESPONSE`, and `api_error`. `isRetryableAssistantError` still
 returns false for `Upstream incomplete: missing_terminal_event` and `upstream
@@ -585,17 +586,18 @@ undefined "no text" value as `{}`, not as `{"text":null}` as its client
 signature suggests. Empty or missing text means no usable answer, never a
 protocol failure. Since Pi 1.6.0 the command skips an assistant message
 that has no text and did not end with `stop`, and answers with an older
-message's text instead; Pi Worker therefore accepts the answer only when
-the newest assistant `message_end` carried non-blank text (#565). A
-successful `prompt` response only means preflight
-accepted, queued, or handled the prompt; later failures are emitted in the
-event/message stream, including assistant messages with `stopReason:
-"error"`. Pi-worker reports the stable error as `upstream/model turn ended with
-an error: <errorMessage>`, carrying the message's `errorMessage` verbatim;
-when it is absent the worker reports `upstream/model turn ended with an error`
-alone. Any text emitted by that failed turn is partial evidence, not a final
-explanation. A settled assistant message with another stop reason and empty
-text retains the generic empty-answer wording.
+message's text instead; Pi Worker therefore refuses the answer when the
+newest assistant `message_end` had a `content` array without non-blank text
+(#565). Blank is what JavaScript's `trim()` removes. A successful `prompt`
+response only means preflight accepted, queued, or handled the prompt; later
+failures are emitted in the event/message stream, including assistant messages
+with `stopReason: "error"`. Pi-worker reports the stable error as
+`upstream/model turn ended with an error: <errorMessage>`, carrying the
+message's `errorMessage` verbatim; when it is absent the worker reports
+`upstream/model turn ended with an error` alone. Any text emitted by that
+failed turn is partial evidence, not a final explanation. A settled assistant
+message with another stop reason and empty text retains the generic
+empty-answer wording.
 
 ### V0 consumer projection
 

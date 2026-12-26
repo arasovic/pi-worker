@@ -72,8 +72,10 @@ type ProcessObserver func(workerID int, pid int)
 type Activity struct {
 	LastEventAt time.Time `json:"lastEventAt"`
 	// LastTool is a built-in tool name or "unknown", never text from Pi.
-	LastTool  string `json:"lastTool,omitempty"`
-	ToolCalls int    `json:"toolCalls"`
+	LastTool string `json:"lastTool,omitempty"`
+	// ToolCalls counts the calls Pi has announced. Pi also announces a call that
+	// it then does not run.
+	ToolCalls int `json:"toolCalls"`
 }
 
 // ActivityObserver receives activity reports. Reporting never fails a run.

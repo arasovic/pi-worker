@@ -88,7 +88,7 @@ func TestTranscriptHowTheLastAssistantMessageEnded(t *testing.T) {
 		{name: "a missing stop reason clears the error", stream: []rpcEvent{failed, end("")}},
 		{name: "a mistyped stop reason clears the error", stream: []rpcEvent{failed, end(`,"stopReason":42`)}},
 		{name: "thinking only", stream: []rpcEvent{thinking}, noText: true},
-		{name: "blank text", stream: []rpcEvent{end(`,"content":[{"type":"text","text":"   "}]`)}, noText: true},
+		{name: "blank text", stream: []rpcEvent{end(`,"content":[{"type":"text","text":"   "},{"type":"text","text":" \ufeff\u2028"}]`)}, noText: true},
 		{name: "text", stream: []rpcEvent{end(`,"content":[{"type":"text","text":"answer"}]`)}},
 		{name: "no content is unknown", stream: []rpcEvent{end("")}},
 		{name: "null content is unknown", stream: []rpcEvent{end(`,"content":null`)}},

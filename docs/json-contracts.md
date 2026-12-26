@@ -336,8 +336,10 @@ the worker has reached the phase that produces them. Worker `state` is
 `activity` is present once a running worker has reported Pi activity. It is
 reported on every tool start and otherwise at most every 10 seconds, and it
 carries `lastEventAt` (the moment of the last observed Pi event), `toolCalls`
-(the number of tool calls started so far), and `lastTool` (the most recent
-tool name, absent before the first tool call). `lastTool` is one of the
+(the number of tool calls Pi has announced so far), and `lastTool` (the most
+recent tool name, absent before the first tool call). Pi also announces a call
+that it then does not run, because the tool is unknown, the arguments are not
+valid or were cut off, or the turn was aborted first. `lastTool` is one of the
 built-in tool names or the fixed unknown placeholder — never tool arguments,
 output, or any other Pi text. The last activity reported stays in the
 terminal record after the run finishes.
