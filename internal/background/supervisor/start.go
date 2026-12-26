@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"sync"
+	"time"
 
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
@@ -14,6 +15,10 @@ import (
 
 // maxRejectionReason caps how much of a child's rejection goes into an error.
 const maxRejectionReason = 4096
+
+// interruptWait is how long this process may need to see a Ctrl-C that has
+// already ended its child.
+const interruptWait = time.Second
 
 // Start starts a supervisor from executable with the environment env and hands
 // it req. A non-nil snapshot means the supervisor accepted the run and owns it,
@@ -68,11 +73,11 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 	h := &handshake{child: proc, pid: proc.PID(), req: req}
 
 	if err := h.send(ctx, payload); err != nil {
-		return nil, joinErrors(err, h.kill())
+		return nil, joinErrors(handoffError(ctx, err), h.kill())
 	}
 	frame, err := h.receive(ctx)
 	if err != nil {
-		return nil, h.abandon(err)
+		return nil, h.abandon(handoffError(ctx, err))
 	}
 	// A whole reply decides the start. The caller applies a later cancellation
 	// to the accepted run.
@@ -94,6 +99,18 @@ func (s starter) run(ctx context.Context, executable string, req Request) (*snap
 		return nil, h.abandon(err)
 	}
 	return &answer.snapshot, h.detach()
+}
+
+// handoffError returns why the exchange with the child failed. A Ctrl-C also
+// ends a child that has not left the session of the terminal yet, and its broken
+// pipe can show before ctx is over.
+func handoffError(ctx context.Context, err error) error {
+	select {
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-time.After(interruptWait):
+	}
+	return fmt.Errorf("start supervisor handoff: %w", err)
 }
 
 // requestFrame encodes req. One above requestLimit is refused here, before any
@@ -131,10 +148,10 @@ func (h *handshake) send(ctx context.Context, payload []byte) error {
 	select {
 	case err := <-sent:
 		if err != nil {
-			return fmt.Errorf("start supervisor handoff: send request frame: %w", err)
+			return fmt.Errorf("send request frame: %w", err)
 		}
 	case <-ctx.Done():
-		return fmt.Errorf("start supervisor handoff: %w", ctx.Err())
+		return ctx.Err()
 	}
 	// The child answers without waiting for the end of the request pipe.
 	if err := h.child.CloseRequest(); err != nil {
@@ -155,12 +172,9 @@ func (h *handshake) receive(ctx context.Context) ([]byte, error) {
 		frame, err := h.child.Receive()
 		done <- received{frame, err}
 	})
-	frame, cancelled, err := awaitReply(ctx, done)
-	switch {
-	case cancelled:
-		return nil, fmt.Errorf("start supervisor handoff: %w", ctx.Err())
-	case err != nil:
-		return nil, fmt.Errorf("start supervisor handoff: read reply frame: %w", err)
+	frame, err := awaitReply(ctx, done)
+	if err != nil {
+		return nil, fmt.Errorf("read reply frame: %w", err)
 	}
 	return frame, nil
 }
@@ -171,17 +185,17 @@ func (h *handshake) receive(ctx context.Context) ([]byte, error) {
 // Known limit: a cancellation between the child's write and the end of Receive
 // still reads as a refused start. Closing that window takes an acknowledgement
 // from this side before the child schedules work.
-func awaitReply(ctx context.Context, done <-chan received) (frame []byte, cancelled bool, err error) {
+func awaitReply(ctx context.Context, done <-chan received) ([]byte, error) {
 	select {
 	case got := <-done:
-		return got.frame, false, got.err
+		return got.frame, got.err
 	case <-ctx.Done():
 		// Both may have been ready.
 		select {
 		case got := <-done:
-			return got.frame, false, got.err
+			return got.frame, got.err
 		default:
-			return nil, true, nil
+			return nil, ctx.Err()
 		}
 	}
 }
