@@ -30,6 +30,9 @@ type Step struct {
 	WriteFile string `json:"writeFile,omitempty"`
 	// WaitFile pauses until the file at path exists.
 	WaitFile string `json:"waitFile,omitempty"`
+	// Shell starts a command line and goes on. Like Pi, fakepi kills it when it
+	// gets an abort request.
+	Shell string `json:"shell,omitempty"`
 	// SleepMS pauses before the next step.
 	SleepMS int `json:"sleepMs,omitempty"`
 	// Exit terminates fakepi immediately without further output.

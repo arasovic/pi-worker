@@ -26,7 +26,7 @@ const defaultCloseGrace = 5 * time.Second
 // piProcess is one host pi process in RPC mode, with its own session directory.
 // It inherits the host environment as it is, so credentials never reach argv.
 //
-// Cancellation and a forced Close kill the child and the descendants whose
+// Cancellation and a forced Close kill the child and end the descendants whose
 // lineage can be verified (macOS and Linux). That is best-effort cleanup and no
 // sandbox. A descendant can escape by reparenting first, by starting during the
 // sweep, or when pi is reaped before cleanup begins.
@@ -249,14 +249,27 @@ func (p *piProcess) Wait() error {
 	return p.waitErr
 }
 
-// killTree kills the child and its verified descendants. It does nothing once
-// the child is reaped.
+// killTree kills the child and ends its verified descendants. It does nothing
+// once the child is reaped.
 func (p *piProcess) killTree() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.started && !p.reaped {
 		_ = p.tree.kill()
 	}
+}
+
+// endCommands ends what the child has started and leaves the child running. Pi
+// kills a running command on an abort and on the end of stdin, and a killed
+// command cannot clean up, so this comes before either.
+func (p *piProcess) endCommands() {
+	p.mu.Lock()
+	var commands []ProcessIdentity
+	if p.started && !p.reaped {
+		commands = p.tree.liveDescendants()
+	}
+	p.mu.Unlock()
+	endIdentified(commands)
 }
 
 // Close ends the child and removes a temporary session directory. It is
@@ -269,20 +282,10 @@ func (p *piProcess) Close() error {
 	}
 	p.closed = true
 	started := p.started
-	var descendants []ProcessIdentity
-	if started {
-		// Lineage can only be read while the root is alive. Afterwards its pid
-		// may have been reused.
-		select {
-		case <-p.waitCh:
-		default:
-			descendants = p.tree.liveDescendants()
-		}
-	}
 	p.mu.Unlock()
 
 	if started {
-		p.reap(descendants)
+		p.reap()
 	}
 	if p.keepSessionDir {
 		return nil
@@ -290,9 +293,10 @@ func (p *piProcess) Close() error {
 	return os.RemoveAll(p.sessionDir)
 }
 
-// reap asks the child to exit, kills its tree after the grace period, then
-// kills the descendants seen before it exited. The order matters.
-func (p *piProcess) reap(descendants []ProcessIdentity) {
+// reap ends the commands of the child, asks the child to exit, and kills its
+// tree after the grace period.
+func (p *piProcess) reap() {
+	p.endCommands()
 	_ = p.stdin.Close()
 	select {
 	case <-p.waitCh:
@@ -302,5 +306,4 @@ func (p *piProcess) reap(descendants []ProcessIdentity) {
 	}
 	// stdout is closed only after the reap, so that no final bytes are lost.
 	_ = p.stdout.Close()
-	killIdentified(descendants)
 }

@@ -19,6 +19,9 @@ type turnLoop struct {
 	client *rpcClient
 	report *report
 	debug  *WorkerScope
+	// endCommands ends the commands that pi is running, which must come before an
+	// abort.
+	endCommands func()
 }
 
 // run submits prompt and takes turns until one ends with a final answer, time

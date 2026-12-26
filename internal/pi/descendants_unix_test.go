@@ -3,10 +3,15 @@
 package pi
 
 import (
+	"bufio"
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"sync"
 	"syscall"
@@ -14,6 +19,8 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
+
+	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
 )
 
 // spawnHold launches a blocking fakepi in its own process group, so no test
@@ -150,16 +157,80 @@ func TestDescendantsOfRoots(t *testing.T) {
 	}
 }
 
-func TestDescendantKillRejectsReusedPID(t *testing.T) {
+func TestEndIdentifiedRejectsReusedPID(t *testing.T) {
 	cmd := spawnHold(t)
 	hold := identityOf(t, cmd.Process.Pid)
-	killIdentified([]ProcessIdentity{{PID: hold.PID, CreateTime: hold.CreateTime + 1}})
+	endIdentified([]ProcessIdentity{{PID: hold.PID, CreateTime: hold.CreateTime + 1}})
 	if !processAlive(hold.PID) {
-		t.Fatal("kill with another creation time hit the process")
+		t.Fatal("a signal for another creation time hit the process")
 	}
-	killIdentified([]ProcessIdentity{hold})
-	_ = cmd.Wait() // an unreaped child stays a zombie
+	started := time.Now()
+	endIdentified([]ProcessIdentity{hold})
+	// Nobody has waited for the process, so it is a zombie now.
+	if took := time.Since(started); runtime.GOOS == "linux" && took >= endGrace {
+		t.Errorf("waited %v for a zombie", took)
+	}
+	_ = cmd.Wait()
 	waitProcessGone(t, hold.PID)
+}
+
+func TestEndIdentifiedKillsWhatOutlivesSIGTERM(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "started-since.pid")
+	cmd := exec.Command("/bin/sh", "-c", `trap 'sleep 60 & echo $! > "$0"' TERM; echo ready; while :; do sleep 0.1; done`, pidFile)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	killLeftover(t, cmd.Process.Pid)
+	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	endIdentified([]ProcessIdentity{identityOf(t, cmd.Process.Pid)})
+
+	if err := cmd.Wait(); err == nil || err.Error() != "signal: killed" {
+		t.Errorf("Wait = %v, want killed", err)
+	}
+	startedSince := readPIDFile(t, pidFile)
+	killLeftover(t, startedSince)
+	waitProcessGone(t, startedSince)
+}
+
+// git removes its lock files on SIGTERM. Pi kills a running command when it gets
+// an abort, so the command has to end before that.
+func TestStoppedWorkerLetsACommandCleanUp(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	for _, tt := range []struct {
+		name   string
+		worker Worker
+		debug  *DebugSink
+	}{
+		{"timed out, with a wrap-up", spentWorker(), nil},
+		{"cancelled", New(fakePiBin), NewDebugSink(cancelOnLine{"tool=read status=started", cancel})},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, stop := context.WithTimeout(ctx, 30*time.Second)
+			defer stop()
+			lock := filepath.Join(t.TempDir(), "index.lock")
+			scripted := wrapUpScript(nil, settledTurn()...)
+			scripted.TriggerSequences["prompt"][0] = []script.Step{
+				{Shell: fmt.Sprintf(`trap 'rm "%[1]s"; exit' TERM; touch "%[1]s"; sleep 60 & wait`, lock)},
+				{WaitFile: lock},
+				reply(""),
+				emit(`{"type":"tool_execution_start","toolName":"read"}`),
+			}
+
+			result, _ := runScripted(t, ctx, tt.worker, scripted, WorkerRequest{Debug: tt.debug})
+
+			if _, err := os.Stat(lock); !os.IsNotExist(err) {
+				t.Errorf("%s run left the lock file of a command behind (%v)", result.Status, err)
+			}
+		})
+	}
 }
 
 func TestChildTreeKill(t *testing.T) {
