@@ -52,20 +52,18 @@ func (r repository) discard(ctx context.Context, root string, claimed Prepared) 
 // When a user has moved a checkout by hand, a record that matches only the path
 // or only the branch can be about that checkout.
 func (r repository) forgetCheckout(ctx context.Context, root string, claimed Prepared) error {
-	output, err := r.git(ctx, root, "worktree", "list", "--porcelain")
+	found, err := r.checkouts(ctx, root)
 	if err != nil {
 		return err
 	}
-	return eachListedWorktree(output, func(listed listedWorktree) error {
-		// The checkout is gone, so only its parent can be compared by identity.
-		dir, name := filepath.Split(listed.path)
-		if listed.branch != "refs/heads/"+claimed.Branch || name != claimed.Name || !samePath(dir, filepath.Dir(claimed.Path)) {
-			return nil
+	for _, c := range found {
+		if c.name == claimed.Name && c.branch == claimed.Branch {
+			// The second --force is for the lock that git holds while it is at work.
+			_, err := r.git(ctx, root, "worktree", "remove", "--force", "--force", c.path)
+			return err
 		}
-		// The second --force is for the lock that git holds while it is at work.
-		_, err := r.git(ctx, root, "worktree", "remove", "--force", "--force", listed.path)
-		return err
-	})
+	}
+	return nil
 }
 
 // deleteBranch deletes the claimed branch unless a hook has made a commit on it.

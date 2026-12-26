@@ -115,10 +115,16 @@ func (a *app) listWorktrees(ctx context.Context, format outputFormat) int {
 	if code != exitOK {
 		return code
 	}
+	entries = slices.DeleteFunc(entries, func(entry worktree.Entry) bool {
+		if entry.Problem != "" {
+			fmt.Fprintf(a.stderr, "pi-worker: worktree %q is not listed: %s\n", entry.Name, entry.Problem)
+		}
+		return entry.Problem != ""
+	})
 	if format == jsonOutput {
 		listed := make([]worktreeListEntry, 0, len(entries))
 		for _, entry := range entries {
-			listed = append(listed, worktreeListEntry(entry))
+			listed = append(listed, worktreeListEntry{entry.Name, entry.Path, entry.Branch, entry.Dirty, entry.Merged})
 		}
 		return a.printJSON("worktrees", struct {
 			SchemaVersion int                 `json:"schemaVersion"`

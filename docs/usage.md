@@ -644,10 +644,10 @@ pi-worker worktrees remove <name> [--yes] [--json]
   null). See [`docs/json-contracts.md`](./json-contracts.md) for the
   detailed JSON shape.
 
-- Inventory is strict: a malformed entry, a missing counterpart (checkout
-  without its branch or branch without its checkout), a mismatched
-  branch, or any locked, bare, prunable, or otherwise unprovable managed
-  pair is refused as an error and no list or removal proceeds.
+- Each worktree is judged by itself. When git is still making one, cannot
+  find its directory, or has another branch checked out there,
+  `worktrees list` leaves it out and names it on stderr with the reason.
+  `worktrees remove` refuses that worktree. The others are not affected.
 
 - `worktrees remove <name>` accepts only a clean checkout whose exact
   branch is merged into the caller’s current `HEAD`. A dirty checkout or
@@ -688,7 +688,7 @@ pi-worker worktrees remove <name> [--yes] [--json]
   `worktrees remove --json` emits no success document on either failure
   path.
 
-- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, dirty, not merged, or missing `--yes` when required), `9` for inventory or mutation failures and for the post-confirmation retry case.
+- Exit codes: `0` on success (including a declined confirmation or an empty list), `2` for usage or refusal (invalid name, not found, broken or unfinished, dirty, not merged, or missing `--yes` when required), `9` for inventory or mutation failures and for the post-confirmation retry case.
 
 ## Exact run command
 
@@ -1148,8 +1148,9 @@ pi-worker: warning: N workers share the writable current workspace; tasks must u
   made stays on the branch.
 - A start that is killed, or whose terminal is closed, cannot do that. Starts
   that were cancelled with version 1.4.0 or older often left something too.
-  What stays can make both `worktrees` commands fail. If no run with this name
-  has started, remove it with git:
+  A new run with this name is then refused, and `worktrees list` names an
+  unfinished checkout on stderr. If no run with this name has started, remove
+  it with git:
 
   ```sh
   git worktree remove --force --force .pi-worker/worktrees/<name>
