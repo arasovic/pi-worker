@@ -146,6 +146,7 @@ const expectedFiles = [
   "npm/generated/skills-rules.json",
   "npm/lib/external-inspection.mjs",
   "npm/lib/native.mjs",
+  "npm/lib/released-skills.mjs",
   "npm/lib/skill-install.mjs",
   "npm/lib/skill-receipt.mjs",
   "npm/lib/skill-rules.mjs",
