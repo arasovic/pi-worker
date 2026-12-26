@@ -179,7 +179,7 @@ jobs:
       - name: Build release snapshot
         run: |
           go run ./tools/release \
-            --version v0.1.0 \
+            --version "v$(node -p 'require("./package.json").version')" \
             --commit "$(git rev-parse HEAD)" \
             --build-date 2026-08-11T00:00:00Z \
             --output dist
@@ -190,6 +190,8 @@ jobs:
       - name: Install packed package with npm of Node.js and npm 12
         run: |
           set -euo pipefail
+          # The runner sets this, and both installs would share one receipt.
+          unset XDG_CONFIG_HOME
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           mkdir -p "$tmp/home" "$tmp/prefix"
