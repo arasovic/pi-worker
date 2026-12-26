@@ -1,10 +1,12 @@
 package worktree
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Entry describes one managed worktree, the checkout at
@@ -15,10 +17,14 @@ type Entry struct {
 	Branch string
 	Dirty  bool
 	Merged bool
+	// Problem says why the checkout cannot be judged, for example because git is
+	// still making it. Dirty and Merged mean something only without it.
+	Problem string
 }
 
 // List returns the managed worktrees sorted by name. Merged is judged against
-// the HEAD of cwd. Nothing is changed.
+// the HEAD of cwd. Each worktree is judged by itself, so a broken one does not
+// get in the way of the others. Nothing is changed.
 func List(ctx context.Context, cwd string) ([]Entry, error) {
 	return newRepository().list(ctx, cwd)
 }
@@ -32,64 +38,88 @@ func (r repository) list(ctx context.Context, cwd string) ([]Entry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve caller HEAD: %w", err)
 	}
-	checkouts, err := r.checkouts(ctx, root)
+	found, err := r.checkouts(ctx, root)
 	if err != nil {
 		return nil, err
 	}
-	merged, err := r.branches(ctx, root, "list merged run branches", "--merged="+head)
+	merged, err := r.git(ctx, root, "for-each-ref", "--merged="+head, "--format=%(refname:lstrip=2)", "refs/heads/"+branchPrefix)
 	if err != nil {
 		return nil, err
 	}
+	mergedBranches := strings.Fields(merged)
 
-	entries := make([]Entry, 0, len(checkouts))
-	for _, name := range slices.Sorted(maps.Keys(checkouts)) {
-		ref := checkouts[name]
-		dirty, err := r.checkoutHasChanges(ctx, ref.path)
-		if err != nil {
-			return nil, fmt.Errorf("inspect worktree %q: %w", ref.path, err)
+	entries := make([]Entry, 0, len(found))
+	for _, c := range found {
+		entry := Entry{Name: c.name, Path: c.path, Branch: BranchFor(c.name), Problem: c.problem()}
+		if entry.Problem == "" {
+			entry.Merged = slices.Contains(mergedBranches, entry.Branch)
+			if entry.Dirty, err = r.checkoutHasChanges(ctx, c.path); err != nil {
+				entry.Problem = err.Error()
+			}
 		}
-		_, isMerged := merged[name]
-		entries = append(entries, Entry{Name: name, Path: ref.path, Branch: ref.branch, Dirty: dirty, Merged: isMerged})
+		entries = append(entries, entry)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err // which is no problem of a worktree
+	}
+	slices.SortFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Name, b.Name) })
 	return entries, nil
 }
 
-// checkouts returns the managed checkouts by name. Each must have its branch,
-// and each managed branch its checkout.
-func (r repository) checkouts(ctx context.Context, root string) (map[string]entryRef, error) {
-	output, err := r.git(ctx, root, "worktree", "list", "--porcelain")
-	if err != nil {
-		return nil, fmt.Errorf("list worktrees: %w", err)
-	}
-	checkouts, err := parseManagedWorktreeList(root, output)
-	if err != nil {
-		return nil, err
-	}
-	branches, err := r.branches(ctx, root, "list run branches")
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range slices.Sorted(maps.Keys(checkouts)) {
-		if _, ok := branches[name]; !ok {
-			return nil, fmt.Errorf("managed checkout %q is missing branch %q", checkouts[name].path, checkouts[name].branch)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(branches)) {
-		if _, ok := checkouts[name]; !ok {
-			return nil, fmt.Errorf("managed branch %q is missing its checkout", BranchFor(name))
-		}
-	}
-	return checkouts, nil
+// listedCheckout is a managed checkout as git lists it.
+type listedCheckout struct {
+	name, path string
+	branch     string // empty when none is checked out
+	// state is git's own line about a checkout that it holds a lock on or cannot
+	// find, such as "locked initializing" for one that it is making.
+	state string
 }
 
-// branches returns the names of the managed branches that filters select.
-func (r repository) branches(ctx context.Context, root, step string, filters ...string) (map[string]struct{}, error) {
-	args := append([]string{"for-each-ref"}, filters...)
-	output, err := r.git(ctx, root, append(args, "--format=%(refname)", "refs/heads")...)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", step, err)
+// problem says why this is not a finished checkout on its own branch, or
+// returns "".
+func (c listedCheckout) problem() string {
+	switch {
+	case c.state != "":
+		return fmt.Sprintf("git says %q", c.state)
+	case c.branch == "":
+		return "it is on no branch"
+	case c.branch != BranchFor(c.name):
+		return fmt.Sprintf("it is on branch %q", c.branch)
 	}
-	return parseManagedBranchNames(output)
+	return ""
+}
+
+// checkouts returns the managed checkouts of the main worktree root and leaves
+// out every other worktree. A run branch without a checkout is no sign of a
+// broken one. Its checkout can belong to another main worktree of a
+// --separate-git-dir repository.
+func (r repository) checkouts(ctx context.Context, root string) ([]listedCheckout, error) {
+	output, err := r.git(ctx, root, "worktree", "list", "--porcelain")
+	if err != nil {
+		return nil, err
+	}
+	var listed []listedCheckout
+	for line := range strings.Lines(output) {
+		line = strings.TrimSuffix(line, "\n")
+		label, value, _ := strings.Cut(line, " ")
+		if label == "worktree" {
+			listed = append(listed, listedCheckout{name: filepath.Base(value), path: value})
+		}
+		if len(listed) == 0 {
+			continue
+		}
+		switch last := &listed[len(listed)-1]; label {
+		case "branch":
+			last.branch = strings.TrimPrefix(value, "refs/heads/")
+		case "locked", "prunable":
+			last.state = line
+		}
+	}
+	dir := managedDir(root)
+	return slices.DeleteFunc(listed, func(c listedCheckout) bool {
+		// The checkout can be gone, so only its parent is compared by identity.
+		return !ValidName(c.name) || !samePath(filepath.Dir(c.path), dir)
+	}), nil
 }
 
 func (r repository) checkoutHasChanges(ctx context.Context, path string) (bool, error) {

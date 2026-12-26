@@ -142,13 +142,14 @@ func TestRepositoryReachedThroughASymlink(t *testing.T) {
 	if want := filepath.Join(managedDir(link), "alpha"); alpha.Path != want {
 		t.Errorf("Path = %q, want the caller's spelling %q", alpha.Path, want)
 	}
-	if got := mustList(t, link); len(got) != 2 || got[0].Path == alpha.Path {
-		t.Fatalf("List = %+v, want two entries in the physical spelling", got)
+	listed := mustList(t, link)
+	if len(listed) != 2 || listed[0].Path == alpha.Path {
+		t.Fatalf("List = %+v, want two entries in the physical spelling", listed)
 	}
 	if err := RemoveUntouched(t.Context(), root, alpha); err != nil {
 		t.Errorf("RemoveUntouched from the physical root: %v", err)
 	}
-	if err := Remove(t.Context(), link, entryOf(beta, false, true)); err != nil {
+	if err := Remove(t.Context(), link, listed[1]); err != nil {
 		t.Errorf("Remove through the link: %v", err)
 	}
 	requireGone(t, root, alpha)

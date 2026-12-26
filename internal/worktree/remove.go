@@ -21,11 +21,8 @@ func (r repository) remove(ctx context.Context, cwd string, expected Entry) erro
 	if err != nil {
 		return err
 	}
-	if !samePath(fresh.Path, expected.Path) || fresh.Branch != expected.Branch || fresh.Dirty != expected.Dirty || fresh.Merged != expected.Merged {
+	if fresh != expected {
 		return errChanged(expected.Name)
-	}
-	if err := ValidateRemove(fresh); err != nil {
-		return err
 	}
 	return r.removeCheckout(ctx, cwd, fresh, "branch", "-d", fresh.Branch)
 }
@@ -34,6 +31,9 @@ func (r repository) remove(ctx context.Context, cwd string, expected Entry) erro
 func ValidateRemove(wt Entry) error {
 	if !ValidName(wt.Name) {
 		return fmt.Errorf("invalid worktree name %q", wt.Name)
+	}
+	if wt.Problem != "" {
+		return fmt.Errorf("refuse to remove worktree %q: %s", wt.Name, wt.Problem)
 	}
 	if wt.Dirty {
 		return fmt.Errorf("refuse to remove worktree %q: checkout is dirty", wt.Name)

@@ -18,6 +18,8 @@ const ignoredFilesNotice = "files git ignores in this checkout (for example buil
 
 var probeWorktree = worktree.Entry{Name: "probe", Path: "/work/probe", Branch: "run/probe", Merged: true}
 
+var unfinishedWorktree = worktree.Entry{Name: "probe", Path: "/work/probe", Branch: "run/probe", Problem: `git says "locked"`}
+
 // probeQuestion is all a removal of probeWorktree writes before the answer.
 const probeQuestion = "NAME     PATH           BRANCH       DIRTY    MERGED\n" +
 	"probe    /work/probe    run/probe    false    true\n" + ignoredFilesNotice +
@@ -32,6 +34,7 @@ func TestWorktreesList(t *testing.T) {
 		{Name: "alpha", Path: "/a repo/alpha", Branch: "run/alpha", Merged: true},
 		{Name: "bravo", Path: "/a repo/bravo", Branch: "run/bravo", Dirty: true},
 	}
+	const unfinished = "pi-worker: worktree \"probe\" is not listed: git says \"locked\"\n"
 	for _, test := range []struct {
 		args    string
 		entries []worktree.Entry
@@ -48,6 +51,8 @@ func TestWorktreesList(t *testing.T) {
 			`{"name":"bravo","path":"/a repo/bravo","branch":"run/bravo","dirty":true,"merged":false}]}` + "\n"},
 		{args: "worktrees list", stdout: "no managed worktrees\n"},
 		{args: "worktrees list --json", stdout: `{"schemaVersion":1,"worktrees":[]}` + "\n"},
+		{args: "worktrees list", entries: []worktree.Entry{unfinishedWorktree}, stdout: "no managed worktrees\n", stderr: unfinished},
+		{args: "worktrees list --json", entries: []worktree.Entry{unfinishedWorktree}, stdout: `{"schemaVersion":1,"worktrees":[]}` + "\n", stderr: unfinished},
 		{args: "worktrees list", err: errors.New("git failed"), code: 9, stderr: "pi-worker: list worktrees: git failed\n"},
 	} {
 		cli := newTestCLI()
@@ -145,6 +150,7 @@ func TestWorktreesRemoveRefusals(t *testing.T) {
 		{"ghost", probeWorktree, `pi-worker: worktree "ghost" not found`},
 		{"probe", dirty, `pi-worker: refuse to remove worktree "probe": checkout is dirty`},
 		{"probe", unmerged, `pi-worker: refuse to remove worktree "probe": branch "run/probe" is not merged`},
+		{"probe", unfinishedWorktree, `pi-worker: refuse to remove worktree "probe": git says "locked"`},
 	} {
 		// On a terminal, so that a refusal that came late would ask first.
 		cli := newTestCLI()

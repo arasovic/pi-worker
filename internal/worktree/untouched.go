@@ -27,8 +27,7 @@ func (r repository) removeUntouched(ctx context.Context, cwd string, expected Pr
 		return err
 	}
 
-	// A listing would also check the other worktrees. An old one may be broken,
-	// and another start may be making or removing its own right now.
+	// A listing would run git status in every other worktree too.
 	dirty, err := r.checkoutHasChanges(ctx, expected.Path)
 	if err != nil {
 		return err
