@@ -270,9 +270,9 @@ Files git ignores in the checkout are deleted with the checkout. If
 branch deletion fails after checkout removal, the command makes one bounded
 non-force attempt to restore that exact checkout from the still-existing
 branch and still exits `9` without success output. If restoration also fails,
-the error reports both failures; the branch is never force-deleted and remains
-available for manual recovery. `worktrees remove --json` emits no success
-document on either failure path.
+the error reports both failures and the branch remains available for manual
+recovery. `worktrees remove --json` emits no success document on either failure
+path.
 
 Refusals (worktree not found, broken or unfinished, in use, checkout dirty,
 branch not merged, or missing `--yes`) and inventory or removal failures emit no
