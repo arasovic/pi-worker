@@ -22,7 +22,7 @@ const SUPERPOWERS_MARKER = pieces(".", "super", "powers");
 const PRIVATE_PATH_MARKERS = Object.freeze([CODEX_MARKER, SUPERPOWERS_MARKER]);
 const PRIVATE_CONTENT_MARKERS = Object.freeze([MACHINE_HOME_MARKER, SUPERPOWERS_MARKER]);
 const CODEX_CONTENT_ALLOWLIST = new Set([
-  "npm/generated/skills-rules.json",
+  "internal/skillinstall/agents.json",
   "npm/scripts/extract-skills-rules.mjs",
   "npm/test/skill-rules.test.mjs",
 ]);

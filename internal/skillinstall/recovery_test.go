@@ -24,6 +24,13 @@ func TestInspectBlockedRecovery(t *testing.T) {
 		want []string
 	}{
 		{name: "unmanaged skill", edit: func(*testing.T, *fixture) {}, want: globalRemove()},
+		{name: "changed skill and a link of an agent to it", edit: func(t *testing.T, f *fixture) {
+			change(t, f.skill)
+			link := filepath.Join(f.root, "links", "pi-worker")
+			makeDir(t, filepath.Dir(link))
+			replaceWithLink(t, link, f.skill.Path)
+			f.receipt.AffectedTargets = []AffectedTarget{affectedAt(f.skill.Path, AffectedDrifted), affectedAt(link, AffectedUnmanaged)}
+		}, want: globalRemove()},
 		{name: "drifted target", edit: func(t *testing.T, f *fixture) {
 			change(t, f.project)
 			f.receipt.AffectedTargets = []AffectedTarget{affectedAt(f.project.Path, AffectedDrifted)}

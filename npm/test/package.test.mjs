@@ -127,7 +127,7 @@ function runStage(packageRoot, dist = join(packageRoot, "dist")) {
 }
 
 function copyPackageFixture(root) {
-  for (const path of ["package.json", "README.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES", "skills", "npm/bin", "npm/generated", "npm/lib", "npm/scripts", "npm/test", "go.mod", "go.sum", "tools", "compat", "internal/pipin", "internal/piversion", "internal/releasenotice"]) {
+  for (const path of ["package.json", "README.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", "THIRD_PARTY_NOTICES", "skills", "npm/bin", "npm/lib", "npm/scripts", "npm/test", "go.mod", "go.sum", "tools", "compat", "internal/pipin", "internal/piversion", "internal/releasenotice", "internal/skillinstall"]) {
     cpSync(join(repository, path), join(root, path), { recursive: true });
   }
   git(root, "init", "--quiet");
@@ -142,16 +142,14 @@ const expectedFiles = [
   "README.md",
   "SECURITY.md",
   "THIRD_PARTY_NOTICES",
+  "internal/skillinstall/agents.json",
   "npm/bin/pi-worker.mjs",
-  "npm/generated/skills-rules.json",
-  "npm/lib/external-inspection.mjs",
   "npm/lib/native.mjs",
   "npm/lib/released-skills.mjs",
   "npm/lib/skill-install-command.mjs",
   "npm/lib/skill-install.mjs",
   "npm/lib/skill-receipt.mjs",
   "npm/lib/skill-rules.mjs",
-  "npm/lib/skill-status.mjs",
   "npm/lib/skill-tree.mjs",
   "npm/native/darwin-arm64/pi-worker",
   "npm/native/darwin-x64/pi-worker",
@@ -437,7 +435,7 @@ test("prepack executes the configured notice, skill-rule, hygiene, and Pi-versio
 
   const cases = [
     ["notice", (root) => writeFileSync(join(root, "THIRD_PARTY_NOTICES"), "controlled failure\n")],
-    ["skills rules", (root) => writeFileSync(join(root, "npm/generated/skills-rules.json"), "{}\n")],
+    ["skills rules", (root) => writeFileSync(join(root, "internal/skillinstall/agents.json"), "{}\n")],
     ["hygiene", (root) => writeFileSync(join(root, "README.md"), `private ${["/Us", "ers/example"].join("")}\n`)],
     ["Pi pin", (root) => writeFileSync(join(root, "compat/pi/package.json"), `{\n  \"dependencies\": {\n    \"@earendil-works/pi-coding-agent\": \"9.9.9\"\n  }\n}\n`)],
   ];
@@ -462,7 +460,7 @@ test("manifest allowlist includes all ignored binaries and excludes npm/test", (
 
 test("manifest exposes one non-duplicated local verification pipeline", () => {
   const manifest = JSON.parse(readFileSync(join(repository, "package.json"), "utf8"));
-  assert.equal(manifest.scripts["check:rules"], "node npm/scripts/extract-skills-rules.mjs --check npm/generated/skills-rules.json");
+  assert.equal(manifest.scripts["check:rules"], "node npm/scripts/extract-skills-rules.mjs --check internal/skillinstall/agents.json");
   assert.equal(manifest.scripts["check:notices"], "go run ./tools/notices --check THIRD_PARTY_NOTICES");
   assert.equal(manifest.scripts["check:piversion"], "go run ./tools/piversion --check");
   assert.equal(manifest.scripts["check:hygiene"], "node npm/scripts/check-hygiene.mjs");

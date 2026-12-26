@@ -126,6 +126,9 @@ func (a *app) skillStatus(ctx context.Context, format outputFormat) int {
 	if err != nil {
 		return a.fail("inspect skill status: %v", err)
 	}
+	if err := inspection.ExternalInspection.Err; err != nil {
+		fmt.Fprintf(a.stderr, "pi-worker: external skill inspection unavailable: %v\n", err)
+	}
 
 	code = exitOK
 	if inspection.Status != skillinstall.StatusVerified {
@@ -165,9 +168,15 @@ func printSkillStatus(w io.Writer, inspection skillinstall.Inspection) {
 	if len(inspection.ExternalInspection.Targets) > 0 {
 		fmt.Fprintln(w, "external-targets:")
 		for _, target := range inspection.ExternalInspection.Targets {
-			fmt.Fprintf(w, "- %s (%s)\n", shownSkillValue(target.Path), shownSkillValue(string(target.Identity)))
+			fmt.Fprintf(w, "- %s (%s)\n", shownSkillValue(target.Path), externalIdentityMeaning[target.Identity])
 		}
 	}
+}
+
+var externalIdentityMeaning = map[skillinstall.ExternalIdentity]string{
+	skillinstall.ExternalIdentityCurrent: "current; externally managed; may be stale",
+	skillinstall.ExternalIdentityUnknown: "unknown; possibly newer version; inspect manually",
+	skillinstall.ExternalIdentityNone:    "no recognized identity; inspect manually",
 }
 
 // printSkillList prints a heading and its values, and nothing when there are

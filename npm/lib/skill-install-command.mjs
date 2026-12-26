@@ -1,7 +1,7 @@
 import process from "node:process";
 
+import { runNative } from "./native.mjs";
 import { installSkill } from "./skill-install.mjs";
-import { runSkillStatus } from "./skill-status.mjs";
 
 const EXIT_CANCELLED = 8;
 
@@ -16,5 +16,5 @@ export async function runSkillInstall({ binary, json }) {
     return EXIT_CANCELLED;
   }
   if (outcome !== "installed") process.stderr.write(`pi-worker: ${diagnostic}\n`);
-  return runSkillStatus({ binary, json });
+  return runNative(binary, ["skill", "status", ...(json ? ["--json"] : [])]);
 }

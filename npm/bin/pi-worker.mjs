@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { fileURLToPath } from "node:url";
-import { constants } from "node:os";
 import process from "node:process";
 
 import {
@@ -21,30 +20,14 @@ function unsupportedPlatformDiagnostic(error) {
     .slice(0, 200) || "Unsupported platform/architecture";
 }
 
-// Node ignores SIGPIPE, so a write to a pipe with no reader fails with EPIPE
-// instead of ending the process. End with the status the native binary gets in
-// the same pipeline.
-for (const stream of [process.stdout, process.stderr]) {
-  stream.on("error", (error) => {
-    if (error?.code === "EPIPE") {
-      process.exit(128 + constants.signals.SIGPIPE);
-    }
-    throw error;
-  });
-}
-
 try {
   const packageRoot = fileURLToPath(new URL("../..", import.meta.url));
   const target = nativeTarget();
   const binary = nativePath(packageRoot, target.platform, target.arch);
   const args = process.argv.slice(2);
   const json = args[2] === "--json";
-  const skillCommand = args[0] === "skill" && args.length === (json ? 3 : 2) ? args[1] : undefined;
 
-  if (skillCommand === "status") {
-    const { runSkillStatus } = await import("../lib/skill-status.mjs");
-    process.exitCode = await runSkillStatus({ binary, json });
-  } else if (skillCommand === "install") {
+  if (args[0] === "skill" && args[1] === "install" && args.length === (json ? 3 : 2)) {
     const { runSkillInstall } = await import("../lib/skill-install-command.mjs");
     process.exitCode = await runSkillInstall({ binary, json });
   } else {

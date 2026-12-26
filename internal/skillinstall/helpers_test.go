@@ -84,11 +84,23 @@ func writeReceipt(t *testing.T, receipt Receipt) string {
 
 func inspect(t *testing.T, receipt Receipt) Inspection {
 	t.Helper()
-	inspection, err := Inspect(writeReceipt(t, receipt))
+	inspection, err := inspectReceipt(writeReceipt(t, receipt))
 	if err != nil {
-		t.Fatalf("Inspect() error = %v", err)
+		t.Fatalf("inspectReceipt() error = %v", err)
 	}
 	return inspection
+}
+
+// newHome makes an empty directory the home directory and clears the variables
+// that move the directory of an agent.
+func newHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, name := range []string{"AUTOHAND_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "HERMES_HOME", "VIBE_HOME", "XDG_CONFIG_HOME"} {
+		t.Setenv(name, "")
+	}
+	return home
 }
 
 func writeFile(t *testing.T, path, content string) {

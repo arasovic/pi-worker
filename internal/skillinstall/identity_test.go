@@ -10,34 +10,34 @@ func TestSkillIdentity(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		change func(t *testing.T, root string)
-		want   bool
+		want   ExternalIdentity
 	}{
-		{name: "installed skill", change: func(*testing.T, string) {}, want: true},
-		{name: "no marker", change: func(t *testing.T, root string) {
-			removeFile(t, filepath.Join(root, IdentityFile))
-		}},
+		{name: "installed skill", change: func(*testing.T, string) {}, want: ExternalIdentityCurrent},
+		{name: "linked directory", change: moveAndLink, want: ExternalIdentityCurrent},
 		{name: "marker with other content", change: func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, IdentityFile), "changed\n")
-		}},
+		}, want: ExternalIdentityUnknown},
+		{name: "no marker", change: func(t *testing.T, root string) {
+			removeFile(t, filepath.Join(root, IdentityFile))
+		}, want: ExternalIdentityNone},
 		{name: "linked marker", change: func(t *testing.T, root string) {
 			moveAndLink(t, filepath.Join(root, IdentityFile))
-		}},
+		}, want: ExternalIdentityNone},
 		{name: "no skill file", change: func(t *testing.T, root string) {
 			removeFile(t, filepath.Join(root, skillFile))
-		}},
+		}, want: ExternalIdentityNone},
 		{name: "linked skill file", change: func(t *testing.T, root string) {
 			moveAndLink(t, filepath.Join(root, skillFile))
-		}},
+		}, want: ExternalIdentityNone},
 		{name: "skill file without metadata", change: func(t *testing.T, root string) {
 			writeFile(t, filepath.Join(root, skillFile), "# notes\n")
-		}},
-		{name: "linked directory", change: moveAndLink},
+		}, want: ExternalIdentityNone},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := installSkill(t, filepath.Join(t.TempDir(), "pi-worker")).Path
 			test.change(t, root)
-			if got := hasValidSkillIdentity(root); got != test.want {
-				t.Fatalf("hasValidSkillIdentity() = %v, want %v", got, test.want)
+			if got, err := identityOf(root); err != nil || got != test.want {
+				t.Fatalf("identityOf() = %q, %v, want %q", got, err, test.want)
 			}
 		})
 	}

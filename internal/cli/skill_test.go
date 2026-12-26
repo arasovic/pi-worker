@@ -30,6 +30,7 @@ func TestSkillStatusHuman(t *testing.T) {
 		inspection skillinstall.Inspection
 		code       int
 		stdout     string
+		stderr     string
 	}{
 		{
 			name: "everything",
@@ -43,7 +44,7 @@ func TestSkillStatusHuman(t *testing.T) {
 				Recovery:        []string{skillinstall.SafeRecoveryCommand},
 				ExternalInspection: skillinstall.ExternalInspection{
 					State:   skillinstall.ExternalInspectionPerformed,
-					Targets: []skillinstall.ExternalTarget{{Path: "/external\rforged", Identity: skillinstall.ExternalIdentityLegacy}},
+					Targets: []skillinstall.ExternalTarget{{Path: "/external\rforged", Identity: skillinstall.ExternalIdentityCurrent}},
 				},
 			},
 			stdout: "status: stale\n" +
@@ -53,22 +54,23 @@ func TestSkillStatusHuman(t *testing.T) {
 				"affected-targets:\n- /affected 1 (drifted)\n  - " + strings.Repeat("x", 1024) + "\n  - " + strings.Repeat("y", 1023) + "…\n" +
 				"recovery:\n- pi-worker skill install\n" +
 				"external-inspection: performed\n" +
-				"external-targets:\n- /external forged (legacy)\n",
+				"external-targets:\n- /external forged (current; externally managed; may be stale)\n",
 		},
 		{
 			name: "nothing to list",
 			inspection: skillinstall.Inspection{
 				Status: skillinstall.StatusVerified, ReceiptPath: "/r",
-				ExternalInspection: skillinstall.ExternalInspection{State: skillinstall.ExternalInspectionUnavailable},
+				ExternalInspection: skillinstall.ExternalInspection{State: skillinstall.ExternalInspectionUnavailable, Err: errors.New("broken link")},
 			},
 			stdout: "status: verified\nreceipt-path: /r\nexternal-inspection: unavailable\n",
+			stderr: "pi-worker: external skill inspection unavailable: broken link\n",
 		},
 	} {
 		cli := newTestCLI()
 		cli.useInspection(test.inspection, nil)
 		code, stdout, stderr := cli.run(t, []string{"skill", "status"}, "")
-		if code != test.code || stdout != test.stdout || stderr != "" {
-			t.Errorf("%s = (%d, %q, %q), want (%d, %q)", test.name, code, stdout, stderr, test.code, test.stdout)
+		if code != test.code || stdout != test.stdout || stderr != test.stderr {
+			t.Errorf("%s = (%d, %q, %q), want (%d, %q, %q)", test.name, code, stdout, stderr, test.code, test.stdout, test.stderr)
 		}
 	}
 }
@@ -82,24 +84,25 @@ func TestSkillStatusJSON(t *testing.T) {
 		Recovery:        []string{"redo"},
 		ExternalInspection: skillinstall.ExternalInspection{
 			State:   skillinstall.ExternalInspectionPerformed,
-			Targets: []skillinstall.ExternalTarget{{Path: "/e", Identity: skillinstall.ExternalIdentityLegacy}},
+			Targets: []skillinstall.ExternalTarget{{Path: "/e", Identity: skillinstall.ExternalIdentityUnknown}},
 		},
 	}, nil)
 	code, stdout, stderr := cli.run(t, []string{"skill", "status", "--json"}, "")
 	want := `{"schemaVersion":1,"receiptPath":"/r","status":"drifted","installerVersion":"0.5.0","programVersion":"0.6.0",` +
 		`"verifiedTargets":["/v"],"trackedTargets":["/v","/a"],"affectedTargets":[{"path":"/a","state":"drifted","recovery":["fix"]}],` +
-		`"recovery":["redo"],"externalInspection":{"state":"performed","targets":[{"path":"/e","identity":"legacy"}]}}` + "\n"
+		`"recovery":["redo"],"externalInspection":{"state":"performed","targets":[{"path":"/e","identity":"unknown"}]}}` + "\n"
 	if code != 3 || stdout != want || stderr != "" {
 		t.Errorf("drifted = (%d, %q, %q), want exit 3 and %q", code, stdout, stderr, want)
 	}
 
 	// The real inspection, of a receipt that does not exist and of a corrupt one.
+	t.Setenv("HOME", t.TempDir())
 	cli = newTestCLI()
 	path := filepath.Join(t.TempDir(), "skill-install.json")
 	cli.useReceiptPath(path)
 	code, stdout, stderr = cli.run(t, []string{"skill", "status", "--json"}, "")
 	want = fmt.Sprintf(`{"schemaVersion":1,"receiptPath":%q,"status":"missing","verifiedTargets":[],"trackedTargets":[],"affectedTargets":[],`+
-		`"recovery":["pi-worker skill install"],"externalInspection":{"state":"unavailable","targets":[]}}`, path) + "\n"
+		`"recovery":["pi-worker skill install"],"externalInspection":{"state":"performed","targets":[]}}`, path) + "\n"
 	if code != 3 || stdout != want || stderr != "" {
 		t.Errorf("missing = (%d, %q, %q), want exit 3 and %q", code, stdout, stderr, want)
 	}

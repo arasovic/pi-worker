@@ -138,13 +138,14 @@ func TestInspectStatus(t *testing.T) {
 
 // The lists are empty and not nil, so the CLI prints them as [].
 func TestInspectMissingReceipt(t *testing.T) {
+	newHome(t)
 	path := filepath.Join(t.TempDir(), "skill-install.json")
 	got, err := Inspect(path)
 	want := Inspection{
 		SchemaVersion: 1, ReceiptPath: path, Status: StatusMissing,
 		VerifiedTargets: []string{}, TrackedTargets: []string{}, AffectedTargets: []AffectedTarget{},
 		Recovery:           []string{reinstall},
-		ExternalInspection: ExternalInspection{State: ExternalInspectionUnavailable, Targets: []ExternalTarget{}},
+		ExternalInspection: ExternalInspection{State: ExternalInspectionPerformed, Targets: []ExternalTarget{}},
 	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("Inspect() = %#v, %v, want %#v", got, err, want)

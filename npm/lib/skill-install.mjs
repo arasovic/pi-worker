@@ -729,7 +729,7 @@ export async function installSkill(options = {}) {
   // Rules loading says nothing about installed target state: no target
   // inventory exists yet, so a validated prior receipt is safe to restore.
   try {
-    rules = load(options.rulesPath ?? path.join(packageRoot, "npm", "generated", "skills-rules.json"));
+    rules = load(options.rulesPath ?? path.join(packageRoot, "internal", "skillinstall", "agents.json"));
   } catch {
     return restorePriorReceiptAfterPackageOnlyFailure("unable to load the directories of the coding agents");
   }

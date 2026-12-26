@@ -27,40 +27,6 @@ const (
 	StatusStale InspectionStatus = "stale"
 )
 
-// ExternalInspectionState says whether installs that the receipt does not name
-// were looked for.
-type ExternalInspectionState string
-
-// The external inspection states.
-const (
-	ExternalInspectionPerformed   ExternalInspectionState = "performed"
-	ExternalInspectionUnavailable ExternalInspectionState = "unavailable"
-)
-
-// ExternalIdentity says whose skill an external target holds.
-type ExternalIdentity string
-
-// The external identities.
-const (
-	ExternalIdentityCurrent ExternalIdentity = "current"
-	ExternalIdentityLegacy  ExternalIdentity = "legacy"
-	ExternalIdentityUnknown ExternalIdentity = "unknown"
-	ExternalIdentityNone    ExternalIdentity = "none"
-)
-
-// ExternalTarget is one install that the receipt does not name.
-type ExternalTarget struct {
-	Path     string           `json:"path"`
-	Identity ExternalIdentity `json:"identity"`
-}
-
-// ExternalInspection is the result of looking for external targets. Inspect does
-// not look, so it reports unavailable.
-type ExternalInspection struct {
-	State   ExternalInspectionState `json:"state"`
-	Targets []ExternalTarget        `json:"targets"`
-}
-
 // Inspection is the status document of an install.
 type Inspection struct {
 	SchemaVersion      int                `json:"schemaVersion"`
@@ -75,9 +41,18 @@ type Inspection struct {
 	ExternalInspection ExternalInspection `json:"externalInspection"`
 }
 
-// Inspect compares the receipt at path with the files it names. A missing
-// receipt is a status and not an error.
+// Inspect compares the receipt at path with the files it names, and looks for
+// installs that it does not name. A missing receipt is a status and not an error.
 func Inspect(path string) (Inspection, error) {
+	insp, err := inspectReceipt(path)
+	if err != nil {
+		return Inspection{}, err
+	}
+	insp.ExternalInspection = inspectExternal(insp.TrackedTargets)
+	return insp, nil
+}
+
+func inspectReceipt(path string) (Inspection, error) {
 	receipt, err := Load(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		insp := newInspection(path, StatusMissing)
@@ -126,10 +101,6 @@ func newInspection(path string, status InspectionStatus) Inspection {
 		TrackedTargets:  []string{},
 		AffectedTargets: []AffectedTarget{},
 		Recovery:        []string{},
-		ExternalInspection: ExternalInspection{
-			State:   ExternalInspectionUnavailable,
-			Targets: []ExternalTarget{},
-		},
 	}
 }
 
@@ -198,7 +169,7 @@ func mayRemoveGlobally(r Receipt, found targetReport) bool {
 		clean := filepath.Clean(affected.Path)
 		switch affected.State {
 		case AffectedUnmanaged:
-			if filepath.Base(clean) != "pi-worker" || !hasValidSkillIdentity(affected.Path) || !asksToBackUp(affected) {
+			if filepath.Base(clean) != skillName || !holdsSkill(affected.Path) || !asksToBackUp(affected) {
 				return false
 			}
 		case AffectedDrifted:
