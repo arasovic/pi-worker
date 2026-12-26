@@ -1476,6 +1476,10 @@ it gets.
   `worker N [model=provider/model thinking=level]:`.
   - Completed worker output goes to stdout.
   - Failed/errored worker output goes to stderr.
+- When stdout cannot be written, for example on a full disk, stderr says so and
+  the exit code is `9`, or the code of the failure if the command failed too. This
+  goes for every command. What the command did stays done: `runs wait <id>`
+  prints the result of a run again, and `runs list` shows a run whose id was lost.
 - Human output cannot control the terminal. Answers, error messages, file names
   and the output of a `--verify` command can contain control characters. A
   sequence that starts with `ESC [`, such as a colour or a cursor movement, is

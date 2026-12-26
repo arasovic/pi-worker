@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -65,6 +66,27 @@ func TestDispatchAndVersion(t *testing.T) {
 		code, stdout, stderr := newTestCLI().run(t, test.args, "")
 		if code != test.code || stdout != test.stdout || stderr != test.stderr {
 			t.Errorf("%q = (%d, %q, %q), want (%d, %q, %q)", test.args, code, stdout, stderr, test.code, test.stdout, test.stderr)
+		}
+	}
+}
+
+// fullDisk refuses the first write and has space again for the next one.
+type fullDisk struct{ refused bool }
+
+func (d *fullDisk) Write(p []byte) (int, error) {
+	if d.refused {
+		return len(p), nil
+	}
+	d.refused = true
+	return 0, errors.New("no space left on device")
+}
+
+func TestLostOutputIsAFailure(t *testing.T) {
+	for args, want := range map[string]int{"version": exitInternal, "skill status": exitNotReady} {
+		var stderr bytes.Buffer
+		code := newTestCLI().app(nil, &fullDisk{}, &stderr).run(strings.Fields(args))
+		if code != want || stderr.String() != "pi-worker: no space left on device\n" {
+			t.Errorf("%s = %d, %q, want %d and the reason", args, code, stderr.String(), want)
 		}
 	}
 }

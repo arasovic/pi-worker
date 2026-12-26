@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,7 +64,19 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return newApp(stdin, stdout, stderr, systemEnvironment()).run(args)
 }
 
+// run runs one command line. When output of the command was lost, for example on
+// a full disk, it says so and does not end as a success.
 func (a *app) run(args []string) int {
+	stdout := &checkedWriter{Writer: a.stdout}
+	a.stdout = stdout
+	code := a.dispatch(args)
+	if stdout.err != nil {
+		return cmp.Or(code, a.fail("%v", stdout.err))
+	}
+	return code
+}
+
+func (a *app) dispatch(args []string) int {
 	if len(args) == 0 {
 		printUsage(a.stderr)
 		return exitUsage
