@@ -129,7 +129,8 @@ func TestMarkedFilesAreMeasured(t *testing.T) {
 	wantUndeclared(t, report, "assumed.txt", "deleted.txt")
 }
 
-// Each of these settings tells git to overlook one of the three changes.
+// Each of these settings tells git to overlook one of the three changes. The
+// monitor overlooks them all, because it names no file.
 func TestSettingsCannotHideAChange(t *testing.T) {
 	t.Parallel()
 	dir := newRepo(t)
@@ -140,9 +141,18 @@ func TestSettingsCannotHideAChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	commitAll(t, dir)
-	for _, name := range []string{"core.fileMode", "core.trustctime", "core.symlinks"} {
-		git(t, dir, "config", name, "false")
+	write(t, dir, ".git/monitor", "#!/bin/sh\nprintf 'token\\0'\n")
+	chmod(t, dir, ".git/monitor", 0o755)
+	for name, value := range map[string]string{
+		"core.fileMode":   "false",
+		"core.trustctime": "false",
+		"core.checkStat":  "minimal",
+		"core.symlinks":   "false",
+		"core.fsmonitor":  ".git/monitor",
+	} {
+		git(t, dir, "config", name, value)
 	}
+	git(t, dir, "status") // asks the monitor and stores its answer in the index
 
 	report := measure(t, dir, nil, func() {
 		chmod(t, dir, "script.sh", 0o755)

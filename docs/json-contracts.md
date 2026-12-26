@@ -806,10 +806,11 @@ activity never trips the watch: staging and committing change no trust
 input, and ignore rules that already existed when the run started
 applied equally to the pre-run and post-run passes.
 
-Three settings make git overlook a change. With `core.trustctime=false` that is
-a rewrite that keeps the size and the modification time, with
-`core.fileMode=false` a chmod, and with `core.symlinks=false` a link that became a
-file with the same text. The measurement overrules them, so it finds these
+Some settings make git overlook a change. With `core.trustctime=false` or
+`core.checkStat=minimal` that is a rewrite that keeps the size and the modification
+time, with `core.fileMode=false` a chmod, and with `core.symlinks=false` a link that
+became a file with the same text. With `core.fsmonitor` it is any change that the
+monitor does not report. The measurement overrules them, so it finds these
 changes whatever the user or a worker configured. A file that differs from the
 last commit only in this way before the run is dirty for it.
 

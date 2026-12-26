@@ -1144,8 +1144,9 @@ two runs from distinct configuration files do not share a gate.
   Ordinary run activity never trips the watch: staging and committing
   change no trust input, and ignore rules that already existed when the
   run started applied equally to both passes.
-- `core.trustctime=false`, `core.fileMode=false` and `core.symlinks=false` make git
-  overlook some changes. The measurement overrules them.
+- `core.trustctime=false`, `core.checkStat=minimal`, `core.fileMode=false`,
+  `core.symlinks=false` and a `core.fsmonitor` that misses a file make git overlook
+  some changes. The measurement overrules them.
 - git decides what else is a change. A difference that it removes when it stores
   the file is none, for example other line endings with `core.autocrlf` or a
   `text` attribute. On a disk that ignores letter case, a plain `mv` that changes

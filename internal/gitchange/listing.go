@@ -45,8 +45,14 @@ func listWorkspace(ctx context.Context, root, base string) (listing, error) {
 
 // closely makes git compare every file with care, whatever the user or a worker
 // configured. Otherwise a changed permission, a rewrite that kept size and time,
-// or a link that became a file with the same text can be no change for git.
-var closely = []string{"-c", "core.fileMode=true", "-c", "core.trustctime=true", "-c", "core.symlinks=true"}
+// a link that became a file with the same text, or anything that a file system
+// monitor missed can be no change for git.
+var closely = []string{
+	"-c", "core.fileMode=true",
+	"-c", "core.trustctime=true", "-c", "core.checkStat=default",
+	"-c", "core.symlinks=true",
+	"-c", "core.fsmonitor=false",
+}
 
 // diffBase lists the tracked paths that differ from the commit base, followed
 // by the output of format when one is given. Renames are not detected, so every
