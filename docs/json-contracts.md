@@ -825,7 +825,9 @@ and the write check when it is untracked — it cannot appear in `files`, it
 does not count toward `totalFiles` or `undeclaredCount`, and a run that
 wrote only ignored untracked paths reports a clean write verdict. A tracked
 path is measured, and therefore checked, whether or not a rule matches it.
-What is in a submodule is one exclusion. Its files and the commit it is on
+An untracked directory that the user of the run cannot read is outside both
+too, because git skips it.
+What is in a submodule is one more exclusion. Its files and the commit it is on
 belong to another repository, so a change there is never a changed path and
 never an undeclared write. The submodule itself is one path of this
 workspace, and a run that changes it must declare it. A submodule that the

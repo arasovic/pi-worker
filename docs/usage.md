@@ -1038,9 +1038,11 @@ two runs from distinct configuration files do not share a gate.
   both the manifest and the write check when it is untracked and a run that
   wrote only such paths reports a clean verdict; a tracked path is measured,
   and therefore checked, whether or not a rule matches it. What is in a
-  submodule is the other exclusion. Its files and the commit it is on belong
+  submodule is another exclusion. Its files and the commit it is on belong
   to another repository, so a change there is never a changed path and never
-  an undeclared write.
+  an undeclared write. The third is an untracked directory that you cannot
+  read, for example the data directory of a container that runs as another
+  user. git skips it with a warning, which `git status` shows.
 - The submodule itself is one path of this workspace. It is a changed path
   when the run adds it, deletes it, puts it back after it was missing, or
   puts a file or a link in its place. A nested repository that the run adds
