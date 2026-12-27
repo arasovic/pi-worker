@@ -47,7 +47,8 @@ func (r Reader) Survivors() ([]RunSurvivors, error) {
 	}
 	var found []RunSurvivors
 	for _, run := range ended {
-		if pids := table.survivors(run); len(pids) > 0 {
+		// Nothing can be done about a process that has ended and stays listed.
+		if pids := slices.DeleteFunc(table.survivors(run), r.procs.Ended); len(pids) > 0 {
 			found = append(found, RunSurvivors{RunID: run.id, Path: run.path, PIDs: pids})
 		}
 	}

@@ -22,6 +22,7 @@ type scriptedMachine struct {
 	onExists      func(pid int) (bool, error)
 	onCreateTime  func(pid int) (int64, error)
 	onSnapshot    func() ([]liveProcess, error)
+	onEnded       func(pid int) bool
 	onDescendants func(roots []pi.ProcessIdentity) [][]pi.ProcessIdentity
 	now           func() time.Time
 	sweepEvery    time.Duration
@@ -50,6 +51,13 @@ func (m *scriptedMachine) Snapshot() ([]liveProcess, error) {
 		return m.onSnapshot()
 	}
 	return m.systemProcesses.Snapshot()
+}
+
+func (m *scriptedMachine) Ended(pid int) bool {
+	if m.onEnded != nil {
+		return m.onEnded(pid)
+	}
+	return m.systemProcesses.Ended(pid)
 }
 
 func (m *scriptedMachine) Descendants(roots []pi.ProcessIdentity) [][]pi.ProcessIdentity {

@@ -18,7 +18,7 @@ import (
 // processAlive reports whether a process with pid runs.
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)
-	return (err == nil || err == syscall.EPERM) && !isZombie(pid)
+	return (err == nil || err == syscall.EPERM) && !IsZombie(pid)
 }
 
 // waitProcessGone allows for the short time that a killed process needs to end
