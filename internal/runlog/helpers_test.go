@@ -53,11 +53,13 @@ func (m *scriptedMachine) Snapshot() ([]liveProcess, error) {
 	return m.systemProcesses.Snapshot()
 }
 
+// Ended does not ask about the pids of a scripted snapshot. They are made up, and
+// any process of this machine can hold one.
 func (m *scriptedMachine) Ended(pid int) bool {
 	if m.onEnded != nil {
 		return m.onEnded(pid)
 	}
-	return m.systemProcesses.Ended(pid)
+	return m.onSnapshot == nil && m.systemProcesses.Ended(pid)
 }
 
 func (m *scriptedMachine) Descendants(roots []pi.ProcessIdentity) [][]pi.ProcessIdentity {
