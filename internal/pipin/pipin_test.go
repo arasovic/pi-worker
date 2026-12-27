@@ -83,9 +83,10 @@ func TestCheckAndWrite(t *testing.T) {
 		{"internal/piversion/version.go", goFile + "\"1.2.4\"\n", goFile + "\"1.2.3\"\n"},
 		{"docs/guide.md", fill("9.9.9", "6.6.6", "7.7.7", "1.2.40", "1.2.5", "1.2.4"), fill("1.2.3", "1.2.3", "1.2.3", "1.2.3", "1.2.3", "1.2.3")},
 		{"docs/deep/notes.md", "Pi 1.2.7 deep in the tree.\n", "Pi 1.2.3 deep in the tree.\n"},
-		// Only the .pi-worker directory at the root holds other checkouts.
+		// Only at the root do .pi-worker and .worktrees hold other checkouts.
 		{"nested/.pi-worker/notes.md", "Pi 1.2.8\n", "Pi 1.2.3\n"},
 		{".pi-worker/worktrees/stale/guide.md", "Pi 9.9.9\n", ""},
+		{".worktrees/stale/guide.md", "Pi 9.9.9\n", ""},
 		{"node_modules/dep/README.md", "Pi 5.5.5\n", ""},
 		{"dist/out.md", "Pi 5.5.5\n", ""},
 		// The record of what probes observed keeps its old versions.
