@@ -77,11 +77,11 @@ func physicalTempDir(t *testing.T) string {
 	return dir
 }
 
-// newRepo returns a fresh repository. The space in its path covers paths with
-// spaces everywhere.
+// newRepo returns a fresh repository. The spaces in its path cover paths with a
+// space, also at the end, everywhere.
 func newRepo(t *testing.T) string {
 	t.Helper()
-	root := filepath.Join(physicalTempDir(t), "a repo")
+	root := filepath.Join(physicalTempDir(t), "a repo ")
 	if err := os.CopyFS(root, os.DirFS(template)); err != nil {
 		t.Fatal(err)
 	}

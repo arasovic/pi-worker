@@ -25,14 +25,15 @@ func newRepository() repository {
 	return repository{git: runGit}
 }
 
-// runGit runs one git command in dir and returns its trimmed stdout. dir alone
-// says which repository is meant. git sets variables for a hook or an alias that
-// name the checkout and the index it works on, and those must not change.
+// runGit runs one git command in dir and returns its stdout without the last
+// line break. A path can end in a blank, which stays. dir alone says which
+// repository is meant. git sets variables for a hook or an alias that name the
+// checkout and the index it works on, and those must not change.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	for deadline := time.Now().Add(recordWait); ; time.Sleep(10 * time.Millisecond) {
 		out, err := gitexec.RunAt(ctx, dir, args...)
 		if err == nil {
-			return strings.TrimSpace(out), nil
+			return strings.TrimSuffix(out, "\n"), nil
 		}
 		if !metHalfRecord(err) || time.Now().After(deadline) {
 			return "", err
