@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -99,6 +100,7 @@ func TestHelperOwnerLock(t *testing.T) {
 // A killed owner leaves the file behind, and the lock reads as free.
 func TestOwnerLockIsFreeAfterTheOwnerIsKilled(t *testing.T) {
 	dir := t.TempDir()
+	ownerLock(t, t.TempDir(), true) // this process owns another run
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperOwnerLock$")
 	cmd.Env = append(os.Environ(), "PI_WORKER_RUNLOG_TEST_OWNER_DIR="+dir)
 	stdin, err := cmd.StdinPipe()
@@ -119,6 +121,12 @@ func TestOwnerLockIsFreeAfterTheOwnerIsKilled(t *testing.T) {
 	}
 	if got := ProbeOwnerLock(dir); got != LockHeld {
 		t.Fatalf("probe while the owner lives = %v, want LockHeld", got)
+	}
+	if got, linux := HoldsOwnerLock(dir, cmd.Process.Pid), runtime.GOOS == "linux"; got != linux {
+		t.Errorf("HoldsOwnerLock of the owner = %v, want %v", got, linux)
+	}
+	if HoldsOwnerLock(dir, os.Getpid()) {
+		t.Error("HoldsOwnerLock of another process = true, want false")
 	}
 	cmd.Process.Kill()
 	cmd.Wait()

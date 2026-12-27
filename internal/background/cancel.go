@@ -45,7 +45,9 @@ func (m *Manager) terminate(runDir string, owner snapshot.ProcessIdentity) error
 	if err != nil {
 		return unavailable(err)
 	}
-	if identity.CreateTime != owner.CreateTime {
+	// On Linux the creation time contains the boot time, which moves when the
+	// clock is set. The kernel still names the process that took the lock.
+	if identity.CreateTime != owner.CreateTime && !runlog.HoldsOwnerLock(runDir, owner.PID) {
 		return unavailable(fmt.Errorf("creation time %d does not match recorded %d", identity.CreateTime, owner.CreateTime))
 	}
 	switch err := m.signal(owner.PID); {

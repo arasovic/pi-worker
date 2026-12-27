@@ -24,6 +24,9 @@ func ProbeOwnerLock(runDir string) LockState {
 	return LockUnknown
 }
 
+// HoldsOwnerLock cannot tell on this platform.
+func HoldsOwnerLock(string, int) bool { return false }
+
 // TryLockOwner is not supported on this platform.
 func TryLockOwner(*os.File) (bool, error) {
 	return false, errors.ErrUnsupported

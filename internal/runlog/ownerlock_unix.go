@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/arasovic/pi-worker/internal/durable"
@@ -62,6 +64,30 @@ func ProbeOwnerLock(runDir string) LockState {
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return LockFree
+}
+
+// HoldsOwnerLock reports whether the kernel names pid as the process that took
+// the owner lock in runDir. Only Linux tells, so on macOS the answer is false.
+func HoldsOwnerLock(runDir string, pid int) bool {
+	info, err := os.Lstat(filepath.Join(runDir, OwnerLockName))
+	if err != nil {
+		return false
+	}
+	locks, err := os.ReadFile("/proc/locks")
+	if err != nil {
+		return false
+	}
+	// The device is not compared, because an overlay reports another one to stat.
+	inode := strconv.FormatUint(info.Sys().(*syscall.Stat_t).Ino, 10)
+	for line := range strings.Lines(string(locks)) {
+		// 1: FLOCK  ADVISORY  WRITE 4242 00:2f:3310 0 EOF
+		fields := strings.Fields(line)
+		if len(fields) > 5 && fields[1] == "FLOCK" && fields[3] == "WRITE" &&
+			fields[4] == strconv.Itoa(pid) && strings.HasSuffix(fields[5], ":"+inode) {
+			return true
+		}
+	}
+	return false
 }
 
 // TryLockOwner takes an exclusive lock on an open owner lock file without
