@@ -170,27 +170,16 @@ func TestRunWithKeepsTheControllerError(t *testing.T) {
 	}
 }
 
-// A process that could not be identified fails the run as an internal error,
-// and keeps what the workers produced.
-func TestRunWithFailsARunWithAnUnidentifiedWorker(t *testing.T) {
-	const badPID = 1 << 30
-	server := newServer(os.Stderr)
-	server.identify = func(pid int) (snapshot.ProcessIdentity, error) {
-		if pid == badPID {
-			return snapshot.ProcessIdentity{}, errors.New("process table cannot answer")
-		}
-		return snapshot.IdentifyProcess(pid)
-	}
+// Pi can end before its process is looked up. That costs the run nothing.
+func TestRunWithAProcessThatIsGone(t *testing.T) {
+	const deadPID = 1 << 30
 	stored := acceptedRun(t, nil)
-	if err := server.runWith(context.Background(), launching(map[int]int{1: badPID, 2: os.Getpid()}), stored); err == nil {
-		t.Fatal("runWith = nil, want the identity failure")
+	if err := newServer(os.Stderr).runWith(context.Background(), launching(map[int]int{1: deadPID, 2: os.Getpid()}), stored); err != nil {
+		t.Fatalf("runWith: %v", err)
 	}
 	snap := terminal(t, stored)
-	if *snap.Outcome != contracts.OutcomeInternalError || contracts.OutcomeExitCode(*snap.Outcome) != 9 {
-		t.Errorf("outcome = %q, want an internal error with exit code 9", *snap.Outcome)
-	}
-	if !strings.Contains(snap.Error, "worker 1") || len(snap.Result.Workers) != 2 || snap.Result.Changes == nil {
-		t.Errorf("error = %q, result = %+v, want worker 1 named and the results kept", snap.Error, snap.Result)
+	if *snap.Outcome != contracts.OutcomeCompleted || snap.Error != "" {
+		t.Errorf("outcome = %q, error = %q, want a completed run", *snap.Outcome, snap.Error)
 	}
 	if snap.Workers[0].Process != nil || snap.Workers[1].Process == nil {
 		t.Errorf("processes = %v and %v, want only worker 2's", snap.Workers[0].Process, snap.Workers[1].Process)
@@ -234,7 +223,7 @@ func TestRunWithReportsAnUnstoredRunningSnapshot(t *testing.T) {
 // because nobody else can finish it.
 func TestSettleStoresAFailedRunWithoutAUsableResult(t *testing.T) {
 	stored := acceptedRun(t, nil)
-	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot, snapshot.IdentifyProcess)
+	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot)
 	live.processStarted(1, os.Getpid())
 	err := live.settle(snapshot.Ending{At: time.Now().UTC()}, nil)
 	if err == nil || !strings.Contains(err.Error(), "build terminal snapshot") {
@@ -252,7 +241,7 @@ func TestSettleStoresAFailedRunWithoutAUsableResult(t *testing.T) {
 // What workers report is stored while they are still running.
 func TestLiveRunStoresWhatWorkersReport(t *testing.T) {
 	stored := acceptedRun(t, nil)
-	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot, snapshot.IdentifyProcess)
+	live := newLiveRun(stored.preparation.store, stored.preparation.snapshot)
 	load := func() snapshot.Snapshot {
 		t.Helper()
 		snap, err := stored.preparation.store.Load(stored.request.RunID)
@@ -294,7 +283,7 @@ func TestLiveRunStoresWhatWorkersReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	live.activity(1, pi.Activity{LastEventAt: seen, ToolCalls: 4})
-	if failed := append(live.identityFailures(), live.persistFailures()...); len(failed) != 0 {
+	if failed := live.launchErrors(); len(failed) != 0 {
 		t.Errorf("failures = %v, want none", failed)
 	}
 }

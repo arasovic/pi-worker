@@ -9,7 +9,6 @@ import (
 	"syscall"
 
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
-	"github.com/arasovic/pi-worker/internal/background/snapshot"
 )
 
 // Serve runs one supervisor role child over the pipes it inherited and returns
@@ -20,16 +19,12 @@ func Serve(stderr io.Writer) int {
 
 // server is one supervisor role child.
 type server struct {
-	stderr   io.Writer
-	receive  func(*roleproc.Child) (startResult, error)
-	identify identifyFunc
+	stderr  io.Writer
+	receive func(*roleproc.Child) (startResult, error)
 }
 
-// identifyFunc reads the identity of a live process.
-type identifyFunc func(pid int) (snapshot.ProcessIdentity, error)
-
 func newServer(stderr io.Writer) *server {
-	return &server{stderr: stderr, receive: receiveStart, identify: snapshot.IdentifyProcess}
+	return &server{stderr: stderr, receive: receiveStart}
 }
 
 func (s *server) serve() int {
