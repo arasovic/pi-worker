@@ -17,9 +17,9 @@ import (
 )
 
 const (
-	// defaultStartWait bounds the wait for the supervisor to accept a run.
+	// startWait bounds the wait for the supervisor to accept a run.
 	// Running out of it never touches a run that was accepted.
-	defaultStartWait = 2 * time.Minute
+	startWait = 2 * time.Minute
 	// worktreeCleanupWait bounds the checks before the worktree of a start that
 	// was not accepted is removed.
 	worktreeCleanupWait = 30 * time.Second
@@ -34,8 +34,7 @@ type StartOptions struct {
 	Tasks     []run.Task
 	Workspace string
 	Verify    []string
-	// ExecutionTimeout bounds each worker, as --timeout does for a foreground
-	// run. It must be positive.
+	// ExecutionTimeout bounds each worker. It must be positive.
 	ExecutionTimeout time.Duration
 	// PiExecutable is the Pi the workers drive.
 	PiExecutable string
@@ -45,8 +44,6 @@ type StartOptions struct {
 	// RoleExecutable is the program started as the supervisor. Empty means
 	// this program. A test binary, which runs no roles, names a built one.
 	RoleExecutable string
-	// QueueWait bounds the wait for acceptance. Zero or less means the default.
-	QueueWait time.Duration
 	// Detached says that the caller does not wait for the run, which can then
 	// outlive the command that started it.
 	Detached bool
@@ -94,11 +91,7 @@ func (m *Manager) Start(ctx context.Context, opts StartOptions) (StartedRun, err
 		giveBack = func() error { return m.giveBackWorktree(ctx, opts.Workspace, prepared) }
 	}
 
-	wait := opts.QueueWait
-	if wait <= 0 {
-		wait = defaultStartWait
-	}
-	handoffCtx, cancel := context.WithTimeout(ctx, wait)
+	handoffCtx, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
 	accepted, err := m.handoff(handoffCtx, executable, opts.environment(os.Environ()), req)
 	// Acceptance decides, whatever error comes with it: the run and its

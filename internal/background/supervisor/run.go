@@ -59,9 +59,7 @@ func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResu
 	return joinErrors(append(errs, live.settle(end, record))...)
 }
 
-// runTasks runs the tasks as a foreground run does, except that admission uses
-// the tickets taken at acceptance. Debug stays off here, since each worker host
-// writes its own.
+// runTasks runs the tasks with the tickets taken at acceptance.
 func runTasks(ctx context.Context, worker pi.Worker, accepted startResult, live *liveRun, record *runlog.Recorder) (run.Result, error) {
 	req := accepted.request
 	admitted := run.Admission{

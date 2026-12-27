@@ -20,7 +20,7 @@ type runOptions struct {
 	model    perTask[string]
 	thinking perTask[pi.ThinkingLevel]
 	writes   perTask[run.WriteDeclaration]
-	data     perTask[run.DataDeclaration]
+	data     perTask[[]string]
 
 	timeout  time.Duration
 	verify   []string
@@ -43,7 +43,7 @@ func parseRunArgs(args []string) (runOptions, error) {
 		model:    newPerTask[string]("--model"),
 		thinking: newPerTask[pi.ThinkingLevel]("--thinking"),
 		writes:   newPerTask[run.WriteDeclaration]("--writes"),
-		data:     newPerTask[run.DataDeclaration]("--data"),
+		data:     newPerTask[[]string]("--data"),
 		timeout:  defaultRunTimeout,
 	}
 	s := scanArgs(args)
@@ -105,7 +105,7 @@ func (o *runOptions) applyPositional(flag, value string) error {
 	case "--writes":
 		return o.writes.bindParsed(task, value, parseWritesDeclaration)
 	case "--data":
-		return o.data.bindParsed(task, value, parseDataDeclaration)
+		return o.data.bindParsed(task, value, parseDataPaths)
 	default:
 		o.tasks = append(o.tasks, taskArg{value: value, fromFile: flag == "--task-file"})
 		return nil
@@ -198,19 +198,17 @@ func parseWritesDeclaration(value string) (run.WriteDeclaration, error) {
 	return declaration, nil
 }
 
-// parseDataDeclaration splits a --data value into paths. A blank value is
-// refused: leaving the flag out already means no material.
-func parseDataDeclaration(value string) (run.DataDeclaration, error) {
-	declaration := run.DataDeclaration{Declared: true}
+// parseDataPaths splits a --data value into paths. A blank value is refused:
+// leaving the flag out already means no material.
+func parseDataPaths(value string) ([]string, error) {
 	if strings.TrimSpace(value) == "" {
-		return declaration, fmt.Errorf("invalid data %q: empty value", value)
+		return nil, fmt.Errorf("invalid data %q: empty value", value)
 	}
 	paths, ok := splitPaths(value)
 	if !ok {
-		return declaration, fmt.Errorf("invalid data %q: empty element between commas", value)
+		return nil, fmt.Errorf("invalid data %q: empty element between commas", value)
 	}
-	declaration.Paths = paths
-	return declaration, nil
+	return paths, nil
 }
 
 // splitPaths splits a comma list and trims each path. ok is false for an empty

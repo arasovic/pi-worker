@@ -17,13 +17,6 @@ type WriteDeclaration struct {
 	Paths    []string // relative to the workspace
 }
 
-// DataDeclaration names the files one task carries into its prompt. A declared
-// entry has at least one path.
-type DataDeclaration struct {
-	Declared bool
-	Paths    []string
-}
-
 // Task is one accepted unit of work. Model and ThinkingLevel are already the
 // effective values.
 type Task struct {
@@ -49,9 +42,8 @@ type Request struct {
 	// Verify is the argv of the command that checks a completed run. Empty
 	// disables verification.
 	Verify []string
-	// Debug, OnProcessStart and OnActivity are handed to every worker. Nil
-	// disables each.
-	Debug          *pi.DebugSink
+	// OnProcessStart and OnActivity are handed to every worker. Nil disables
+	// each.
 	OnProcessStart pi.ProcessObserver
 	OnActivity     pi.ActivityObserver
 }

@@ -21,8 +21,8 @@ const ExecutableName = "pi"
 // an unset or empty value is never substituted with a fallback.
 const ModelEnvVar = "PI_WORKER_LIVE_MODEL"
 
-// Result is the outcome of the readiness decision. Exactly one of Ready or
-// NotReady.Reason is meaningful.
+// Result is the outcome of the readiness decision. Reason says why the host is
+// not ready.
 type Result struct {
 	Ready      bool
 	Executable string

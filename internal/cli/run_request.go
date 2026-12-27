@@ -87,8 +87,8 @@ func (o runOptions) newTask(i int, prompt, runModel string, input *inputReader) 
 		task.ThinkingLevel = level
 	}
 	task.Writes, _ = o.writes.of(i)
-	data, _ := o.data.of(i)
-	files, err := input.readDataFiles(data.Paths)
+	paths, _ := o.data.of(i)
+	files, err := input.readDataFiles(paths)
 	if err != nil {
 		return run.Task{}, fmt.Errorf("task %d: %v", i+1, err)
 	}
