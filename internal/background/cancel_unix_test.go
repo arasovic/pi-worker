@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/arasovic/pi-worker/internal/runlog"
@@ -37,15 +38,21 @@ func TestCancelOfAFinishedRunSignalsNothing(t *testing.T) {
 // Cancel signals only a process it can show to be the owner of the run. The
 // recorded pid is the live test process in every case.
 func TestCancelSignalsOnlyTheOwner(t *testing.T) {
+	// Linux names the holder of the lock, so there the creation time may differ.
+	onLinux, unlessLinux := 0, any(new(*SupervisorUnavailableError))
+	if runtime.GOOS == "linux" {
+		onLinux, unlessLinux = 1, nil
+	}
 	for _, tc := range []struct {
 		name    string
 		lock    func(t *testing.T, runDir string)
-		reused  bool // the pid now names a process created at another time
+		moved   bool // the process was created at another time than recorded
 		fails   error
 		signals int
 		want    any // *SupervisorUnavailableError, *SupervisorSignalError or nil
 	}{
 		{name: "lock held", lock: holdOwnerLock, signals: 1},
+		{name: "lock held, another creation time", lock: holdOwnerLock, moved: true, signals: onLinux, want: unlessLinux},
 		{name: "no lock file", signals: 1},
 		{name: "lock free", lock: leaveOwnerLockFree, want: new(*SupervisorUnavailableError)},
 		{name: "lock cannot be probed", want: new(*SupervisorUnavailableError), lock: func(t *testing.T, runDir string) {
@@ -54,14 +61,14 @@ func TestCancelSignalsOnlyTheOwner(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{name: "pid reused", reused: true, want: new(*SupervisorUnavailableError)},
+		{name: "no lock file, another creation time", moved: true, want: new(*SupervisorUnavailableError)},
 		{name: "gone at the signal", fails: unix.ESRCH, signals: 1, want: new(*SupervisorUnavailableError)},
 		{name: "signal refused", fails: unix.EPERM, signals: 1, want: new(*SupervisorSignalError)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			owner := liveIdentity(t)
-			if tc.reused {
+			if tc.moved {
 				owner.CreateTime--
 			}
 			stored := storeSnapshot(t, root, owner)
