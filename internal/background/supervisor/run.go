@@ -55,7 +55,7 @@ func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResu
 	for _, err := range forRun(req.RunID, live.persistFailures()) {
 		fmt.Fprintf(s.stderr, "pi-worker: %v\n", err)
 	}
-	end := snapshot.Ending{Result: outcome, Err: runErr, Launches: live.launches(), At: time.Now().UTC()}
+	end := snapshot.Ending{Result: outcome, Err: runErr, Launches: live.launches(), At: live.clock.now()}
 	return joinErrors(append(errs, live.settle(end, record))...)
 }
 
