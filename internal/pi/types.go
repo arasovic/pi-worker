@@ -19,12 +19,12 @@ const (
 	StatusError       Status = "error"
 )
 
-// Worker runs one foreground worker through Pi JSONL RPC.
+// Worker runs one task through the JSONL RPC mode of Pi.
 type Worker interface {
 	Run(context.Context, WorkerRequest) WorkerResult
 }
 
-// WorkerRequest describes one foreground worker invocation.
+// WorkerRequest describes one task and how to run it.
 type WorkerRequest struct {
 	Model         string
 	ThinkingLevel ThinkingLevel

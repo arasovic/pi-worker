@@ -1,6 +1,5 @@
-// Package pi implements the pi-worker foreground worker. It launches the host
-// Pi executable in RPC mode and drives it through a closed set of documented
-// outbound JSONL request types.
+// Package pi runs the Pi executable of the host in RPC mode, to work on one task
+// or to list the models. It sends only a closed set of documented JSONL requests.
 package pi
 
 import (

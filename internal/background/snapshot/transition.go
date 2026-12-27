@@ -73,8 +73,7 @@ func (s Snapshot) Finished(end Ending) (Snapshot, error) {
 
 	result := end.Result
 	result.Status, result.Outcome = status, outcome
-	// The controller leaves the worktree empty. A foreground run adds it
-	// afterwards, so the stored result carries it too.
+	// The controller does not know the worktree, so the result gets it here.
 	if s.Worktree != nil {
 		result.Worktree = &run.Worktree{Path: s.Worktree.Path, Branch: s.Worktree.Branch}
 	}

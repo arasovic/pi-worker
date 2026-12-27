@@ -23,7 +23,6 @@ func workerRequest(req Request, index int, token string) (pi.WorkerRequest, []pi
 		Prompt:         prompt,
 		Workspace:      req.Workspace,
 		WorkerID:       index + 1,
-		Debug:          req.Debug,
 		OnProcessStart: req.OnProcessStart,
 		OnActivity:     req.OnActivity,
 	}, dataFiles

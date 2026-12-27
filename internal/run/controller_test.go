@@ -2,7 +2,6 @@ package run
 
 import (
 	"context"
-	"io"
 	"testing"
 	"time"
 
@@ -50,8 +49,7 @@ func TestEachWorkerGetsItsTaskAndEachResultItsTimeline(t *testing.T) {
 		_, deadlines[req.WorkerID-1] = ctx.Deadline()
 		return completed(req)
 	})
-	sink := pi.NewDebugSink(io.Discard)
-	req := Request{Workspace: "/workspace", Debug: sink, OnProcessStart: func(int, int) {}, OnActivity: func(int, pi.Activity) {}, Tasks: []Task{
+	req := Request{Workspace: "/workspace", OnProcessStart: func(int, int) {}, OnActivity: func(int, pi.Activity) {}, Tasks: []Task{
 		{Prompt: "a", Model: "acme/m-1", ThinkingLevel: pi.ThinkingOff},
 		{Prompt: "b", Model: "acme/m-2", ThinkingLevel: pi.ThinkingMax},
 		{Prompt: "c", Model: "acme/m-3"},
@@ -66,7 +64,7 @@ func TestEachWorkerGetsItsTaskAndEachResultItsTimeline(t *testing.T) {
 	for i, task := range req.Tasks {
 		got := requests[i]
 		if got.Model != task.Model || got.ThinkingLevel != task.ThinkingLevel || got.Prompt != task.Prompt ||
-			got.Workspace != req.Workspace || got.Debug != sink || got.OnProcessStart == nil || got.OnActivity == nil || !deadlines[i] {
+			got.Workspace != req.Workspace || got.OnProcessStart == nil || got.OnActivity == nil || !deadlines[i] {
 			t.Errorf("request %d = %+v, deadline %v, want task %+v", i+1, got, deadlines[i], task)
 		}
 		w := result.Workers[i]
