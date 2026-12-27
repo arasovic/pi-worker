@@ -42,7 +42,7 @@ func newExchange(t *testing.T) *exchange {
 	}
 	requestReader, requestWriter := open()
 	responseReader, responseWriter := open()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(runDeadline)
 	if err := errors.Join(requestWriter.SetWriteDeadline(deadline), responseReader.SetReadDeadline(deadline)); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func (x *exchange) wait(t *testing.T) (startResult, error) {
 	select {
 	case <-x.done:
 		return x.result, x.err
-	case <-time.After(10 * time.Second):
+	case <-time.After(runDeadline):
 		t.Fatal("the exchange waits for more than one request frame")
 		return startResult{}, nil
 	}

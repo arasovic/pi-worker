@@ -21,7 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// runDeadline bounds the wait for a detached supervisor to reach a state.
+// runDeadline bounds the wait for a supervisor to answer or to reach a state.
 const runDeadline = 90 * time.Second
 
 // shippedRun is one task accepted by the shipped binary, with nothing injected.

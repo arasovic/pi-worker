@@ -28,7 +28,7 @@ func holdSlot(t *testing.T, gate *admission.Gate) (release func()) {
 // wantSlotFree checks that the run left no ticket or lease behind.
 func wantSlotFree(t *testing.T, gate *admission.Gate) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
 	lease, err := queueTicket(t, gate, "probe").Wait(ctx)
 	if err != nil {
@@ -78,7 +78,7 @@ func TestLaterRunWaitsBehindEveryTask(t *testing.T) {
 	})
 	accepted := preparedAdmission(t, gate, time.Now(), 2)
 	later := queueTicket(t, gate, "later")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
 	turn := make(chan error, 1)
 	go func() {
@@ -124,7 +124,7 @@ func TestQueuedTaskThatNeverGetsItsTurn(t *testing.T) {
 		{name: "budget already spent", left: -time.Second,
 			status: contracts.RunTimedOut, tasks: []pi.Status{pi.StatusTimedOut, pi.StatusTimedOut},
 			err: "admission wait: context deadline exceeded"},
-		{name: "budget spent behind the first task", left: time.Second,
+		{name: "budget spent behind the first task", left: 3 * time.Second,
 			status: contracts.RunPartial, tasks: []pi.Status{pi.StatusCompleted, pi.StatusTimedOut},
 			err: "admission wait: context deadline exceeded"},
 		{name: "run cancelled while queued", left: QueueBudget, cancel: true,

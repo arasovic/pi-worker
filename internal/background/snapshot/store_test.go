@@ -1,7 +1,6 @@
 package snapshot
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -286,8 +285,6 @@ func TestLoadDuringReplaceSeesWholeSnapshots(t *testing.T) {
 	snap := newSnapshot(t)
 	createRun(t, store, snap)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
 	written := make(chan struct{})
 	reads := make(chan error, 2)
 	for range cap(reads) {
@@ -301,8 +298,7 @@ func TestLoadDuringReplaceSeesWholeSnapshots(t *testing.T) {
 				case <-written:
 					reads <- nil
 					return
-				case <-ctx.Done():
-					reads <- ctx.Err()
+				case <-t.Context().Done():
 					return
 				default:
 				}

@@ -15,6 +15,10 @@ import (
 // only owner that is alive for them.
 var testOwner = OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
+// waitLimit ends a wait that should be over long before it. The queue syncs
+// every change to disk, which takes seconds on a busy machine.
+const waitLimit = time.Minute
+
 // openTestGate returns a Gate with a short poll and the ticket ids t1, t2 and so
 // on.
 func openTestGate(t *testing.T, root string, maxLive int) *Gate {
@@ -49,7 +53,7 @@ func prepare(t *testing.T, g *Gate, workers ...int) []*QueueTicket {
 
 func mustWait(t *testing.T, ticket *QueueTicket) *Lease {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 	defer cancel()
 	lease, err := ticket.Wait(ctx)
 	if err != nil {

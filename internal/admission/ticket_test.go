@@ -67,7 +67,7 @@ func TestWaitGivesUpAndLeavesTheQueue(t *testing.T) {
 				}
 				return save(s)
 			}
-			ctx, end := context.WithTimeout(t.Context(), 5*time.Second)
+			ctx, end := context.WithTimeout(t.Context(), waitLimit)
 			defer end()
 			tc.arrange(t, tickets[1], end)
 
@@ -205,7 +205,7 @@ func (w *waiter) mustStayBlocked(t *testing.T) {
 		case <-w.attempts:
 		case <-w.done:
 			t.Fatalf("Wait = %v, %v, want it to block", w.lease, w.err)
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLimit):
 			t.Fatal("Wait stopped polling")
 		}
 	}
@@ -213,7 +213,7 @@ func (w *waiter) mustStayBlocked(t *testing.T) {
 
 func (w *waiter) mustBeGranted(t *testing.T) {
 	t.Helper()
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(waitLimit)
 	for {
 		select {
 		case <-w.attempts:

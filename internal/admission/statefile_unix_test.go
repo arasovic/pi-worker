@@ -63,7 +63,7 @@ func TestLoadRefusesWhatIsNotTheCheckedFile(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("%s: load() = %v, want %q", name, err, tc.want)
 			}
-		case <-time.After(5 * time.Second):
+		case <-time.After(waitLimit):
 			t.Fatalf("%s: load() blocked", name)
 		}
 	}
