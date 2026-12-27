@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -19,7 +20,8 @@ type agent struct {
 
 // agents are the coding agents that do not look in ~/.agents/skills. One with
 // older names or several signs has several entries. The list follows
-// https://github.com/vercel-labs/skills/blob/v1.12.2/docs/agents.md.
+// https://github.com/vercel-labs/skills/blob/main/docs/agents.md, and the
+// workflow agent-list.yml reports a difference.
 var agents = []agent{
 	{home: ".adal"},
 	{home: ".aider-desk"},
@@ -113,6 +115,18 @@ func exists(path string) bool {
 // the others get a link to it.
 func canonicalPlace(home string) string {
 	return filepath.Join(home, ".agents", "skills", skillName)
+}
+
+// AgentDirectories returns every directory in which a coding agent looks for
+// skills, such as ~/.agents/skills, without the variables that move one.
+func AgentDirectories() []string {
+	directories := []string{filepath.Dir(canonicalPlace("~"))}
+	for _, agent := range agents {
+		agent.variable = ""
+		directories = append(directories, filepath.Dir(agent.place("~")))
+	}
+	slices.Sort(directories)
+	return slices.Compact(directories)
 }
 
 // skillPlaces returns every path at which a coding agent looks for this skill in

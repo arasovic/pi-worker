@@ -10,7 +10,8 @@
 
 Fork the repository and create a purpose-named branch such as `fix/...` or
 `docs/...`. Make focused changes. Use English for code, comments,
-documentation, and commit messages.
+documentation, and commit messages. Security reports follow SECURITY.md, not
+public issues.
 
 Run checks appropriate to the changed surface:
 
@@ -150,10 +151,27 @@ on its own branch:
 The red run is the intended signal, not a failure to work around. Do not relax
 a check to make the update merge.
 
-`internal/skillinstall/agents.go` lists where the coding agents look for skills,
-and no tool reports when that changes. A comment there names the table that the
-list follows. Before a release, compare the list with the newest version of that
-table, and raise the version in the comment. An agent that changes to
-`~/.agents/skills` moves to `formerAgents`.
+## The list of coding agents
 
-Security reports follow SECURITY.md, not public issues.
+`internal/skillinstall/agents.go` lists where the coding agents look for skills.
+It follows the table in `docs/agents.md` of `vercel-labs/skills`. The workflow
+`agent-list.yml` compares it every week with the table of the newest `skills`
+release. When they differ, or when it cannot read the table, it opens an issue
+that names the changes, unless that issue is still open.
+
+- An agent with another directory than `~/.agents/skills` needs an entry in
+  `agents`. The table does not name the variable that moves the directory, or
+  the sign that the agent is on a machine. Both are in
+  `src/agents/definitions.ts` of `skills`, and no tool reports when they change.
+- An entry that the table no longer has moves to `formerAgents`.
+- A difference that is right as it is goes into `tools/agentlist/main.go`.
+
+To compare without the workflow, run this. It prints nothing when the two match.
+
+```sh
+gh api -H 'Accept: application/vnd.github.raw' \
+  repos/vercel-labs/skills/contents/docs/agents.md | go run ./tools/agentlist
+```
+
+GitHub turns the workflow off when the repository has no activity for 60 days.
+`gh workflow enable agent-list.yml` turns it on again.

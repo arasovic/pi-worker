@@ -37,3 +37,21 @@ func TestSkillPlaces(t *testing.T) {
 		t.Error("Antigravity does not get the skill")
 	}
 }
+
+func TestAgentDirectories(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "/claude")
+	times := map[string]int{}
+	for _, directory := range AgentDirectories() {
+		times[directory]++
+	}
+	for directory, want := range map[string]int{
+		"~/.agents/skills":        1,
+		"~/.claude/skills":        1,
+		"~/.gemini/config/skills": 1, // of an agent with several signs
+		"~/.zencoder/skills":      0, // of an agent that looks in ~/.agents/skills now
+	} {
+		if times[directory] != want {
+			t.Errorf("%s is there %d times, want %d", directory, times[directory], want)
+		}
+	}
+}
