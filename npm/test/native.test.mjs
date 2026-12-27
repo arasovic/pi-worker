@@ -4,14 +4,17 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import process from "node:process";
 import { describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   NativeProcessError,
@@ -38,6 +41,7 @@ const harnessFixture = fixture("harness.mjs");
 const cancelFixture = fixture("cancel.mjs");
 const idleFixture = fixture("idle.mjs");
 const pipeFixture = fixture("pipe.sh");
+const hangupFixture = fixture("hangup.sh");
 
 function launcherFixture(name) {
   const packageRoot = fixture(name);
@@ -124,6 +128,16 @@ writeExecutable(
 // by it.
 writeFileSync(pipeFixture, "#!/bin/sh\nkill -PIPE $$\n", { mode: 0o755 });
 
+// Ends when it gets SIGHUP, when the test makes the file `closed`, or after 100
+// rounds, so that a failed test leaves nothing behind.
+writeFileSync(hangupFixture, `#!/bin/sh
+trap 'echo hangup >told; exit 8' HUP
+: >ready
+rounds=0
+until [ -e closed ] || [ $((rounds += 1)) -gt 100 ]; do sleep 0.1; done
+echo done
+`, { mode: 0o755 });
+
 writeExecutable(optionFixture, "process.stdout.write('native\\n');");
 
 writeExecutable(
@@ -139,6 +153,23 @@ writeExecutable(
     "  process.exit(code);\n" +
     "}\n"
 );
+
+// Killing the returned process closes the terminal that the command runs on.
+function onTerminal(command, options) {
+  const args = process.platform === "darwin"
+    ? ["-q", "/dev/null", ...command]
+    : ["-q", "-c", command.map((word) => `'${word}'`).join(" "), "/dev/null"];
+  return spawn("script", args, { ...options, stdio: "ignore" });
+}
+
+async function fileHas(path, text) {
+  let found;
+  for (const end = Date.now() + 8_000; Date.now() < end; await sleep(50)) {
+    found = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+    if (found === text) return;
+  }
+  assert.equal(found, text, path);
+}
 
 describe("native target selection", () => {
   test("maps darwin/arm64", () => {
@@ -545,6 +576,29 @@ describe("launcher process behavior", () => {
     assert.equal(close.signal, null);
     assert.equal(stdout, "ready\nSIGINT:1\n");
   });
+
+  for (const [name, ...prefix] of [
+    ["tells the child that the terminal was closed"],
+    ["tells the child so when only stderr is on the terminal", "sh", "-c", 'exec "$@" >out', "sh"],
+    ["does not tell the child so after nohup, and waits for it", "nohup"],
+  ]) {
+    test(name, { timeout: 30_000 }, async () => {
+      const cwd = mkdtempSync(fixture("terminal-"));
+      const terminal = onTerminal([...prefix, bin, harnessFixture, hangupFixture], {
+        cwd,
+        env: { ...process.env, PI_WORKER_PRINT_EXIT: "1" },
+      });
+      await fileHas(join(cwd, "ready"), "");
+      terminal.kill("SIGKILL");
+      await once(terminal, "exit");
+      if (prefix[0] === "nohup") {
+        writeFileSync(join(cwd, "closed"), "");
+        await fileHas(join(cwd, "nohup.out"), "done\nexit:0\n");
+      } else {
+        await fileHas(join(cwd, "told"), "hangup\n");
+      }
+    });
+  }
 
   test("does not invoke shell for execution", () => {
     const args = ["$PATH", "$(echo ignored)", "`echo ignored`", "\\n\\n"];
