@@ -1,6 +1,7 @@
 package run
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"time"
@@ -36,26 +37,24 @@ func hasRunMarker(env []string, runID string) bool {
 	return slices.Contains(env, runMarkerEnv+"="+runID)
 }
 
-// createdFloor is the earliest creation time, in Unix milliseconds, of a process
-// started at or after since. Linux counts boot time in whole seconds and can
-// report a second early, hence the margin.
-func createdFloor(since time.Time) int64 {
-	return since.Truncate(time.Second).Add(-2 * time.Second).UnixMilli()
-}
-
-// findRunProcesses returns, by pid, the live processes created since that carry
-// the marker of runID. Older ones are skipped unread. It returns nil when the
-// listing fails, because a lookup must never fail a run.
-func findRunProcesses(runID string, since time.Time, environ func(pid int32) ([]string, error)) []LeftoverProcess {
+// findRunProcesses returns, by pid, the live processes that carry the marker of
+// runID. This process gives them the marker, so an older one is skipped unread.
+// It returns nil when the listing fails, because a lookup must never fail a run.
+func findRunProcesses(runID string, environ func(pid int32) ([]string, error)) []LeftoverProcess {
 	procs, err := process.Processes()
 	if err != nil {
 		return nil
 	}
-	cutoff := createdFloor(since)
+	own, err := (&process.Process{Pid: int32(os.Getpid())}).CreateTime()
+	if err != nil {
+		return nil
+	}
+	// In a container two readings of a creation time can be one second apart.
+	oldest := own - time.Second.Milliseconds()
 	var found []LeftoverProcess
 	for _, p := range procs {
 		created, err := p.CreateTime()
-		if err != nil || created < cutoff {
+		if err != nil || created < oldest {
 			continue
 		}
 		env, err := environ(p.Pid)

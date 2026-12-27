@@ -7,6 +7,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/process"
+
 	"github.com/arasovic/pi-worker/internal/background/roleproc"
 	"github.com/arasovic/pi-worker/internal/pi"
 )
@@ -18,6 +20,11 @@ const defaultWriteGrace = 10 * time.Second
 // Serve runs one worker-host role child over the pipes it inherited and returns
 // its exit code. It writes only failures to stderr.
 func Serve(stderr io.Writer) int {
+	// On Linux the creation time of a process contains the boot time, which moves
+	// when the clock is set. With one boot time for all its readings this process
+	// still finds what pi has started. The supervisor cannot do the same, because
+	// it also compares its readings with those of other processes.
+	process.EnableBootTimeCache(true)
 	pipes, err := roleproc.OpenChild(roleproc.WorkerHost)
 	if err != nil {
 		fmt.Fprintf(stderr, "pi-worker: open %s role pipes: %v\n", roleproc.WorkerHost, err)

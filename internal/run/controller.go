@@ -65,7 +65,7 @@ func (c *Controller) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	checkErr := c.verify(ctx, req, &result)
 	// After every check, because a check can leave processes behind too.
-	result.LeftoverProcesses = findRunProcesses(c.admission.RunID, c.admission.AcceptedAt, defaultProcessEnviron)
+	result.LeftoverProcesses = findRunProcesses(c.admission.RunID, defaultProcessEnviron)
 	return result, errors.Join(checkErr, tasks.admissionErr)
 }
 

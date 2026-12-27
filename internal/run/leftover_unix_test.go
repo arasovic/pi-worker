@@ -63,14 +63,13 @@ func waitFor(t *testing.T, what string, done func() bool) {
 func TestFindRunProcesses(t *testing.T) {
 	// Unique, so that a second run of this test on the machine is not found.
 	id := fmt.Sprintf("leftover-%s-%d", t.Name(), os.Getpid())
-	since := time.Now()
 	marked := startHelper(t, os.Args[0], runMarkerEnv+"="+id)
 	startHelper(t, os.Args[0], runMarkerEnv+"="+id+"x")
 	startHelper(t, os.Args[0])
 
 	var found []LeftoverProcess
 	waitFor(t, "the marked helper", func() bool {
-		found = findRunProcesses(id, since, defaultProcessEnviron)
+		found = findRunProcesses(id, defaultProcessEnviron)
 		return len(found) > 0
 	})
 	want := []LeftoverProcess{{PID: marked.Process.Pid, Name: filepath.Base(os.Args[0])}}
@@ -78,14 +77,13 @@ func TestFindRunProcesses(t *testing.T) {
 		t.Errorf("found %+v, want %+v", found, want)
 	}
 
-	// A process older than the run is skipped without reading it.
-	got := findRunProcesses(id, time.Now().Add(time.Hour), func(int32) ([]string, error) {
-		t.Error("read the environment of an older process")
+	// A process older than this one is skipped without reading it.
+	findRunProcesses(id, func(pid int32) ([]string, error) {
+		if pid == 1 {
+			t.Error("read the environment of an older process")
+		}
 		return nil, nil
 	})
-	if got != nil {
-		t.Errorf("found %+v after the run, want none", got)
-	}
 }
 
 // An empty argv[0] must not be taken for padding on macOS, which would skip

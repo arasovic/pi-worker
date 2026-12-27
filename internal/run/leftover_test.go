@@ -3,7 +3,6 @@ package run
 import (
 	"errors"
 	"testing"
-	"time"
 )
 
 func TestLeftoverName(t *testing.T) {
@@ -36,11 +35,5 @@ func TestHasRunMarkerMatchesTheWholeEntry(t *testing.T) {
 		if got := hasRunMarker([]string{entry}, "abc"); got != want {
 			t.Errorf("%q: marked = %v, want %v", entry, got, want)
 		}
-	}
-}
-
-func TestCreatedFloorAllowsCoarseCreationTimes(t *testing.T) {
-	if got := createdFloor(time.UnixMilli(10_300)); got != 8_000 {
-		t.Errorf("floor = %d, want 8000", got)
 	}
 }
