@@ -2,6 +2,7 @@ package gitchange
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -58,9 +59,12 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 		{name: "excludesFile pointed elsewhere", cause: "core.excludesFile changed during the run",
 			before: func(t *testing.T, dir string) { excludes(t, dir, "first", "hidden.txt\n") },
 			run:    []step{func(t *testing.T, dir string) { excludes(t, dir, "second", "hidden.txt\n") }, hide}},
-		{name: "excludesFile grew", cause: `/.git/rules" changed during the run`,
-			before: func(t *testing.T, dir string) { excludes(t, dir, "rules", "# none\n") },
-			run:    []step{func(t *testing.T, dir string) { write(t, dir, ".git/rules", "# none\nhidden.txt\n") }, hide}},
+		{name: "excludesFile grew", cause: `/.git/rules " changed during the run`,
+			before: func(t *testing.T, dir string) {
+				excludes(t, dir, "rules ", "# none\n")
+				git(t, dir, "config", "core.excludesFile", fromUserHome(t, filepath.Join(dir, ".git", "rules ")))
+			},
+			run: []step{func(t *testing.T, dir string) { write(t, dir, ".git/rules ", "# none\nhidden.txt\n") }, hide}},
 		{name: "tracked gitignore grew", cause: `"sub/.gitignore" changed during the run`,
 			before: func(t *testing.T, dir string) {
 				write(t, dir, "sub/.gitignore", "# rules\n")
@@ -94,6 +98,41 @@ func TestChangesGitCouldHideOmitTheManifest(t *testing.T) {
 			})
 
 			wantOmitted(t, report, reasonMeasurementFail, test.cause+", so git may hide changes")
+		})
+	}
+}
+
+// fromUserHome spells path as ~user/../.., which only git resolves.
+func fromUserHome(t *testing.T, path string) string {
+	t.Helper()
+	current, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := user.Lookup(current.Username) // Current can answer with $HOME
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(account.HomeDir, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "~" + account.Username + "/" + relative
+}
+
+// Without core.excludesFile git reads a file below one of these directories.
+func TestDefaultExcludesFileIsWatched(t *testing.T) {
+	for variable, file := range map[string]string{"XDG_CONFIG_HOME": "git/ignore", "HOME": ".config/git/ignore"} {
+		t.Run(variable, func(t *testing.T) {
+			dir, config := newRepo(t), t.TempDir()
+			t.Setenv(variable, config)
+
+			report := measure(t, dir, nil, func() {
+				write(t, config, file, "hidden.txt\n")
+				write(t, dir, "hidden.txt", "hidden\n")
+			})
+
+			wantOmitted(t, report, reasonMeasurementFail, "/"+file+`" changed during the run, so git may hide changes`)
 		})
 	}
 }
