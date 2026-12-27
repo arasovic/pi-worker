@@ -613,9 +613,7 @@ pi-worker runs cancel <id> [--json]
   `runs status`, and `runs cancel` print `pi-worker: <error>` on stderr
   before the result,
   the same line `run` prints, with or without `--json`; the
-  `--json` document also carries it as `error`. A worker whose process
-  identity could not be recorded fails the run as an internal failure even
-  when its task completed; its changes are still listed.
+  `--json` document also carries it as `error`.
 - `runs wait --timeout <duration>` bounds the wait. Without one the
   bound is `30m`. When the bound arrives first, the command prints the
   latest state on stdout, says on stderr that the wait ran out, exits
@@ -1605,15 +1603,13 @@ Example:
 - `7` timeout (`outcome=timeout`)
 - `8` cancellation (`outcome=cancelled`)
 - `9` protocol/internal; for runs, no worker succeeded and any worker reported an
-  internal error (`outcome=internal-error`), or a worker's process identity
-  could not be recorded even though its task completed; its changes are
-  still listed. Otherwise, when the workers' answers had to be dropped
-  because the stored document would exceed the 32 MiB ceiling or did not fit
-  on the disk, the run ends `failed` with `outcome=internal-error` while every
-  other field is kept, including each worker's `status` and the run's
-  `changes`, `writes`, `verification`, `git`, `leftoverProcesses` and
-  `worktree`, and the run-level error says why. Ask the workers for
-  shorter final reports, or run fewer tasks per run
+  internal error (`outcome=internal-error`). When the workers' answers had to
+  be dropped because the stored document would exceed the 32 MiB ceiling or
+  did not fit on the disk, the run also ends `failed` with
+  `outcome=internal-error`, while every other field is kept, including each
+  worker's `status` and the run's `changes`, `writes`, `verification`, `git`,
+  `leftoverProcesses` and `worktree`, and the run-level error says why. Ask
+  the workers for shorter final reports, or run fewer tasks per run
 
 A caller parsing `--json` should read root `outcome` rather than
 reconstruct it from `status` plus the check objects.

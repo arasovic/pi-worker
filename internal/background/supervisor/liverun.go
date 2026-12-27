@@ -17,21 +17,18 @@ import (
 // Workers report from their own goroutines. durable changes only after a
 // successful Replace, so it always matches the file.
 type liveRun struct {
-	store    *snapshot.Store
-	identify identifyFunc
-	clock    clock
+	store *snapshot.Store
+	clock clock
 
-	mu           sync.Mutex
-	durable      snapshot.Snapshot
-	launched     map[int]snapshot.Launch // by worker id
-	unidentified []error                 // launches with no process identity
-	unstored     []error                 // running snapshots that were not stored
+	mu         sync.Mutex
+	durable    snapshot.Snapshot
+	launched   map[int]snapshot.Launch // by worker id
+	launchErrs []error                 // why the running snapshot lacks a launch
 }
 
-func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot, identify identifyFunc) *liveRun {
+func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot) *liveRun {
 	return &liveRun{
 		store:    store,
-		identify: identify,
 		clock:    clock{latest: accepted.UpdatedAt},
 		durable:  accepted,
 		launched: make(map[int]snapshot.Launch),
@@ -57,26 +54,25 @@ func (c *clock) now() time.Time {
 	return c.latest
 }
 
-// processStarted records a launch and stores the worker as running. It is a
-// pi.ProcessObserver, so pid is alive now, the only time its identity can be
-// read.
+// processStarted records a launch and stores the worker as running. The process
+// belongs to the worker host, so it can have ended by now. The worker then stays
+// queued in the snapshot until its result is there.
 func (r *liveRun) processStarted(workerID, pid int) {
 	// Read before taking mu, so that another launch cannot delay it.
 	startedAt := r.clock.now()
-	process, err := r.identify(pid)
+	process, err := snapshot.IdentifyProcess(pid)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
-		// The worker stays queued in the snapshot.
-		r.unidentified = append(r.unidentified, fmt.Errorf("observe worker %d launch: %w", workerID, err))
+		r.launchErrs = append(r.launchErrs, fmt.Errorf("observe worker %d launch: %w", workerID, err))
 		return
 	}
 	launch := snapshot.Launch{Process: process, StartedAt: startedAt}
 	r.launched[workerID] = launch
 	running := r.durable.WorkerStarted(workerID, launch)
 	if err := r.store.Replace(running); err != nil {
-		r.unstored = append(r.unstored, fmt.Errorf("persist running snapshot for worker %d: %w", workerID, err))
+		r.launchErrs = append(r.launchErrs, fmt.Errorf("persist running snapshot for worker %d: %w", workerID, err))
 		return
 	}
 	r.durable = running
@@ -105,16 +101,10 @@ func (r *liveRun) launches() map[int]snapshot.Launch {
 	return maps.Clone(r.launched)
 }
 
-func (r *liveRun) identityFailures() []error {
+func (r *liveRun) launchErrors() []error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return slices.Clone(r.unidentified)
-}
-
-func (r *liveRun) persistFailures() []error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.unstored)
+	return slices.Clone(r.launchErrs)
 }
 
 // settle stores the terminal snapshot and then writes the last line of the

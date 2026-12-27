@@ -35,28 +35,21 @@ func (s *server) runAccepted(ctx context.Context, executable string, result star
 // cancels them.
 func (s *server) runWith(ctx context.Context, worker pi.Worker, result startResult) error {
 	req, prep := result.request, result.preparation
-	live := newLiveRun(prep.store, prep.snapshot, s.identify)
+	live := newLiveRun(prep.store, prep.snapshot)
 	record := startRunRecord(req)
 	outcome, runErr := runTasks(ctx, worker, result, live, record)
 
-	var errs []error
-	if runErr != nil {
-		errs = append(errs, fmt.Errorf("run accepted run (%s): controller: %w", req.RunID, runErr))
-	}
-	// A process that could not be identified can never appear in the terminal
-	// snapshot, so it fails the run.
-	unidentified := forRun(req.RunID, live.identityFailures())
-	if len(unidentified) > 0 {
-		errs = append(errs, unidentified...)
-		runErr = joinErrors(append([]error{runErr}, unidentified...)...)
-	}
-	// A running snapshot that was not stored costs the outcome nothing, so it
+	// A launch that the running snapshot lacks costs the outcome nothing, so it
 	// is only reported.
-	for _, err := range forRun(req.RunID, live.persistFailures()) {
-		fmt.Fprintf(s.stderr, "pi-worker: %v\n", err)
+	for _, err := range live.launchErrors() {
+		fmt.Fprintf(s.stderr, "pi-worker: run accepted run (%s): %v\n", req.RunID, err)
 	}
 	end := snapshot.Ending{Result: outcome, Err: runErr, Launches: live.launches(), At: live.clock.now()}
-	return joinErrors(append(errs, live.settle(end, record))...)
+	settleErr := live.settle(end, record)
+	if runErr != nil {
+		runErr = fmt.Errorf("run accepted run (%s): controller: %w", req.RunID, runErr)
+	}
+	return joinErrors(runErr, settleErr)
 }
 
 // runTasks runs the tasks with the tickets taken at acceptance.
@@ -89,12 +82,4 @@ func startRunRecord(req Request) *runlog.Recorder {
 		return nil
 	}
 	return record
-}
-
-func forRun(runID string, errs []error) []error {
-	out := make([]error, len(errs))
-	for i, err := range errs {
-		out[i] = fmt.Errorf("run accepted run (%s): %w", runID, err)
-	}
-	return out
 }
