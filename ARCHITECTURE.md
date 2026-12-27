@@ -130,7 +130,8 @@ repository for git.
 `internal/durable` holds the shared rules for state files, which are a safe open,
 atomic replacement, directory sync, strict decoding and locks.
 `internal/pipin`, `internal/releaseartifact` and `internal/releasenotice` belong to
-the programs in `tools`, which prepare a release.
+the programs in `tools` that prepare a release. `tools/agentlist` compares the
+coding agents in `internal/skillinstall` with the table that they follow.
 
 Three rules keep the parts separate:
 

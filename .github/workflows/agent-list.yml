@@ -1,0 +1,54 @@
+name: Agent list
+
+# "The list of coding agents" in CONTRIBUTING.md describes this comparison. It is
+# not part of CI, because a change of the table must not turn an unrelated pull
+# request red.
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # The CI jobs that run third-party linters can write to the shared
+          # build cache, so the job that may open issues does not restore it.
+          cache: false
+      - name: Open an issue when the list does not match the table
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: The list of coding agents does not match the table of skills
+        shell: bash
+        run: |
+          set -euo pipefail
+          release="$(gh release view --repo vercel-labs/skills --json tagName --jq .tagName)"
+          # When the file is gone, the tool finds no table and says so.
+          document="$(gh api -H 'Accept: application/vnd.github.raw' "repos/vercel-labs/skills/contents/docs/agents.md?ref=$release" || true)"
+          changes="$(go run ./tools/agentlist <<<"$document")"
+          echo "skills $release: ${changes:-no difference}"
+          open="$(gh issue list --state open --limit 1000 --json title --jq '.[].title')"
+          if [ -z "$changes" ] || grep -Fxq "$TITLE" <<<"$open"; then
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --label bug --body-file - <<BODY
+          The list is in \`internal/skillinstall/agents.go\`. The table is in [docs/agents.md](https://github.com/vercel-labs/skills/blob/$release/docs/agents.md) of \`skills\` $release.
+
+          $changes
+
+          "The list of coding agents" in \`CONTRIBUTING.md\` says more.
+          BODY

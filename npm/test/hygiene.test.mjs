@@ -289,7 +289,7 @@ function assertReleasePreparation(workflow) {
 }
 
 test("every workflow action is pinned to a full commit SHA with its release as a comment", () => {
-  const workflows = [".github/workflows/ci.yml", ".github/workflows/release.yml", ".github/workflows/dependency-review.yml"];
+  const workflows = readdirSync(join(repository, ".github", "workflows")).map((name) => `.github/workflows/${name}`);
   const pinned = [];
   for (const relativePath of workflows) {
     const content = readFileSync(join(repository, relativePath), "utf8");
@@ -331,6 +331,35 @@ test("trusted release workflow publishes tagged staged artifacts through OIDC", 
   assert.match(workflow, /npm publish "\.\/dist\/\$\{\{ steps\.release\.outputs\.npm_tarball \}\}" --provenance --access public/);
   assert.doesNotMatch(workflow, /registry-url|NPM_TOKEN|\$\{\{\s*secrets\./);
   assert.doesNotMatch(workflow, /RELEASE_VERSION:\s*v0\.1\.0/);
+});
+
+test("the agent list workflow opens an issue for a change unless one is open", (t) => {
+  const workflow = readFileSync(join(repository, ".github", "workflows", "agent-list.yml"), "utf8");
+  const [, title] = workflow.match(/^ {10}TITLE: (.+)$/m);
+  const [, script] = workflow.match(/^ {8}run: \|\n((?: {10}.*\n|\n)+)/m);
+  const commands = mkdtempSync(join(tmpdir(), "pi-worker-agent-list-"));
+  t.after(() => rmSync(commands, { recursive: true, force: true }));
+  writeFileSync(join(commands, "go"), '#!/bin/sh\necho "$CHANGES"\n', { mode: 0o755 });
+  writeFileSync(join(commands, "gh"), `#!/bin/sh
+case "$1 $2" in
+  "release view") echo v9.9.9 ;;
+  "issue list") echo "$OPEN" ;;
+  "issue create") echo "created $4"; cat ;;
+esac
+`, { mode: 0o755 });
+  for (const [changes, open, created] of [
+    ["", "Another issue", false],
+    ["- Add a directory.", "Another issue", true],
+    ["- Add a directory.", `Another issue\n${title}`, false],
+  ]) {
+    const result = spawnSync("bash", ["-c", script.replace(/^ {10}/gm, "")], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${commands}:${process.env.PATH}`, TITLE: title, CHANGES: changes, OPEN: open },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.includes(`created ${title}\n`), created, result.stdout);
+    if (created) assert.match(result.stdout, /blob\/v9\.9\.9\/docs\/agents\.md[^]*\n\n- Add a directory\.\n/);
+  }
 });
 
 test("rejects body-level t.skip that can continue and hide failures", () => {
