@@ -1188,6 +1188,7 @@ share a gate.
   ignored.
 - A prompt must be valid UTF-8; bytes that are not are a usage error that exits `2` before anything starts, whoever supplied the prompt — `--task`, `--task-file`, or stdin.
 - The path of the workspace, the `--writes` paths and the `--verify` command must be valid UTF-8 too, because a run is stored as JSON. Otherwise the start is refused with exit `2`.
+- The npm package starts the program through Node.js, which replaces such bytes in an argument with U+FFFD before pi-worker sees them. So `--task`, `--writes` and `--verify` are not refused there, and the run uses the changed text. A prompt from `--task-file` or stdin is refused there too.
 - Default timeout is `30m` per task. Each task's execution budget starts independently after that task receives an admission lease; queue time does not consume it.
 
 ### Workspace and worker sharing
