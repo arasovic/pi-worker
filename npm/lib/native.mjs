@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import process from "node:process";
+import { isatty } from "node:tty";
 
 export class UnsupportedPlatformError extends Error {
   constructor(platform, arch) {
@@ -20,6 +21,12 @@ export class NativeProcessError extends Error {
 function nativeProcessError(error, spawned) {
   return spawned ? error : new NativeProcessError();
 }
+
+const forwardedSignals = ["SIGINT", "SIGTERM", "SIGHUP"];
+
+// A closed terminal sends SIGHUP, which nohup makes a program ignore. Node.js
+// undoes that when it starts, but nohup also leaves neither output on a terminal.
+const ignoresHangup = !isatty(1) && !isatty(2);
 
 // A signal that ends the launcher makes the return value unused; a signal Node
 // ignores (SIGPIPE) leaves the launcher alive, so the caller settles with the
@@ -80,7 +87,7 @@ export function runNative(binary, args, options = {}) {
     });
 
     const handleSignal = (signalName) => {
-      if (signal) {
+      if (signal || (signalName === "SIGHUP" && ignoresHangup)) {
         return;
       }
 
@@ -88,12 +95,10 @@ export function runNative(binary, args, options = {}) {
       child.kill(signalName);
     };
 
-    process.on("SIGINT", handleSignal);
-    process.on("SIGTERM", handleSignal);
+    for (const name of forwardedSignals) process.on(name, handleSignal);
 
     const cleanup = () => {
-      process.off("SIGINT", handleSignal);
-      process.off("SIGTERM", handleSignal);
+      for (const name of forwardedSignals) process.off(name, handleSignal);
     };
 
     child.once("error", (error) => {
