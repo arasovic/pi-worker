@@ -3,7 +3,6 @@ package gitchange
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,9 +18,8 @@ type ignoreRules struct {
 	excludePath string // the repository's info/exclude
 	exclude     metadataStamp
 
-	excludesFile     string // core.excludesFile, empty when unset
-	excludesFilePath string // the file it resolves to, empty when none
-	excludes         metadataStamp
+	excludesPath string // the file of core.excludesFile, empty when there is none
+	excludes     metadataStamp
 
 	tree map[string]ruleStamp // the .gitignore files in the work tree
 }
@@ -35,14 +33,11 @@ func snapshotIgnoreRules(ctx context.Context, root string) (ignoreRules, error) 
 	if rules.exclude, err = statMetadata(rules.excludePath); err != nil {
 		return rules, err
 	}
-	if rules.excludesFile, err = excludesFileSetting(ctx, root); err != nil {
+	if rules.excludesPath, err = excludesFile(ctx, root); err != nil {
 		return rules, err
 	}
-	rules.excludesFilePath = resolveExcludesFile(root, rules.excludesFile)
-	if rules.excludesFilePath != "" {
-		if rules.excludes, err = statMetadata(rules.excludesFilePath); err != nil {
-			return rules, err
-		}
+	if rules.excludes, err = statMetadata(rules.excludesPath); err != nil {
+		return rules, err
 	}
 	rules.tree, err = snapshotTreeRules(ctx, root)
 	return rules, err
@@ -55,13 +50,11 @@ func (r ignoreRules) changed(ctx context.Context, root string) (string, error) {
 	if exclude, err := statMetadata(r.excludePath); err != nil || !exclude.equal(r.exclude) {
 		return "info/exclude", err
 	}
-	if value, err := excludesFileSetting(ctx, root); err != nil || value != r.excludesFile {
+	if path, err := excludesFile(ctx, root); err != nil || path != r.excludesPath {
 		return "core.excludesFile", err
 	}
-	if r.excludesFilePath != "" {
-		if excludes, err := statMetadata(r.excludesFilePath); err != nil || !excludes.equal(r.excludes) {
-			return strconv.Quote(r.excludesFilePath), err
-		}
+	if excludes, err := statMetadata(r.excludesPath); err != nil || !excludes.equal(r.excludes) {
+		return strconv.Quote(r.excludesPath), err
 	}
 	tree, err := snapshotTreeRules(ctx, root)
 	if err != nil {
@@ -149,50 +142,35 @@ func stampRuleFile(root, path string) (ruleStamp, error) {
 // gitPath resolves a path inside the git directory the way git does.
 func gitPath(ctx context.Context, root, name string) (string, error) {
 	out, err := gitexec.Run(ctx, root, "rev-parse", "--git-path", name)
-	if err != nil {
-		return "", err
-	}
-	path := strings.TrimSpace(out)
-	if path == "" {
-		return "", fmt.Errorf("git rev-parse --git-path %s: empty path", name)
-	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(root, path)
-	}
-	return path, nil
+	return fromRoot(root, strings.TrimSuffix(out, "\n")), err
 }
 
-// excludesFileSetting returns core.excludesFile, or "" when it is unset.
-func excludesFileSetting(ctx context.Context, root string) (string, error) {
-	out, err := gitexec.Run(ctx, root, "config", "--get", "core.excludesFile")
-	value := strings.TrimSpace(out)
-	if value == "" && exitedOne(err) {
-		return "", nil
+// excludesFile returns the file that git reads for core.excludesFile, or for its
+// default when that is unset. It returns "" when there is none.
+func excludesFile(ctx context.Context, root string) (string, error) {
+	out, err := gitexec.Run(ctx, root, "config", "--path", "--get", "core.excludesFile")
+	path := strings.TrimSuffix(out, "\n")
+	if path == "" && exitedOne(err) {
+		path, err = defaultExcludesFile(), nil
 	}
-	return value, err
+	return fromRoot(root, path), err
 }
 
-// resolveExcludesFile returns the file git reads for core.excludesFile, or its
-// default when unset, and "" when neither can be named.
-func resolveExcludesFile(root, value string) string {
-	home := os.Getenv("HOME")
-	if rest, underHome := strings.CutPrefix(value, "~/"); underHome {
-		if home == "" {
-			return ""
-		}
-		return filepath.Join(home, rest)
-	}
-	switch {
-	case filepath.IsAbs(value):
-		return filepath.Clean(value)
-	case value != "":
-		return filepath.Join(root, value)
-	}
+func defaultExcludesFile() string {
 	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
 		return filepath.Join(xdg, "git", "ignore")
 	}
-	if home != "" {
+	if home := os.Getenv("HOME"); home != "" {
 		return filepath.Join(home, ".config", "git", "ignore")
 	}
 	return ""
+}
+
+// fromRoot makes a path absolute that git takes from root. An empty one names
+// no file and stays empty.
+func fromRoot(root, path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(root, path)
 }
