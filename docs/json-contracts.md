@@ -925,10 +925,10 @@ these processes. Each entry has:
 - `name`: the program name only, never its arguments; absent when unreadable
 
 Every process a run starts inherits `PI_WORKER_RUN=<runId>` in its environment.
-When the run ends, pi-worker looks only at processes created since shortly
-before the run started (up to three seconds earlier, because some systems
-report creation times only to the second). For each one, it only checks whether
-that exact entry is present. Nothing else from the environment is kept, printed
+When the run ends, pi-worker looks only at processes created since its own
+supervisor process (up to one second earlier, because in a container a creation
+time can be off by that much). For each one, it only checks whether that exact
+entry is present. Nothing else from the environment is kept, printed
 or stored. Every live process that carries the marker is reported, including a
 helper a tool keeps running by design, such as git's filesystem-monitor daemon
 (`git fsmonitor--daemon`, reported as `git`) in a repository with
