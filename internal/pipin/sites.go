@@ -57,14 +57,16 @@ func findSites(root string) ([]Site, error) {
 }
 
 // skippedDirectory reports whether the walk leaves out a directory. The
-// .pi-worker directory at the root holds linked checkouts that git ignores. A
-// directory of that name further down is still read.
+// .pi-worker and .worktrees directories at the root hold linked checkouts that
+// git ignores. A directory of that name further down is still read.
 func skippedDirectory(root, path, name string) bool {
 	switch name {
 	case ".git", "node_modules", "dist":
 		return true
+	case ".pi-worker", ".worktrees":
+		return path == filepath.Join(root, name)
 	}
-	return path == filepath.Join(root, ".pi-worker")
+	return false
 }
 
 // constantSite finds the declaration of VerifiedVersion, which is the line with
