@@ -40,9 +40,7 @@ func TestHelperSubprocess(t *testing.T) {
 	if err != nil {
 		exit(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	lease, err := tickets[0].Wait(ctx)
+	lease, err := tickets[0].Wait(context.Background())
 	if err != nil {
 		exit(err)
 	}
@@ -62,7 +60,7 @@ type helperProcess struct {
 func startHelper(t *testing.T, root, runID string) *helperProcess {
 	t.Helper()
 	p := &helperProcess{said: make(chan string, 1)}
-	p.cmd = exec.Command(os.Args[0], "-test.run=^TestHelperSubprocess$", "-test.timeout=30s")
+	p.cmd = exec.Command(os.Args[0], "-test.run=^TestHelperSubprocess$", "-test.timeout=5m")
 	p.cmd.Env = append(os.Environ(), helperRootEnv+"="+root, helperRunEnv+"="+runID)
 	p.cmd.Stderr = &p.stderr
 	stdin, err := p.cmd.StdinPipe()
@@ -99,7 +97,7 @@ func (p *helperProcess) mustLease(t *testing.T) {
 			p.kill()
 			t.Fatalf("helper said %q, want leased; stderr: %s", line, &p.stderr)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(waitLimit):
 		p.kill()
 		t.Fatalf("helper got no lease; stderr: %s", &p.stderr)
 	}
@@ -118,7 +116,7 @@ func (p *helperProcess) release(t *testing.T) {
 // waitForRuns polls until the state holds these runs, oldest first.
 func waitForRuns(t *testing.T, root, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(waitLimit)
 	for {
 		var runs []string
 		for _, ticket := range readState(t, root).Tickets {

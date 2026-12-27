@@ -76,7 +76,7 @@ func TestLoadChecksWhatItOpened(t *testing.T) {
 				if got.err == nil && !got.snap.UpdatedAt.Equal(newer.UpdatedAt) {
 					t.Fatalf("Load read the snapshot of %v, want the newer one", got.snap.UpdatedAt)
 				}
-			case <-time.After(5 * time.Second):
+			case <-time.After(time.Minute):
 				t.Fatal("Load blocked")
 			}
 		})

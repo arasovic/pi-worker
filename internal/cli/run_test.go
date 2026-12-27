@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,7 +135,10 @@ func TestRunPrintsWhatRunsWaitPrints(t *testing.T) {
 func TestRunThreeTasks(t *testing.T) {
 	cli := newTestCLI()
 	newGitWorkspace(t)
-	manager := cli.useFakePi(t, heldScript("done", time.Second))
+	release := filepath.Join(t.TempDir(), "release")
+	held := happyScript("done")
+	held.Triggers["prompt"] = slices.Insert(held.Triggers["prompt"], 1, script.Step{WaitFile: release})
+	manager := cli.useFakePi(t, held)
 	probes := 0
 	cli.env.probeVersion = func(context.Context) (string, error) {
 		probes++
@@ -144,12 +148,12 @@ func TestRunThreeTasks(t *testing.T) {
 		return piversion.VerifiedVersion, nil
 	}
 
-	code, stdout, stderr := cli.run(t, []string{"run", "--json", "--debug", "--no-transcript", "--model", "acme/m-1", "--task", "a", "--task", "b", "--task", "c"}, "")
+	r := cli.startInFlight(t.Context(), []string{"run", "--json", "--debug", "--no-transcript", "--model", "acme/m-1", "--task", "a", "--task", "b", "--task", "c"})
+	waitUntil(t, time.Minute, "three workers prompted at once", func() bool { return fakePiRequestOrder(t) == "PPP" })
+	writeFile(t, release, "")
+	code, stdout, stderr := r.finish(t, time.Minute)
 	if code != 0 || probes != 1 {
 		t.Fatalf("run = (%d, %q, %q) with %d version checks, want 0 and 1", code, stdout, stderr, probes)
-	}
-	if order := fakePiRequestOrder(t); order != "PPPAAA" {
-		t.Errorf("request order = %q, want all prompted before any answered", order)
 	}
 	requireContains(t, stderr, "worker=1 phase=starting", "worker=2 phase=starting", "worker=3 status=completed")
 	if strings.Contains(stderr, "debug log") || strings.Contains(stdout, "[pi-worker +") {

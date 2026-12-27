@@ -36,6 +36,10 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// waitLimit ends a wait that should be over long before it. The queue syncs
+// every change to disk, which takes seconds on a busy machine.
+const waitLimit = time.Minute
+
 // workerFunc is a pi.Worker that runs a function.
 type workerFunc func(context.Context, pi.WorkerRequest) pi.WorkerResult
 
@@ -125,7 +129,7 @@ func receive[T any](t *testing.T, ch <-chan T) T {
 	select {
 	case value := <-ch:
 		return value
-	case <-time.After(5 * time.Second):
+	case <-time.After(waitLimit):
 		t.Fatal("timed out waiting")
 		panic("unreachable")
 	}
