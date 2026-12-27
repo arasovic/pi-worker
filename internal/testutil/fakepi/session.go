@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/arasovic/pi-worker/internal/testutil/fakepi/script"
@@ -27,9 +28,9 @@ type request struct {
 // session answers the requests of one process from the script.
 type session struct {
 	script script.Script
-	next   map[string]int // the next of the TriggerSequences of a request type
-	file   string         // the session file, empty without a session directory
-	shell  *os.Process    // what the last shell step started
+	next   map[string]int             // the next of the TriggerSequences of a request type
+	file   string                     // the session file, empty without a session directory
+	shell  atomic.Pointer[os.Process] // what the last shell step started
 	out    io.Writer
 }
 
@@ -81,8 +82,8 @@ func (s *session) answer(req request) error {
 		// Like Pi, the session file appears with the first prompt.
 		appendLine(s.file, request{Type: req.Type})
 	}
-	if req.Type == "abort" && s.shell != nil {
-		_ = s.shell.Kill()
+	if req.Type == "abort" {
+		s.killShell()
 	}
 	steps, err := s.steps(req.Type)
 	if err != nil {
@@ -131,7 +132,14 @@ func (s *session) saveNext() error {
 	return os.Rename(path+".tmp", path)
 }
 
-func (s *session) play(req request, step script.Step) (err error) {
+// killShell kills a running shell step at once, as Pi does with a command.
+func (s *session) killShell() {
+	if shell := s.shell.Load(); shell != nil {
+		_ = shell.Kill()
+	}
+}
+
+func (s *session) play(req request, step script.Step) error {
 	switch {
 	case step.Exit:
 		return errExit
@@ -140,7 +148,8 @@ func (s *session) play(req request, step script.Step) (err error) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	case step.Shell != "":
-		s.shell, err = startShell(step.Shell)
+		shell, err := startShell(step.Shell)
+		s.shell.Store(shell)
 		return err
 	case step.SleepMS > 0:
 		time.Sleep(time.Duration(step.SleepMS) * time.Millisecond)

@@ -18,7 +18,9 @@ func newChildTree(child *os.Process) (*childTree, error) {
 	return &childTree{child: child}, nil
 }
 
-func (t *childTree) liveDescendants() []ProcessIdentity { return nil }
+func (t *childTree) claimOwn() {}
+
+func (t *childTree) commands() []ProcessIdentity { return nil }
 
 func (t *childTree) kill() error { return t.child.Kill() }
 

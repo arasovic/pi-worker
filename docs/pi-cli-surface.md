@@ -551,8 +551,10 @@ Pi-worker's process cleanup terminates Pi and its descendants. It kills Pi
 through Go's reaped-aware process handle and best-effort sweeps its descendant
 lineage, including ordinary descendants that moved to another process group.
 A descendant gets SIGTERM and is killed if it is still there after one second.
-Pi itself kills a running command with SIGKILL when it gets `abort` or the end of
-stdin, so the sweep comes before both.
+Pi itself kills a running command with SIGKILL when it gets `abort`, SIGTERM or the
+end of stdin, so the sweep comes before them. The `pi` command can be a launcher that
+runs Pi as its child, as the shim of Volta does. So a descendant that is there
+before the first prompt counts as Pi, and gets no SIGTERM.
 The sweep records Pi's creation-time identity at startup and identity-checks
 the root and each target, which narrows (but does not close) the window in
 which a reused pid could be signalled: a target that exits and whose pid is

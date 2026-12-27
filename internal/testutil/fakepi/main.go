@@ -23,7 +23,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -48,6 +50,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	s, err := newSession(options.sessionDir, stdout)
 	if err == nil {
+		terminated := make(chan os.Signal, 1)
+		signal.Notify(terminated, syscall.SIGTERM)
+		go func() {
+			<-terminated
+			s.killShell()
+			os.Exit(143)
+		}()
 		err = s.serve(stdin)
 	}
 	switch {
