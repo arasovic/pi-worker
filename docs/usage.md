@@ -82,6 +82,16 @@ coding agent it finds on this machine. It needs no network. The skill goes to
 `~/.agents/skills/pi-worker`, where many agents look for skills. An agent that
 looks only in a directory of its own gets a link there.
 
+When a variable such as `CLAUDE_CONFIG_DIR` or `HERMES_HOME` moves that directory,
+the link goes to the new place. The install does not look for profiles. To give
+the skill to a profile of OpenClaw or Hermes, name its directory once. Later
+installs leave that link alone.
+
+```sh
+OPENCLAW_STATE_DIR=~/.openclaw-work pi-worker skill install
+HERMES_HOME=~/.hermes/profiles/work pi-worker skill install
+```
+
 Versions up to 1.4.0 also made links for agents that now look in
 `~/.agents/skills`, for example `~/.pi/agent/skills/pi-worker`. These links stay.
 Only older versions of these agents need them.

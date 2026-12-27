@@ -8,9 +8,11 @@ import (
 func TestSkillPlaces(t *testing.T) {
 	home := newHome(t)
 	t.Setenv("CLAUDE_CONFIG_DIR", " "+filepath.Join(home, "claude")+" ")
+	t.Setenv("HERMES_DATA_DIR_SUFFIX", "-two")
 	t.Setenv("HERMES_HOME", "hermes")
+	t.Setenv("OPENCLAW_HOME", "~/claw")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	for _, directory := range []string{".astrbot", ".claude", ".gemini", ".hermes", "claude", "config", "config/goose"} {
+	for _, directory := range []string{".astrbot", ".claude", ".gemini", ".hermes-two", "claude", "claw", "claw/.openclaw", "config", "config/goose"} {
 		makeDir(t, filepath.Join(home, directory))
 	}
 	places := skillPlaces(home)
@@ -22,7 +24,8 @@ func TestSkillPlaces(t *testing.T) {
 		{".astrbot/data/skills", true, true},
 		{".claude/skills", false, false},
 		{"claude/skills", true, true},          // moved by a variable
-		{".hermes/skills", true, true},         // a relative path in the variable does not count
+		{"claw/.openclaw/skills", true, true},  // moved by a variable that starts with ~/
+		{".hermes-two/skills", true, true},     // a relative path in the variable does not count, a suffix does
 		{".bob/skills", true, false},           // not on this machine
 		{".gemini/config/skills", true, false}, // Gemini CLI alone does not look there
 		{"config/goose/skills", true, false},   // Goose looks in .agents/skills
@@ -40,6 +43,7 @@ func TestSkillPlaces(t *testing.T) {
 
 func TestAgentDirectories(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "/claude")
+	t.Setenv("HERMES_DATA_DIR_SUFFIX", "-two")
 	times := map[string]int{}
 	for _, directory := range AgentDirectories() {
 		times[directory]++
@@ -48,6 +52,7 @@ func TestAgentDirectories(t *testing.T) {
 		"~/.agents/skills":        1,
 		"~/.claude/skills":        1,
 		"~/.gemini/config/skills": 1, // of an agent with several signs
+		"~/.hermes/skills":        1,
 		"~/.zencoder/skills":      0, // of an agent that looks in ~/.agents/skills now
 	} {
 		if times[directory] != want {
