@@ -182,6 +182,7 @@ func TestPrepareReportsAnEndedContextAsSuch(t *testing.T) {
 		refused("cancelled at "+step, gitWith(func(_ context.Context, command string) error {
 			if strings.HasPrefix(command, step) {
 				cancel()
+				return errors.New("ended")
 			}
 			return nil
 		}), ctx, context.Canceled)

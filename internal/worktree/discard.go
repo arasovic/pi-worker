@@ -12,18 +12,19 @@ import (
 	"github.com/arasovic/pi-worker/internal/gitexec"
 )
 
-// finishWait bounds the steps that are finished although the context of the
-// caller may be over.
+// finishWait bounds the steps that are finished after the context of the caller
+// is over.
 const finishWait = 10 * time.Second
 
 // claim makes the branch of a new worktree. Of two starts with one name only one
 // can make it, so whatever is found under the name later is its own and may be
 // discarded. A git that was cut off would leave open who made it.
 func (r repository) claim(ctx context.Context, root string, wanted Prepared) error {
-	ctx, cancel := gitexec.UninterruptedContext(ctx, finishWait)
+	uninterrupted, cancel := gitexec.UninterruptedContext(ctx, finishWait)
 	defer cancel()
-	if _, err := r.git(ctx, root, "branch", wanted.Branch, wanted.Head); err != nil {
-		return &refusal{msg: fmt.Sprintf("create branch %s: %v", wanted.Branch, err)}
+	if _, err := r.git(uninterrupted, root, "branch", wanted.Branch, wanted.Head); err != nil {
+		step := "create branch " + wanted.Branch
+		return endedOr(ctx, step, &refusal{msg: fmt.Sprintf("%s: %v", step, err)})
 	}
 	return nil
 }
