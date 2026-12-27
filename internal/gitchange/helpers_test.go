@@ -81,10 +81,11 @@ func git(t testing.TB, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newRepo returns a copy of the template repository.
+// newRepo returns a copy of the template repository. The spaces in its path cover
+// paths with a space, also at the end, everywhere.
 func newRepo(t testing.TB) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "a repo ")
 	copyRepo(t, dir)
 	return dir
 }

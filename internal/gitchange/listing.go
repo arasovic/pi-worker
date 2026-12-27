@@ -136,7 +136,7 @@ func repoRoot(ctx context.Context, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(out), nil
+	return strings.TrimSuffix(out, "\n"), nil // a path can end in a blank
 }
 
 // requireRoot fails when root is no longer the root of a work tree, which has an
