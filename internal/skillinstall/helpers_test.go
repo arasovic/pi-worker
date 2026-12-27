@@ -94,8 +94,10 @@ func newHome(t *testing.T) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for _, agent := range slices.Concat(agents, formerAgents) {
-		if agent.variable != "" {
-			t.Setenv(agent.variable, "")
+		for _, variable := range []string{agent.suffix, agent.variable} {
+			if variable != "" {
+				t.Setenv(variable, "")
+			}
 		}
 	}
 	return home

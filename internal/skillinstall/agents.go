@@ -13,19 +13,20 @@ const skillName = "pi-worker"
 // agent is a coding agent with a directory of its own for skills.
 type agent struct {
 	home     string // the directory of the agent, below the home directory
+	suffix   string // the environment variable whose value is appended to home
 	variable string // the environment variable that names another one
 	skills   string // the directory for skills below it, "skills" when empty
 	sign     string // what below it shows that the agent is there, itself when empty
 }
 
 // agents are the coding agents that do not look in ~/.agents/skills. One with
-// older names or several signs has several entries. The list follows
-// https://github.com/vercel-labs/skills/blob/main/docs/agents.md, and the
-// workflow agent-list.yml reports a difference.
+// older names, several signs or several variables has several entries. The list
+// follows https://github.com/vercel-labs/skills/blob/main/docs/agents.md, and
+// the workflow agent-list.yml reports a difference.
 var agents = []agent{
 	{home: ".adal"},
 	{home: ".aider-desk"},
-	{home: ".astrbot", skills: "data/skills"},
+	{home: ".astrbot", variable: "ASTRBOT_ROOT", skills: "data/skills"},
 	{home: ".bob"},
 	{home: ".claude", variable: "CLAUDE_CONFIG_DIR"},
 	{home: ".clawdbot"},
@@ -37,7 +38,7 @@ var agents = []agent{
 	{home: ".gemini", skills: "config/skills", sign: "antigravity-ide"},
 	{home: ".gemini", skills: "config/skills", sign: "config/config.json"},
 	{home: ".gemini", skills: "config/skills", sign: "config/skills"},
-	{home: ".hermes", variable: "HERMES_HOME"},
+	{home: ".hermes", suffix: "HERMES_DATA_DIR_SUFFIX", variable: "HERMES_HOME"},
 	{home: ".inferencesh"},
 	{home: ".kode"},
 	{home: ".lingma"},
@@ -46,6 +47,7 @@ var agents = []agent{
 	{home: ".neovate"},
 	{home: ".ona"},
 	{home: ".openclaw", variable: "OPENCLAW_STATE_DIR"},
+	{variable: "OPENCLAW_HOME", skills: ".openclaw/skills", sign: ".openclaw"},
 	{home: ".snowflake/cortex"},
 	{home: ".terramind"},
 	{home: ".tinycloud"},
@@ -93,12 +95,17 @@ var formerAgents = []agent{
 	{home: ".zencoder"},
 }
 
-// directory returns the directory of the agent.
+// directory returns the directory of the agent. OpenClaw and Hermes accept a
+// value that starts with ~/, which a shell does not expand in quotes.
 func (a agent) directory(home string) string {
-	if moved := strings.TrimSpace(os.Getenv(a.variable)); filepath.IsAbs(moved) {
+	moved := strings.TrimSpace(os.Getenv(a.variable))
+	if below, found := strings.CutPrefix(moved, "~/"); found {
+		return filepath.Join(home, below)
+	}
+	if filepath.IsAbs(moved) {
 		return moved
 	}
-	return filepath.Join(home, a.home)
+	return filepath.Join(home, a.home+os.Getenv(a.suffix))
 }
 
 // place returns where the agent looks for this skill.
@@ -122,7 +129,7 @@ func canonicalPlace(home string) string {
 func AgentDirectories() []string {
 	directories := []string{filepath.Dir(canonicalPlace("~"))}
 	for _, agent := range agents {
-		agent.variable = ""
+		agent.suffix, agent.variable = "", ""
 		directories = append(directories, filepath.Dir(agent.place("~")))
 	}
 	slices.Sort(directories)
