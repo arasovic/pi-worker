@@ -12,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/internal/bgtest"
+	"github.com/arasovic/pi-worker/internal/background/snapshot"
 	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
@@ -91,6 +93,54 @@ func TestRollbackRemovesTheSnapshotAndTickets(t *testing.T) {
 		requireNoTickets(t, req.AdmissionRoot)
 		if prep.ownerLock != nil {
 			t.Errorf("%s rollback kept the owner lock open", attempt)
+		}
+	}
+}
+
+// A wrong "gone" costs a live run its place in the queue, and a wrong "alive"
+// blocks a slot for good.
+func TestOwnerAlive(t *testing.T) {
+	self, err := snapshot.IdentifyProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	anHourOff := self.CreateTime - time.Hour.Milliseconds()
+	const held, free = "held", "free"
+	for name, tc := range map[string]struct {
+		createTime int64
+		lock       string
+		stored     bool
+		want       bool
+	}{
+		"no run directory yet":                  {createTime: self.CreateTime, want: true},
+		"no run directory, and pid reused":      {createTime: anHourOff, want: false},
+		"lock file not locked yet":              {createTime: self.CreateTime, lock: free, want: true},
+		"stored, and the clock was set":         {createTime: anHourOff, lock: held, stored: true, want: true},
+		"stored, killed and still in the table": {createTime: self.CreateTime, lock: free, stored: true, want: false},
+	} {
+		root := t.TempDir()
+		runDir := filepath.Join(root, "run")
+		if err := os.Mkdir(runDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if tc.lock != "" {
+			lock, err := runlog.AcquireOwnerLock(runDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.lock == free {
+				lock.Close()
+			} else {
+				defer lock.Close()
+			}
+		}
+		if tc.stored {
+			if err := os.WriteFile(filepath.Join(runDir, runlog.SnapshotFileName), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := ownerAlive(root)("run", admission.OwnerIdentity{PID: self.PID, CreateTime: tc.createTime}); got != tc.want {
+			t.Errorf("%s: ownerAlive = %v, want %v", name, got, tc.want)
 		}
 	}
 }

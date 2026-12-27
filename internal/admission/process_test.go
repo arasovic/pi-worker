@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -31,7 +32,7 @@ func TestHelperSubprocess(t *testing.T) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	g, err := Open(root, 1)
+	g, err := Open(root, 1, func(_ string, owner OwnerIdentity) bool { return syscall.Kill(owner.PID, 0) == nil })
 	if err != nil {
 		exit(err)
 	}
@@ -134,8 +135,7 @@ func waitForRuns(t *testing.T, root, want string) {
 	}
 }
 
-// Real processes prove the lock between processes, and the identity of an owner
-// against the real process table.
+// Real processes prove the lock between processes.
 func TestProcessesShareOneQueue(t *testing.T) {
 	root := t.TempDir()
 	first := startHelper(t, root, "a")

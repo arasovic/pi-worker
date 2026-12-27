@@ -3,6 +3,7 @@ package runlog
 import (
 	"math"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -11,6 +12,12 @@ import (
 // the lock existed is decided by pid and createTime. Doubt counts as alive.
 func OwnerAlive(runDir string, pid int, createTime int64) bool {
 	return NewReader(filepath.Dir(runDir)).ownerAlive(runDir, pid, createTime)
+}
+
+// ProcessAlive reports whether pid is still held by the process that was created
+// at createTime. Doubt counts as alive.
+func ProcessAlive(pid int, createTime int64) bool {
+	return NewReader("").processAlive(pid, createTime)
 }
 
 func (r Reader) ownerAlive(runDir string, pid int, createTime int64) bool {
@@ -49,7 +56,15 @@ func (r Reader) processAlive(pid int, createTime int64) bool {
 	if err != nil || !usableCreateTime(current, now) {
 		return true
 	}
-	return current == createTime
+	return sameCreation(current, createTime)
+}
+
+// sameCreation reports whether two readings of the creation time of one pid mean
+// one process. On Linux that time contains the boot time in whole seconds, and in
+// a container two readings of it can be one second apart.
+func sameCreation(a, b int64) bool {
+	apart := max(a, b) - min(a, b)
+	return apart == 0 || runtime.GOOS == "linux" && apart == time.Second.Milliseconds()
 }
 
 // usableCreateTime reports whether a process can have been created at

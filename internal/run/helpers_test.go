@@ -63,7 +63,7 @@ func declaredPaths(paths ...string) WriteDeclaration {
 
 func openGate(t *testing.T, limit int) *admission.Gate {
 	t.Helper()
-	gate, err := admission.Open(t.TempDir(), limit)
+	gate, err := admission.Open(t.TempDir(), limit, func(string, admission.OwnerIdentity) bool { return true })
 	if err != nil {
 		t.Fatalf("open gate: %v", err)
 	}

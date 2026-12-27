@@ -189,7 +189,7 @@ func TestRunWithADamagedQueue(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
-			gate, err := admission.Open(root, 1)
+			gate, err := admission.Open(root, 1, func(string, admission.OwnerIdentity) bool { return true })
 			if err != nil {
 				t.Fatal(err)
 			}

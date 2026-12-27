@@ -13,10 +13,15 @@ var ErrUnsupported = errors.New("admission lock: not supported on this platform"
 
 const defaultPollInterval = 50 * time.Millisecond
 
+// OwnerAlive reports whether the owner of a ticket of run runID is still there.
+// Doubt has to count as alive, so that a live owner never loses its ticket.
+type OwnerAlive func(runID string, owner OwnerIdentity) bool
+
 // Gate admits prompt requests against one shared state file.
 type Gate struct {
-	maxLive int
-	owner   OwnerIdentity // this process, sampled by Open
+	maxLive    int
+	ownerAlive OwnerAlive
+	owner      OwnerIdentity // this process, sampled by Open
 
 	// Set before the first use and then only read.
 	procs       processes
@@ -29,24 +34,25 @@ type Gate struct {
 // Open returns the Gate of the state directory root, which admits at most
 // maxLive leases at once. It fails on a state file that is corrupt or is a
 // symbolic link, and returns ErrUnsupported where files cannot be locked.
-func Open(root string, maxLive int) (*Gate, error) {
+func Open(root string, maxLive int, ownerAlive OwnerAlive) (*Gate, error) {
 	if root == "" {
 		return nil, errors.New("admission: root must not be empty")
 	}
 	if maxLive <= 0 {
 		return nil, fmt.Errorf("admission: maxLive must be positive, got %d", maxLive)
 	}
-	g := newGate(root, maxLive)
+	g := newGate(root, maxLive, ownerAlive)
 	if err := g.open(); err != nil {
 		return nil, err
 	}
 	return g, nil
 }
 
-func newGate(root string, maxLive int) *Gate {
+func newGate(root string, maxLive int, ownerAlive OwnerAlive) *Gate {
 	file := newStateFile(root)
 	return &Gate{
 		maxLive:     maxLive,
+		ownerAlive:  ownerAlive,
 		procs:       systemProcesses(),
 		file:        file,
 		save:        file.save,
@@ -122,11 +128,11 @@ func (g *Gate) drop(ticketID string) error {
 }
 
 // reapStale removes the tickets whose owner is gone and reports whether it
-// removed any. A ticket whose owner cannot be checked stays.
+// removed any.
 func (g *Gate) reapStale(st *state) bool {
 	before := len(st.Tickets)
 	st.Tickets = slices.DeleteFunc(st.Tickets, func(t ticket) bool {
-		return g.procs.status(OwnerIdentity{PID: t.OwnerPID, CreateTime: t.OwnerCreateTime}) == ownerStale
+		return !g.ownerAlive(t.RunID, OwnerIdentity{PID: t.OwnerPID, CreateTime: t.OwnerCreateTime})
 	})
 	return len(st.Tickets) != before
 }
