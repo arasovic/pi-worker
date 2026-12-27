@@ -137,6 +137,22 @@ func TestRunWithStoresAPartialRun(t *testing.T) {
 	requireNoTickets(t, stored.request.AdmissionRoot)
 }
 
+// The clock can be set back while a run goes on. The snapshot is stored all the
+// same, or the result would be lost.
+func TestRunWithAClockThatWasSetBack(t *testing.T) {
+	stored := acceptedRun(t, func(req *Request) {
+		req.AcceptedAt = req.AcceptedAt.Add(time.Hour)
+		req.RunID = runlog.RunID(req.AcceptedAt)
+	})
+	if err := newServer(os.Stderr).runWith(context.Background(), launching(map[int]int{1: os.Getpid()}), stored); err != nil {
+		t.Fatalf("runWith: %v", err)
+	}
+	snap := terminal(t, stored)
+	if snap.State != snapshot.RunCompleted || snap.Workers[0].StartedAt == nil {
+		t.Errorf("snapshot = %+v, want a completed run with its launch", snap)
+	}
+}
+
 // The controller's error is the only line that says what was wrong with a
 // mistyped --verify command.
 func TestRunWithKeepsTheControllerError(t *testing.T) {

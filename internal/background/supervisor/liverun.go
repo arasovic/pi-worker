@@ -19,6 +19,7 @@ import (
 type liveRun struct {
 	store    *snapshot.Store
 	identify identifyFunc
+	clock    clock
 
 	mu           sync.Mutex
 	durable      snapshot.Snapshot
@@ -28,7 +29,32 @@ type liveRun struct {
 }
 
 func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot, identify identifyFunc) *liveRun {
-	return &liveRun{store: store, identify: identify, durable: accepted, launched: make(map[int]snapshot.Launch)}
+	return &liveRun{
+		store:    store,
+		identify: identify,
+		clock:    clock{latest: accepted.UpdatedAt},
+		durable:  accepted,
+		launched: make(map[int]snapshot.Launch),
+	}
+}
+
+// clock gives the times of a snapshot, which cannot be stored when they are out
+// of order. While the system clock is behind the latest time, because somebody
+// set it back, this clock stands still.
+type clock struct {
+	mu     sync.Mutex
+	latest time.Time
+}
+
+func (c *clock) now() time.Time {
+	// Round drops the monotonic reading, which does not go back with the clock.
+	now := time.Now().UTC().Round(0)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if now.After(c.latest) {
+		c.latest = now
+	}
+	return c.latest
 }
 
 // processStarted records a launch and stores the worker as running. It is a
@@ -36,7 +62,7 @@ func newLiveRun(store *snapshot.Store, accepted snapshot.Snapshot, identify iden
 // read.
 func (r *liveRun) processStarted(workerID, pid int) {
 	// Read before taking mu, so that another launch cannot delay it.
-	startedAt := time.Now().UTC()
+	startedAt := r.clock.now()
 	process, err := r.identify(pid)
 
 	r.mu.Lock()
@@ -61,7 +87,7 @@ func (r *liveRun) processStarted(workerID, pid int) {
 func (r *liveRun) activity(workerID int, activity pi.Activity) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	next, running := r.durable.WorkerReported(workerID, activity, time.Now().UTC())
+	next, running := r.durable.WorkerReported(workerID, activity, r.clock.now())
 	if running && r.store.Replace(next) == nil {
 		r.durable = next
 	}
@@ -130,7 +156,7 @@ func (r *liveRun) giveUp(cause, reported error, record *runlog.Recorder) error {
 // failed by cause.
 func (r *liveRun) storeFailed(cause error) error {
 	running := r.current()
-	terminal, err := running.Abandoned(cause, r.launches(), time.Now().UTC())
+	terminal, err := running.Abandoned(cause, r.launches(), r.clock.now())
 	if err != nil {
 		return fmt.Errorf("run accepted run (%s): build failed terminal snapshot: %w", running.RunID, err)
 	}
