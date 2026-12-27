@@ -31,6 +31,7 @@ func TestSurvivorsOfOneRun(t *testing.T) {
 		writer      int64 // the recorded creation time of the writer
 		table       []liveProcess
 		tableErr    error
+		ended       []int // processes that nobody has collected
 		want        []int
 		unread      bool // the process table is not read at all
 	}{
@@ -90,6 +91,9 @@ func TestSurvivorsOfOneRun(t *testing.T) {
 			processes: []string{workerOf(100, 1000), descendantOf(200, 1500)},
 			table:     []liveProcess{{pid: 100, pgid: 100, createTime: 1000}, {pid: 200, pgid: 100, createTime: 1500}},
 			want:      []int{100, 200}},
+		{name: "processes that have ended and are still listed", processes: []string{worker, descendantOf(200, 1500)},
+			table: []liveProcess{{pid: 5001, pgid: 5001, createTime: 1000}, leftover, {pid: 200, pgid: 200, createTime: 1500}},
+			ended: []int{200, 5001}, want: []int{5010}},
 
 		{name: "a worker without a creation time", processes: []string{workerOf(5001, 0)},
 			table: []liveProcess{leftover}, unread: true},
@@ -113,6 +117,7 @@ func TestSurvivorsOfOneRun(t *testing.T) {
 				return tt.writerAlive, nil
 			}
 			machine.onCreateTime = func(int) (int64, error) { return 9999, nil }
+			machine.onEnded = func(pid int) bool { return slices.Contains(tt.ended, pid) }
 			lines := append([]string{startOf(4242, tt.writer)}, tt.processes...)
 			if !tt.unfinished {
 				if tt.finishedAt == "" {

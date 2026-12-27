@@ -60,7 +60,7 @@ func signalIdentified(processes []ProcessIdentity, sig syscall.Signal) []Process
 	var found []ProcessIdentity
 	for _, target := range processes {
 		created, err := createTimeOf(target.PID)
-		if err != nil || created != target.CreateTime || isZombie(target.PID) {
+		if err != nil || created != target.CreateTime || IsZombie(target.PID) {
 			continue
 		}
 		_ = syscall.Kill(target.PID, sig)
@@ -69,10 +69,10 @@ func signalIdentified(processes []ProcessIdentity, sig syscall.Signal) []Process
 	return found
 }
 
-// isZombie reports whether a process has ended and is only still listed. In a
+// IsZombie reports whether a process has ended and is only still listed. In a
 // container without an init that is what becomes of an orphan. On macOS launchd
 // collects it, and gopsutil would have to run ps to tell.
-func isZombie(pid int) bool {
+func IsZombie(pid int) bool {
 	if runtime.GOOS != "linux" {
 		return false
 	}

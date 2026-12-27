@@ -13,8 +13,10 @@ type processTable interface {
 	// CreateTime returns the creation time of the holder of pid in milliseconds
 	// since the Unix epoch.
 	CreateTime(pid int) (int64, error)
-	// Snapshot lists every live process.
+	// Snapshot lists every process.
 	Snapshot() ([]liveProcess, error)
+	// Ended reports whether pid is listed only because nobody has collected it.
+	Ended(pid int) bool
 	// Descendants returns the live descendants of each root.
 	Descendants(roots []pi.ProcessIdentity) [][]pi.ProcessIdentity
 }
@@ -53,6 +55,10 @@ func (s systemProcesses) Exists(pid int) (bool, error) {
 
 func (s systemProcesses) CreateTime(pid int) (int64, error) {
 	return s.createTime(pid)
+}
+
+func (s systemProcesses) Ended(pid int) bool {
+	return pi.IsZombie(pid)
 }
 
 func (s systemProcesses) Descendants(roots []pi.ProcessIdentity) [][]pi.ProcessIdentity {
