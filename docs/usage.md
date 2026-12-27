@@ -861,10 +861,9 @@ Cancelling the run — a Ctrl-C to the waiting `run`, or `runs cancel` — remov
 every queued ticket and cancels running workers.
 Leases are held through settled-output attribution and released on terminal
 paths. A ticket that cannot leave the queue at once, for example on a full disk,
-leaves it as soon as the queue can be saved, and the task keeps its result. Stale
-ownership is detected by PID plus creation-time fail-safe: a
-ticket whose owner process is absent from the process table or whose creation
-time no longer matches is reaped automatically.
+leaves it as soon as the queue can be saved, and the task keeps its result. A
+ticket whose supervisor is gone is removed automatically. The owner lock of the
+run tells whether the supervisor is there.
 
 If at least one task completes and a sibling times out while still
 queued, the run outcome is `partial` and the completed sibling results

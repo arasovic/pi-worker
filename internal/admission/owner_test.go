@@ -25,37 +25,3 @@ func TestCurrentOwnerNeedsACompleteIdentity(t *testing.T) {
 		}
 	}
 }
-
-// Only proof that the owner is gone may cost it its ticket.
-func TestOwnerStatus(t *testing.T) {
-	stored := OwnerIdentity{PID: 100, CreateTime: 1000}
-	failed := errors.New("lookup failed")
-	for name, tc := range map[string]struct {
-		stored        OwnerIdentity
-		exists        bool
-		existsErr     error
-		createTime    int64
-		createTimeErr error
-		want          ownerState
-	}{
-		"same process":                  {stored: stored, exists: true, createTime: 1000, want: ownerSame},
-		"process gone":                  {stored: stored, want: ownerStale},
-		"pid reused":                    {stored: stored, exists: true, createTime: 9999, want: ownerStale},
-		"existence unknown":             {stored: stored, existsErr: failed, want: ownerUncertain},
-		"creation time unreadable":      {stored: stored, exists: true, createTime: 9999, createTimeErr: failed, want: ownerUncertain},
-		"creation time zero":            {stored: stored, exists: true, want: ownerUncertain},
-		"stored pid zero":               {stored: OwnerIdentity{CreateTime: 1000}, want: ownerUncertain},
-		"stored pid negative":           {stored: OwnerIdentity{PID: -1, CreateTime: 1000}, want: ownerUncertain},
-		"stored creation time zero":     {stored: OwnerIdentity{PID: 100}, want: ownerUncertain},
-		"stored creation time negative": {stored: OwnerIdentity{PID: 100, CreateTime: -1}, want: ownerUncertain},
-		"nothing stored":                {want: ownerUncertain},
-	} {
-		procs := processes{
-			exists:     func(int) (bool, error) { return tc.exists, tc.existsErr },
-			createTime: func(int) (int64, error) { return tc.createTime, tc.createTimeErr },
-		}
-		if got := procs.status(tc.stored); got != tc.want {
-			t.Errorf("%s: status(%+v) = %v, want %v", name, tc.stored, got, tc.want)
-		}
-	}
-}

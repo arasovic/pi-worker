@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/arasovic/pi-worker/internal/admission"
 	"github.com/arasovic/pi-worker/internal/background/snapshot"
+	"github.com/arasovic/pi-worker/internal/runlog"
 )
 
 // preparation is a run that is stored but not yet confirmed: its accepted
@@ -38,7 +40,7 @@ func prepare(req Request) (*preparation, error) {
 	if err != nil {
 		return nil, fail(err)
 	}
-	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers)
+	gate, err := admission.Open(req.AdmissionRoot, req.MaxModelWorkers, ownerAlive(req.BackgroundRoot))
 	if err != nil {
 		return nil, fail(err)
 	}
@@ -74,6 +76,20 @@ func prepare(req Request) (*preparation, error) {
 		return nil, err
 	}
 	return &preparation{snapshot: accepted, stored: true, store: store, tickets: tickets, ownerLock: lock}, nil
+}
+
+// ownerAlive tells the queue whether the supervisor of a run is still there. The
+// owner lock says so exactly, but prepare takes the tickets first, and the lock
+// file exists for a moment before it is locked. Both are over when the snapshot
+// is there. Until then the process table decides.
+func ownerAlive(backgroundRoot string) admission.OwnerAlive {
+	return func(runID string, owner admission.OwnerIdentity) bool {
+		runDir := filepath.Join(backgroundRoot, runID)
+		if _, err := os.Lstat(filepath.Join(runDir, runlog.SnapshotFileName)); err != nil {
+			return runlog.ProcessAlive(owner.PID, owner.CreateTime)
+		}
+		return runlog.OwnerAlive(runDir, owner.PID, owner.CreateTime)
+	}
 }
 
 // rollback undoes an unconfirmed preparation. After an error it can be called

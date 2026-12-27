@@ -13,7 +13,7 @@ import (
 func TestOpenRejects(t *testing.T) {
 	open := func(root string, maxLive int) func() error {
 		return func() error {
-			_, err := Open(root, maxLive)
+			_, err := Open(root, maxLive, nil)
 			return err
 		}
 	}
@@ -25,7 +25,7 @@ func TestOpenRejects(t *testing.T) {
 		"zero capacity":     {open(t.TempDir(), 0), "maxLive must be positive, got 0"},
 		"negative capacity": {open(t.TempDir(), -1), "maxLive must be positive, got -1"},
 		"unknown own identity": {func() error {
-			g := newGate(t.TempDir(), 1)
+			g := newGate(t.TempDir(), 1, nil)
 			g.procs.createTime = func(int) (int64, error) { return 0, errors.New("denied") }
 			return g.open()
 		}, "admission open: current owner"},
@@ -60,7 +60,7 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 			t.Errorf("error = %v, want the prefix %q", err, prefix)
 		}
 	}
-	_, err := Open(root, 1)
+	_, err := Open(root, 1, nil)
 	refused("admission open: load admission state ", err)
 	_, err = g.Prepare([]Request{{RunID: "run", WorkerID: 4}})
 	refused("admission prepare: load admission state ", err)
@@ -79,22 +79,24 @@ func TestDamagedStateStopsEveryOperationUntilItIsRepaired(t *testing.T) {
 
 func TestUpdateRemovesOnlyTicketsOfGoneOwners(t *testing.T) {
 	root := t.TempDir()
+	gone := OwnerIdentity{PID: 9999, CreateTime: 1}
 	live := queuedTicket("live", 1, testOwner)
 	live.State = ticketLeased
-	gone := queuedTicket("gone", 2, OwnerIdentity{PID: 9999, CreateTime: 1})
-	reused := queuedTicket("reused", 3, OwnerIdentity{PID: 8000, CreateTime: 1})
-	reused.State = ticketLeased
-	saveState(t, root, 6, live, gone, reused,
-		queuedTicket("unreadable", 4, OwnerIdentity{PID: 7000, CreateTime: 1}),
-		queuedTicket("waiting", 5, testOwner))
+	leftSlot := queuedTicket("left a slot", 3, gone)
+	leftSlot.State = ticketLeased
+	otherRun := queuedTicket("other run", 4, gone)
+	otherRun.RunID = "alive all the same"
+	saveState(t, root, 6, live, queuedTicket("left", 2, gone), leftSlot, otherRun, queuedTicket("waiting", 5, testOwner))
 	g := openTestGate(t, root, 1)
-	g.procs = fakeProcesses(map[int]int64{7000: 0, 8000: 2})
+	g.ownerAlive = func(runID string, owner OwnerIdentity) bool {
+		return owner == testOwner || runID == otherRun.RunID
+	}
 	noChange := func(*state) (bool, error) { return false, nil }
 
 	if err := g.updateState(noChange); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := queue(t, root), "live:leased unreadable:queued waiting:queued"; got != want {
+	if got, want := queue(t, root), "live:leased other run:queued waiting:queued"; got != want {
 		t.Errorf("queue = %q, want %q", got, want)
 	}
 	if got := readState(t, root).NextSequence; got != 6 {

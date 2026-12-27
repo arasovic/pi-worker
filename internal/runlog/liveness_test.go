@@ -2,6 +2,7 @@ package runlog
 
 import (
 	"errors"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -23,7 +24,10 @@ func TestProcessAlive(t *testing.T) {
 		unasked   string // the question that must not be put to the process table
 	}{
 		{name: "the same process", created: 1000, current: 1000, alive: true},
+		{name: "the boot time read a second later", created: 2000, current: 3000, alive: runtime.GOOS == "linux"},
+		{name: "the boot time read a second earlier", created: 3000, current: 2000, alive: runtime.GOOS == "linux"},
 		{name: "the pid was reused", created: 1000, current: 9999},
+		{name: "the pid was reused in the same second", created: 2000, current: 2990},
 		{name: "the process is gone", created: 1000, gone: true},
 		{name: "the pid lookup fails", created: 1000, gone: true, existsErr: failed, alive: true},
 		{name: "the creation time lookup fails", created: 1000, lookupErr: failed, alive: true},

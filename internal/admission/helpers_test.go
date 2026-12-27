@@ -3,7 +3,6 @@ package admission
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,30 +11,19 @@ import (
 	"time"
 )
 
-// testOwner is the process behind the Gates that openTestGate returns.
+// testOwner is the process behind the Gates that openTestGate returns, and the
+// only owner that is alive for them.
 var testOwner = OwnerIdentity{PID: 5000, CreateTime: 5000000}
 
-// fakeProcesses is a process table seen by testOwner. running maps a pid to its
-// creation time, and zero stands for a time that cannot be read.
-func fakeProcesses(running map[int]int64) processes {
-	table := map[int]int64{testOwner.PID: testOwner.CreateTime}
-	maps.Copy(table, running)
-	return processes{
-		self: func() int { return testOwner.PID },
-		exists: func(pid int) (bool, error) {
-			_, ok := table[pid]
-			return ok, nil
-		},
-		createTime: func(pid int) (int64, error) { return table[pid], nil },
-	}
-}
-
-// openTestGate returns a Gate with a fake process table, a short poll and the
-// ticket ids t1, t2 and so on.
+// openTestGate returns a Gate with a short poll and the ticket ids t1, t2 and so
+// on.
 func openTestGate(t *testing.T, root string, maxLive int) *Gate {
 	t.Helper()
-	g := newGate(root, maxLive)
-	g.procs = fakeProcesses(nil)
+	g := newGate(root, maxLive, func(_ string, owner OwnerIdentity) bool { return owner == testOwner })
+	g.procs = processes{
+		self:       func() int { return testOwner.PID },
+		createTime: func(int) (int64, error) { return testOwner.CreateTime, nil },
+	}
 	g.pollEvery = time.Millisecond
 	var ids atomic.Int32
 	g.newTicketID = func() string { return fmt.Sprintf("t%d", ids.Add(1)) }
