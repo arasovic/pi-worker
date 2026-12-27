@@ -1,7 +1,7 @@
 # JSON contracts
 
-Pi Worker publishes eleven versioned JSON documents. This page is the v1
-contract for agents and other machine consumers.
+Every `--json` output of Pi Worker is a versioned JSON document. This page is the
+v1 contract for agents and other machine consumers.
 
 ## Shared rules
 
@@ -144,7 +144,10 @@ Required root fields:
 
 `status` is `verified`, `missing`, `blocked`, `drifted`, `skipped`, `failed`, or
 `stale`. `verifiedTargets`, `trackedTargets`, and `recovery` are string
-arrays. Each affected target has exactly `path`, `state`, and `recovery`;
+arrays. The two target arrays name a linked skill differently. When
+`trackedTargets` has the link `~/.claude/skills/pi-worker`, a verified one is in
+`verifiedTargets` as its directory `~/.claude/skills`. Both are absolute paths.
+Each affected target has exactly `path`, `state`, and `recovery`;
 `state` is `unmanaged`, `drifted`, or `conflicting`. Only installs by 1.4.0 and
 older versions recorded `unmanaged`. The root `recovery` is empty when `status`
 is `verified` or `skipped`, and has the command `pi-worker skill install`

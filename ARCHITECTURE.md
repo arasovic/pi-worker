@@ -62,8 +62,8 @@ snapshot, reaping the supervisor child it started so a dead supervisor is
 seen as gone. Every task of every run joins one file-backed machine-wide FIFO
 before any Pi process starts; the supervisor enqueues the run's tickets
 before it accepts the run and holds the leases. The gate is rooted beside the
-configuration file (in the `admission` subdirectory) and is shared across all
-Pi Worker processes on the same host.
+configuration file (in the `admission` subdirectory) and is shared by all Pi
+Worker processes that use that file.
 
 All task tickets for one run are durably enqueued in request order before any
 task waits for a grant, so a multi-task run cannot jump an older ticket.
@@ -81,13 +81,13 @@ when verification begins.
 
 Cancelling the run (a Ctrl-C to the waiting `run`, or `runs cancel`) removes
 every queued ticket and cancels running workers.
-Leases are held through settled-output attribution and released on terminal
-paths. A ticket that cannot leave the queue at once, for example on a full disk,
-leaves it as soon as the queue can be saved. A ticket whose supervisor is gone is
-removed by the next process that uses the queue. The owner lock of the run tells
-whether the supervisor is there. A run takes its tickets before it has that lock,
-and for that moment the PID and the creation time of the supervisor decide. Any
-doubt keeps the ticket, which then continues to occupy capacity.
+A task keeps its lease until its worker has ended. A ticket that cannot leave
+the queue at once, for example on a full disk, leaves it as soon as the queue
+can be saved. A ticket whose supervisor is gone is removed by the next process
+that uses the queue. The owner lock of the run tells whether the supervisor is
+there. A run takes its tickets before it has that lock, and for that moment the
+PID and the creation time of the supervisor decide. Any doubt keeps the ticket,
+which then continues to occupy capacity.
 
 ## Code Layout
 
@@ -117,6 +117,10 @@ worker host   background/workerhost -> internal/pi -> Pi RPC
 | `internal/runlog` | The run record, the owner lock and every file name in a run directory |
 | `internal/history` | The list of all runs on disk, and prune |
 | `internal/contracts` | Run status, outcome and exit code |
+| `internal/config` | The configuration file, its defaults and its limits |
+| `internal/doctor` | The checks of `pi-worker doctor` |
+| `internal/piversion` | The verified version of Pi, and reading the installed one |
+| `internal/buildinfo` | What a release build writes into the binary |
 | `internal/skillinstall` | Installing the agent skill, its receipt, and checking both |
 | `skills` | The agent skill, which the binary contains |
 
@@ -125,6 +129,8 @@ and words its failures. It also knows the environment variables that choose a
 repository for git.
 `internal/durable` holds the shared rules for state files, which are a safe open,
 atomic replacement, directory sync, strict decoding and locks.
+`internal/pipin`, `internal/releaseartifact` and `internal/releasenotice` belong to
+the programs in `tools`, which prepare a release.
 
 Three rules keep the parts separate:
 

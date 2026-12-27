@@ -204,6 +204,9 @@ pi-worker models [--timeout <duration>] [--json] [--debug]
 - The catalog process enables only `read,grep,find,ls`; it cannot write files
   or run shell commands through Pi.
 - Human output is one sorted exact `provider/id` selector per line.
+- A selector is split at its first slash. An entry whose provider has a slash
+  therefore cannot be named. It is left out, and stderr says how many entries
+  were.
 - `--json` emits one object with `schemaVersion: 1` and sorted `models`, each
   containing `provider`, `id`, and `selector`.
 - The default timeout is `30s`. An empty catalog is a readiness failure (exit
@@ -519,7 +522,7 @@ pi-worker runs cancel <id> [--json]
 - A waiting `run` whose supervisor is gone before the run finished prints
   `pi-worker: run <runId>: supervisor is no longer there; the run was
   interrupted and will not finish` on stderr and exits `9`; one that can
-  no longer read the run's state prints `pi-worker: read run <runId>:
+  no longer read the run's state prints `pi-worker: load snapshot (<runId>):
   <error>` and exits `9`. Neither prints a document.
 - `run --background` accepts the run, hands it to a detached supervisor
   process, and returns as soon as that supervisor has written the
@@ -680,8 +683,8 @@ pi-worker worktrees remove <name> [--yes] [--json]
   `branch` (`run/<name>`), `dirty` (true when the checkout has
   uncommitted changes), and `merged` (true when the branch is merged
   into the caller’s current `HEAD`, not a branch named `main`). Human
-  mode prints a table with header `NAME\tPATH\tBRANCH\tDIRTY\tMERGED`
-  or `no managed worktrees` when none exist. `--json` emits one
+  mode prints a table with the columns `NAME`, `PATH`, `BRANCH`, `DIRTY`
+  and `MERGED`, or `no managed worktrees` when none exist. `--json` emits one
   `schemaVersion: 1` document with a `worktrees` array (empty, never
   null). See [`docs/json-contracts.md`](./json-contracts.md) for the
   detailed JSON shape.
@@ -711,7 +714,7 @@ pi-worker worktrees remove <name> [--yes] [--json]
   that was never pushed and has no tag. Push the commit, or delete the checkout
   yourself with `git worktree remove --force <path>` and then its branch with
   `git branch -d run/<name>`. A submodule that the run has removed again is not
-  examined.
+  examined. Neither is a commit that only the reflog of a submodule still names.
 
 - Confirmation: human mode shows the selected row as a table on stderr
   and asks `remove worktree "<name>" on branch "<branch>" at
@@ -859,11 +862,11 @@ this execution clock; a Ctrl-C during them cancels the start.
 
 Cancelling the run — a Ctrl-C to the waiting `run`, or `runs cancel` — removes
 every queued ticket and cancels running workers.
-Leases are held through settled-output attribution and released on terminal
-paths. A ticket that cannot leave the queue at once, for example on a full disk,
-leaves it as soon as the queue can be saved, and the task keeps its result. A
-ticket whose supervisor is gone is removed automatically. The owner lock of the
-run tells whether the supervisor is there.
+A task keeps its lease until its worker has ended. A ticket that cannot leave
+the queue at once, for example on a full disk, leaves it as soon as the queue
+can be saved, and the task keeps its result. A ticket whose supervisor is gone
+is removed automatically. The owner lock of the run tells whether the supervisor
+is there.
 
 If at least one task completes and a sibling times out while still
 queued, the run outcome is `partial` and the completed sibling results
@@ -872,10 +875,12 @@ queue, the run outcome is `timeout`. Each timed-out ticket is removed
 from the gate.
 
 `maxModelWorkers` (effective default 3, overridable through config only) limits
-the number of concurrent leased tasks across all runs on the
-same machine. The admission gate lives inside Pi Worker's user configuration
-directory and is shared across all processes that resolve the same config root;
-two runs from distinct configuration files do not share a gate.
+the number of concurrent leased tasks across all runs on the same machine. A run
+keeps the limit that was set when it started. So a raised limit does not help a
+run that waits already, nor the runs behind it. The admission gate lives inside
+Pi Worker's user configuration directory and is shared across all processes that
+resolve the same config root; two runs from distinct configuration files do not
+share a gate.
 
 ### Model selection
 
@@ -893,9 +898,10 @@ two runs from distinct configuration files do not share a gate.
   catalog-membership check.
 - A task's own `--model` wins over the run-level one, and an explicit
   `--model` at either level always wins over the configured default.
-  `--model` never rewrites the configuration document, and the configured
-  default is read only when some task will fall back to it — never when
-  every task names its own model.
+  `--model` never rewrites the configuration document. The configured default
+  counts only for a task that no `--model` covers. The document itself is read
+  for every run, because it holds `maxModelWorkers`. An invalid one ends the
+  command with exit code `9`, also when every task names its own model.
 - `run` resolves the model by:
   1. `get_available_models`
   2. exact catalog match
@@ -1496,7 +1502,9 @@ it gets.
 - Human output with confirmed state labels every result as
   `worker N [model=provider/model thinking=level]:`.
   - Completed worker output goes to stdout.
-  - Failed/errored worker output goes to stderr.
+  - Failed/errored worker output goes to stderr. Text that the worker wrote
+    before it ended goes to stdout, with `(incomplete)` before the colon of the
+    label.
 - When stdout cannot be written, for example on a full disk, stderr says so and
   the exit code is `9`, or the code of the failure if the command failed too. This
   goes for every command. What the command did stays done: `runs wait <id>`
@@ -1634,7 +1642,7 @@ to stderr (see `## Background runs`). It includes:
   and repeated same-phase events do not create a second heartbeat clock
 - one lifecycle heartbeat from successful Pi child start until the terminal
   worker result: after 30 seconds without an emitted debug line it reports
-  `phase=waiting-for-pi last-phase=<fixed-phase> silence=30s process=alive`;
+  `phase=waiting-for-pi last-phase=<fixed-phase> silence=<duration> process=alive`;
   any emitted debug line resets the visible-line silence interval
 - `last-phase` is pi-worker's latest fixed phase projection. `process=alive`
   means the managed Pi root has started and has not been reaped; it does not
