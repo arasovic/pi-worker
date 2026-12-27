@@ -8,8 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
+	"regexp"
+	"slices"
 	"syscall"
 
 	"github.com/arasovic/pi-worker/internal/durable"
@@ -73,21 +73,15 @@ func HoldsOwnerLock(runDir string, pid int) bool {
 	if err != nil {
 		return false
 	}
-	locks, err := os.ReadFile("/proc/locks")
-	if err != nil {
-		return false
-	}
 	// The device is not compared, because an overlay reports another one to stat.
-	inode := strconv.FormatUint(info.Sys().(*syscall.Stat_t).Ino, 10)
-	for line := range strings.Lines(string(locks)) {
-		// 1: FLOCK  ADVISORY  WRITE 4242 00:2f:3310 0 EOF
-		fields := strings.Fields(line)
-		if len(fields) > 5 && fields[1] == "FLOCK" && fields[3] == "WRITE" &&
-			fields[4] == strconv.Itoa(pid) && strings.HasSuffix(fields[5], ":"+inode) {
-			return true
-		}
-	}
-	return false
+	// lock:	1: FLOCK  ADVISORY  WRITE 4242 00:2f:3310 0 EOF
+	line := regexp.MustCompile(fmt.Sprintf(`(?m)^lock:.* FLOCK +\w+ +WRITE %d \S+:%d `, pid, info.Sys().(*syscall.Stat_t).Ino))
+	// A reader of /proc/locks can miss a lock when another process releases one.
+	files, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fdinfo/*", pid))
+	return slices.ContainsFunc(files, func(file string) bool {
+		content, _ := os.ReadFile(file)
+		return line.Match(content)
+	})
 }
 
 // TryLockOwner takes an exclusive lock on an open owner lock file without
