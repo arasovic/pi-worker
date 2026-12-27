@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -200,21 +201,32 @@ func TestEndIdentifiedKillsWhatOutlivesSIGTERM(t *testing.T) {
 }
 
 // git removes its lock files on SIGTERM. Pi kills a running command when it gets
-// an abort, so the command has to end before that.
+// an abort or a SIGTERM itself, so the command has to end before that.
 func TestStoppedWorkerLetsACommandCleanUp(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	// The shim of Volta runs pi as its child too.
+	launcher := filepath.Join(t.TempDir(), "pi")
+	if err := os.WriteFile(launcher, []byte("#!/bin/sh\n'"+fakePiBin+"' \"$@\"\nexit $?\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, tt := range []struct {
-		name   string
-		worker Worker
-		debug  *DebugSink
+		name       string
+		executable string
+		cancelled  bool // or else it runs out of time, with a wrap-up
 	}{
-		{"timed out, with a wrap-up", spentWorker(), nil},
-		{"cancelled", New(fakePiBin), NewDebugSink(cancelOnLine{"tool=read status=started", cancel})},
+		{"timed out", fakePiBin, false},
+		{"timed out behind a launcher", launcher, false},
+		{"cancelled", fakePiBin, true},
+		{"cancelled behind a launcher", launcher, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			ctx, stop := context.WithTimeout(ctx, 30*time.Second)
-			defer stop()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			worker, req := &defaultWorker{executable: tt.executable}, WorkerRequest{}
+			if tt.cancelled {
+				req.Debug = NewDebugSink(cancelOnLine{"tool=read status=started", cancel})
+			} else {
+				worker.reserveFraction = 1
+			}
 			lock := filepath.Join(t.TempDir(), "index.lock")
 			scripted := wrapUpScript(nil, settledTurn()...)
 			scripted.TriggerSequences["prompt"][0] = []script.Step{
@@ -224,10 +236,13 @@ func TestStoppedWorkerLetsACommandCleanUp(t *testing.T) {
 				emit(`{"type":"tool_execution_start","toolName":"read"}`),
 			}
 
-			result, _ := runScripted(t, ctx, tt.worker, scripted, WorkerRequest{Debug: tt.debug})
+			result, requests := runScripted(t, ctx, worker, scripted, req)
 
 			if _, err := os.Stat(lock); !os.IsNotExist(err) {
 				t.Errorf("%s run left the lock file of a command behind (%v)", result.Status, err)
+			}
+			if asked := strings.HasSuffix(requests, "abort get_available_thinking_levels prompt"); asked == tt.cancelled {
+				t.Errorf("requests = %q, want a wrap-up prompt: %v", requests, !tt.cancelled)
 			}
 		})
 	}

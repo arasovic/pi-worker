@@ -77,6 +77,7 @@ func (w *defaultWorker) startOnce(ctx context.Context, req WorkerRequest, model 
 		started.close()
 		return nil, failure
 	}
+	proc.markReady()
 	return started, nil
 }
 

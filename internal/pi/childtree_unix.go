@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"syscall"
 )
 
@@ -14,6 +15,9 @@ import (
 type childTree struct {
 	child *os.Process
 	root  ProcessIdentity
+	// own are the descendants that belong to pi itself. The child can be a launcher
+	// that runs pi as its own child, as the shim of Volta does.
+	own []ProcessIdentity
 	// inspect lists the live descendants of the root. Tests replace it.
 	inspect func(root ProcessIdentity) []ProcessIdentity
 }
@@ -42,18 +46,28 @@ func newChildTree(child *os.Process) (*childTree, error) {
 	}, nil
 }
 
-// liveDescendants can only answer while the child is alive.
-func (t *childTree) liveDescendants() []ProcessIdentity {
-	return t.inspect(t.root)
+// claimOwn counts the descendants that are there now as part of pi.
+func (t *childTree) claimOwn() {
+	t.own = t.inspect(t.root)
 }
 
-// kill kills the child, so that it starts nothing more, and then ends its
-// descendants. After a concurrent Wait, os.Process.Kill returns ErrProcessDone
-// and signals nothing.
+// commands lists the live descendants that are not part of pi. It can only
+// answer while the child is alive.
+func (t *childTree) commands() []ProcessIdentity {
+	return slices.DeleteFunc(t.inspect(t.root), func(p ProcessIdentity) bool {
+		return slices.Contains(t.own, p)
+	})
+}
+
+// kill kills pi, so that it starts nothing more, and then ends its commands. The
+// child comes after its own descendants, because its end closes the stdin of pi,
+// and pi kills its commands on that. After a concurrent Wait, os.Process.Kill
+// returns ErrProcessDone and signals nothing.
 func (t *childTree) kill() error {
-	descendants := t.liveDescendants()
+	commands := t.commands()
+	signalIdentified(t.own, syscall.SIGKILL)
 	err := t.child.Kill()
-	endIdentified(descendants)
+	endIdentified(commands)
 	return err
 }
 
@@ -64,6 +78,6 @@ func EndTree(child *os.Process) error {
 	if err != nil {
 		return child.Kill()
 	}
-	endIdentified(append([]ProcessIdentity{tree.root}, tree.liveDescendants()...))
+	endIdentified(append([]ProcessIdentity{tree.root}, tree.commands()...))
 	return nil
 }

@@ -259,14 +259,24 @@ func (p *piProcess) killTree() {
 	}
 }
 
-// endCommands ends what the child has started and leaves the child running. Pi
-// kills a running command on an abort and on the end of stdin, and a killed
-// command cannot clean up, so this comes before either.
+// markReady is called when pi has answered and got no prompt yet. Only what the
+// child starts from now on is a command.
+func (p *piProcess) markReady() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.started && !p.reaped {
+		p.tree.claimOwn()
+	}
+}
+
+// endCommands ends the commands of pi and leaves pi running. Pi kills a running
+// command on an abort and on the end of stdin, and a killed command cannot clean
+// up, so this comes before either.
 func (p *piProcess) endCommands() {
 	p.mu.Lock()
 	var commands []ProcessIdentity
 	if p.started && !p.reaped {
-		commands = p.tree.liveDescendants()
+		commands = p.tree.commands()
 	}
 	p.mu.Unlock()
 	endIdentified(commands)
